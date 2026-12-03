@@ -56,7 +56,7 @@ const TABS: Tab[] = [
     shortLabel: "ส่งมอบ & PO",
     icon: Truck,
     roles: ["owner", "admin", "staff"],
-    available: false,
+    available: true,
   },
   {
     href: "/plants",
