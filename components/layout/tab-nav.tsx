@@ -79,8 +79,8 @@ const TABS: Tab[] = [
     label: "ตั้งค่า & ทดสอบอีเมล",
     shortLabel: "ตั้งค่า",
     icon: Settings,
-    roles: ["owner"],
-    available: false,
+    roles: ["owner", "admin"],
+    available: true,
   },
 ];
 

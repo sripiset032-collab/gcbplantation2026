@@ -1,0 +1,51 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { SettingsView } from "@/components/settings/settings-view";
+import { requireSession } from "@/lib/auth";
+import { appBaseUrl, emailConfig } from "@/lib/email";
+import { serviceKeyStatus } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
+
+export const metadata: Metadata = { title: "ตั้งค่า & ทดสอบอีเมล" };
+
+export default async function SettingsPage() {
+  const { profile } = await requireSession();
+  if (profile.role === "staff") redirect("/dashboard");
+
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("app_settings")
+    .select("admin_email, cc_email, updated_by, updated_at")
+    .eq("id", 1)
+    .maybeSingle<{ admin_email: string | null; cc_email: string | null; updated_by: string | null; updated_at: string }>();
+
+  let updatedByName: string | null = null;
+  if (data?.updated_by) {
+    const { data: p } = await supabase.from("profiles").select("full_name").eq("id", data.updated_by).maybeSingle<{ full_name: string }>();
+    updatedByName = p?.full_name || null;
+  }
+
+  const cfg = emailConfig();
+  const appUrlEnv = process.env.NEXT_PUBLIC_APP_URL?.trim() || null;
+
+  return (
+    <SettingsView
+      canEdit={profile.role === "owner"}
+      settings={{
+        adminEmail: data?.admin_email ?? "",
+        ccEmail: data?.cc_email ?? "",
+        updatedAt: data?.updated_by ? data.updated_at : null,
+        updatedByName,
+      }}
+      status={{
+        resendKey: cfg.hasKey,
+        from: cfg.from,
+        fromIsDefault: !process.env.RESEND_FROM_EMAIL?.trim(),
+        usesTestSender: cfg.usesTestSender,
+        appUrl: appUrlEnv ?? (await appBaseUrl()),
+        appUrlSet: Boolean(appUrlEnv && !appUrlEnv.includes("localhost")),
+        serviceKey: serviceKeyStatus() === "ok",
+      }}
+    />
+  );
+}

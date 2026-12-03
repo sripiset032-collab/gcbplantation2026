@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
-import { CircleCheck, CircleDashed, FileDown, FileText, Pencil, Plus, RotateCcw, Scale, Search, Trash2, Truck } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, FileDown, LoaderCircle, Mail, FileText, Pencil, Plus, RotateCcw, Scale, Search, Trash2, Truck } from "lucide-react";
 import { deleteDelivery, type DeliveryInput } from "@/app/(app)/deliveries/actions";
 import { DeliveryForm } from "@/components/deliveries/delivery-form";
 import { PoStatusBadge } from "@/components/deliveries/po-status-badge";
@@ -38,7 +38,9 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
   const [subPlot, setSubPlot] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [notify, setNotify] = useState<{ state: "sending" | "sent" | "warn"; text: string } | null>(null);
   const closeLightbox = useCallback(() => setLightbox(null), []);
+  const openedFromLink = useRef(false);
   const isAdminLike = role === "owner" || role === "admin";
 
   const filtered = useMemo(() => {
@@ -63,6 +65,31 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
       pendingAmount: pending.reduce((a, d) => a + d.totalAmount, 0),
     };
   }, [filtered]);
+
+  // Email links point to /deliveries?po=<id>: open that delivery's PO form directly.
+  useEffect(() => {
+    if (openedFromLink.current || !isAdminLike) return;
+    const poId = new URLSearchParams(window.location.search).get("po");
+    const target = poId ? data.deliveries.find((d) => d.id === poId) : undefined;
+    if (!target) return;
+    openedFromLink.current = true;
+    setDialog({ kind: "po", delivery: target });
+  }, [data.deliveries, isAdminLike]);
+
+  async function notifyAdmin(id: string) {
+    setNotify({ state: "sending", text: "กำลังส่งอีเมลแจ้งฝ่ายบัญชี..." });
+    try {
+      const res = await fetch("/api/send-po-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      const r = (await res.json()) as { ok: boolean; error?: string; alreadySent?: boolean };
+      setNotify(r.ok ? { state: "sent", text: "ส่งอีเมลแจ้งฝ่ายบัญชีแล้ว" } : { state: "warn", text: r.error ?? "ส่งอีเมลแจ้งไม่สำเร็จ" });
+    } catch {
+      setNotify({ state: "warn", text: "ส่งอีเมลแจ้งไม่สำเร็จ (เชื่อมต่อไม่ได้)" });
+    }
+  }
 
   const filtersActive = Boolean(search || status || subPlot || from || to);
 
@@ -318,6 +345,8 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
             onCancel={() => setDialog(null)}
             onSaved={(id, dnNumber) => {
               setDialog({ kind: "saved", id, dnNumber, isNew: !formInitial.id });
+              setNotify(null);
+              if (!formInitial.id) void notifyAdmin(id);
               router.refresh();
             }}
           />
@@ -332,6 +361,29 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
               <p className="text-sm text-slate-500">เลขที่ใบส่งของ</p>
               <p className="text-2xl font-semibold tracking-tight text-slate-900">{dialog.dnNumber}</p>
             </div>
+            {notify && (
+              <p
+                role={notify.state === "warn" ? "alert" : "status"}
+                className={clsx(
+                  "flex items-start gap-2 rounded-lg border px-3 py-2 text-left text-sm",
+                  notify.state === "sent" && "border-emerald-200 bg-emerald-50 text-emerald-800",
+                  notify.state === "sending" && "border-slate-200 bg-slate-50 text-slate-600",
+                  notify.state === "warn" && "border-amber-200 bg-amber-50 text-amber-900",
+                )}
+              >
+                {notify.state === "sending" ? (
+                  <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin" aria-hidden />
+                ) : notify.state === "sent" ? (
+                  <Mail className="mt-0.5 size-4 shrink-0" aria-hidden />
+                ) : (
+                  <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                )}
+                <span className="min-w-0 break-words">
+                  {notify.text}
+                  {notify.state === "warn" && <span className="block text-xs">รายการส่งมอบบันทึกเรียบร้อยแล้ว ไม่ต้องบันทึกซ้ำ</span>}
+                </span>
+              </p>
+            )}
             <a
               href={`/dn/${dialog.id}?print=1`}
               target="_blank"

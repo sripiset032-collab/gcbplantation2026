@@ -1,0 +1,65 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireSession } from "@/lib/auth";
+import { appBaseUrl, emailButton, emailConfig, emailLayout, escapeHtml, parseEmails, sendEmail } from "@/lib/email";
+import { NO_PERMISSION, thaiDbError } from "@/lib/errors";
+import { createClient } from "@/lib/supabase/server";
+
+export type SaveSettingsResult = { ok: true; admin_email: string; cc_email: string } | { ok: false; error: string };
+
+export async function saveEmailSettings(input: { admin_email: string; cc_email: string }): Promise<SaveSettingsResult> {
+  const { profile } = await requireSession();
+  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่แก้ไขการตั้งค่าได้" };
+
+  const to = parseEmails(input.admin_email);
+  const cc = parseEmails(input.cc_email);
+  if (!to || to.length === 0) return { ok: false, error: "กรุณากรอกอีเมลฝ่ายบัญชีให้ถูกต้อง (หลายอีเมลคั่นด้วยเครื่องหมาย ,)" };
+  if (!cc) return { ok: false, error: "อีเมล CC ไม่ถูกต้อง (หลายอีเมลคั่นด้วยเครื่องหมาย ,)" };
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("app_settings")
+    .update({ admin_email: to.join(", "), cc_email: cc.length ? cc.join(", ") : null })
+    .eq("id", 1)
+    .select("id");
+  if (error) return { ok: false, error: thaiDbError(error) };
+  if (!data?.length) return { ok: false, error: NO_PERMISSION };
+  revalidatePath("/settings");
+  return { ok: true, admin_email: to.join(", "), cc_email: cc.join(", ") };
+}
+
+export type TestEmailResult = { ok: true; to: string[]; cc: string[] } | { ok: false; error: string };
+
+export async function sendTestEmail(): Promise<TestEmailResult> {
+  const { profile, email } = await requireSession();
+  if (profile.role === "staff") return { ok: false, error: NO_PERMISSION };
+
+  const supabase = await createClient();
+  const { data } = await supabase.from("app_settings").select("admin_email, cc_email").eq("id", 1).maybeSingle<{ admin_email: string | null; cc_email: string | null }>();
+  const to = parseEmails(data?.admin_email) ?? [];
+  const cc = (parseEmails(data?.cc_email) ?? []).filter((e) => !to.includes(e));
+  if (!to.length) return { ok: false, error: "กรุณาบันทึกอีเมลฝ่ายบัญชีก่อนทดสอบ" };
+
+  const base = await appBaseUrl();
+  const sentAt = new Intl.DateTimeFormat("th-TH", { dateStyle: "long", timeStyle: "short", timeZone: "Asia/Bangkok" }).format(new Date());
+  const { from } = emailConfig();
+  const body = `
+<h1 style="margin:0 0 12px;font-size:22px;color:#0f172a">ทดสอบส่งอีเมลสำเร็จ ✅</h1>
+<p style="margin:0 0 12px;font-size:15px;line-height:1.7">ถ้าคุณเห็นอีเมลนี้ แปลว่าระบบ GCB Plantation ส่งอีเมลแจ้งเตือนการส่งมอบและสถานะ PO ถึงคุณได้แล้ว</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.8;color:#334155">
+<tr><td style="color:#64748b;padding-right:16px">ผู้ทดสอบ</td><td>${escapeHtml(profile.full_name || email)}</td></tr>
+<tr><td style="color:#64748b;padding-right:16px">เวลา</td><td>${escapeHtml(sentAt)}</td></tr>
+<tr><td style="color:#64748b;padding-right:16px">ผู้ส่ง</td><td>${escapeHtml(from)}</td></tr>
+</table>
+<div style="margin-top:20px">${emailButton(`${base}/deliveries`, "เปิดหน้า ส่งมอบลูกค้า & PO")}</div>`;
+
+  const result = await sendEmail({
+    to,
+    cc,
+    subject: "[GCB] ทดสอบส่งอีเมลจากระบบ GCB Plantation",
+    html: emailLayout("ทดสอบส่งอีเมล", body),
+    text: `ทดสอบส่งอีเมลสำเร็จ\nผู้ทดสอบ: ${profile.full_name || email}\nเวลา: ${sentAt}`,
+  });
+  return result.ok ? { ok: true, to, cc } : result;
+}
