@@ -37,7 +37,7 @@ export default async function LoginPage({
             </li>
           </ul>
         </div>
-        <p className="text-sm text-emerald-200/80">หญ้าเนเปียร์ · ซูเปอร์ข้าวฟ่าง · พืชพลังงานชีวมวล</p>
+        <p className="text-sm text-emerald-200/80">หญ้าเนเปียร์ · ข้าวฟ่างยักษ์ · พืชพลังงานชีวมวล · อาหารสัตว์ </p>
       </section>
 
       <section className="flex items-center justify-center px-4 py-12 sm:px-8">
