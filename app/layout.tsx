@@ -17,8 +17,8 @@ const sarabun = Sarabun({
 
 export const metadata: Metadata = {
   title: {
-    default: "BioCrop Ops",
-    template: "%s · BioCrop Ops",
+    default: "GCB Plantation",
+    template: "%s · GCB Plantation",
   },
   description: "ระบบบริหารแปลงพืชพลังงาน ต้นทุน การส่งมอบ และใบสั่งซื้อ (PO)",
 };

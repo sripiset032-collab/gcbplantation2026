@@ -17,7 +17,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </div>
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
       <footer className="border-t border-slate-200 py-4 text-center text-xs text-slate-400">
-        BioCrop Ops · ระบบบริหารแปลงพืชพลังงาน
+        GCB Plantation · ระบบบริหารแปลงพืชพลังงาน
       </footer>
     </div>
   );

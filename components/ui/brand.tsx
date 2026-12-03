@@ -7,7 +7,7 @@ export function Brand({ compact = false }: { compact?: boolean }) {
         <Sprout className="size-5" aria-hidden />
       </span>
       <div className="leading-tight">
-        <p className="font-semibold tracking-tight text-slate-900">BioCrop Ops</p>
+        <p className="font-semibold tracking-tight text-slate-900">GCB Plantation</p>
         {!compact && (
           <p className="text-xs text-slate-500">ระบบบริหารแปลงพืชพลังงาน</p>
         )}

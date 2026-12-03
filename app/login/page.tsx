@@ -17,7 +17,7 @@ export default async function LoginPage({
     <main className="grid min-h-dvh lg:grid-cols-2">
       <section className="hidden flex-col justify-between bg-gradient-to-br from-emerald-800 via-emerald-700 to-slate-900 p-12 text-emerald-50 lg:flex">
         <div className="flex items-center gap-2 text-lg font-semibold text-white">
-          <Leaf className="size-6" aria-hidden /> GCB Plantation 2026
+          <Leaf className="size-6" aria-hidden /> GCB Plantation
         </div>
         <div className="space-y-6">
           <h1 className="font-thai text-4xl font-semibold leading-tight text-white">
@@ -37,7 +37,7 @@ export default async function LoginPage({
             </li>
           </ul>
         </div>
-        <p className="text-sm text-emerald-200/80">หญ้าเนเปียร์ · ข้าวฟ่างยักษ์ · พืชพลังงานชีวมวล · อาหารสัตว์ </p>
+        <p className="text-sm text-emerald-200/80">หญ้าเนเปียร์ · ข้าวฟ่างยักษ์ · พืชพลังงานชีวมวล</p>
       </section>
 
       <section className="flex items-center justify-center px-4 py-12 sm:px-8">

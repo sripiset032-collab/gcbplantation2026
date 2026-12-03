@@ -1,5 +1,5 @@
 -- =============================================================================
--- BioCrop Ops — optional demo data (run AFTER schema.sql, in the SQL Editor)
+-- GCB Plantation — optional demo data (run AFTER schema.sql, in the SQL Editor)
 -- Safe to skip in production. Re-running adds no duplicate plants/sub-plots.
 -- =============================================================================
 

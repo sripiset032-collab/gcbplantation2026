@@ -1,5 +1,5 @@
 -- =============================================================================
--- BioCrop Ops — Supabase schema, RLS, storage and reporting views
+-- GCB Plantation — Supabase schema, RLS, storage and reporting views
 -- Run this whole file once in Supabase Dashboard → SQL Editor (it is re-runnable).
 -- =============================================================================
 
