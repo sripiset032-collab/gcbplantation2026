@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { activeCategoryNames, loadExpenseCategories } from "@/lib/expense-categories";
 import { todayInBangkok } from "@/lib/format";
 import type { Plant, Profile } from "@/lib/types";
 
@@ -27,6 +28,8 @@ export interface ExpenseItem {
 export interface ExpenseFormOptions {
   plants: { id: string; name: string }[];
   subPlots: { id: string; plantId: string; name: string }[];
+  /** Active expense categories, in display order */
+  categories: string[];
 }
 
 export interface ExpensesData {
@@ -37,6 +40,8 @@ export interface ExpensesData {
   form: ExpenseFormOptions;
   /** Sub-plots in scope, for the ledger filter */
   filterSubPlots: { id: string; label: string }[];
+  /** Every category (including hidden ones) for the ledger filter */
+  filterCategories: string[];
   truncated: boolean;
 }
 
@@ -78,10 +83,11 @@ export async function loadExpenses(options: {
     .limit(LIMIT);
   if (selectedPlant) query = query.eq("plant_id", selectedPlant.id);
 
-  const [expenseRes, subPlotRes, profileRes] = await Promise.all([
+  const [expenseRes, subPlotRes, profileRes, categoryList] = await Promise.all([
     query,
     supabase.from("sub_plots").select("id, plant_id, name").order("name"),
     supabase.from("profiles").select("id, full_name"),
+    loadExpenseCategories(supabase),
   ]);
   const firstError = expenseRes.error ?? subPlotRes.error ?? profileRes.error;
   if (firstError) throw new Error(`โหลดข้อมูลค่าใช้จ่ายไม่สำเร็จ: ${firstError.message}`);
@@ -133,8 +139,13 @@ export async function loadExpenses(options: {
       subPlots: subPlots
         .filter((s) => writablePlants.some((p) => p.id === s.plant_id))
         .map((s) => ({ id: s.id, plantId: s.plant_id, name: s.name })),
+      categories: activeCategoryNames(categoryList.categories),
     },
     filterSubPlots,
+    filterCategories: [
+      ...categoryList.categories.map((c) => c.name),
+      ...[...new Set(expenses.map((e) => e.category))].filter((c) => !categoryList.categories.some((x) => x.name === c)),
+    ],
     truncated: rows.length >= LIMIT,
   };
 }

@@ -35,7 +35,7 @@ export function CostCategoryChart({ data }: { data: CategoryDatum[] }) {
 
   return (
     <div className="space-y-4">
-      <div className="h-64" role="img" aria-label="กราฟต้นทุนแยกตามหมวดค่าใช้จ่าย">
+      <div style={{ height: Math.max(256, data.length * 36 + 24) }} role="img" aria-label="กราฟต้นทุนแยกตามหมวดค่าใช้จ่าย">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} layout="vertical" margin={{ top: 0, right: 16, bottom: 0, left: 0 }} barCategoryGap={6}>
             <CartesianGrid horizontal={false} stroke="#e2e8f0" />

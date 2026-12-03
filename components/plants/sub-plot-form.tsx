@@ -4,7 +4,7 @@ import { useState, useTransition, type FormEvent } from "react";
 import { saveSubPlot, type SubPlotInput } from "@/app/(app)/plants/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
 
-const CROP_SUGGESTIONS = ["หญ้าเนเปียร์ปากช่อง 1", "หญ้าเนเปียร์", "ข้าวฟ่างยักษ์", "ซูเปอร์ข้าวฟ่าง"];
+const CROP_SUGGESTIONS = ["หญ้าเนเปียร์ปากช่อง 1", "หญ้าเนเปียร์สุวรรณภูมิ", "หญ้าเนเปียร์", "ข้าวฟ่างยักษ์", "ซูเปอร์ข้าวฟ่าง"];
 
 type FormValues = Omit<SubPlotInput, "area_rai" | "budget" | "target_tons" | "target_revenue" | "planting_date"> & {
   area_rai: string;

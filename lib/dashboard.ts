@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { EXPENSE_CATEGORIES } from "@/lib/constants";
+import { loadExpenseCategories } from "@/lib/expense-categories";
 import type {
   ExpenseByCategoryRow,
   Plant,
@@ -135,10 +135,11 @@ export async function loadDashboard(options: {
   const { plants, selectedPlant, showProfit } = options;
   const supabase = await createClient();
 
-  const [plantRes, subPlotRes, categoryRes] = await Promise.all([
+  const [plantRes, subPlotRes, categoryRes, categoryList] = await Promise.all([
     supabase.from("v_plant_summary").select("*").order("code"),
     supabase.from("v_sub_plot_summary").select("*").order("plant_code").order("name"),
     supabase.from("v_expense_by_category").select("*"),
+    loadExpenseCategories(supabase),
   ]);
 
   const firstError = plantRes.error ?? subPlotRes.error ?? categoryRes.error;
@@ -200,8 +201,14 @@ export async function loadDashboard(options: {
     costPerTon: showProfit && deliveredTons > 0 ? totalCost / deliveredTons : null,
   };
 
-  // Cost by category — always list all six categories in a fixed order, then sort by amount
-  const categories: CategoryDatum[] = EXPENSE_CATEGORIES.map((category) => {
+  // Cost by category — every active category (plus hidden ones that still have spend), sorted by amount
+  const categoryNames = [
+    ...categoryList.categories.filter((c) => c.active).map((c) => c.name),
+    ...[...new Set(scopedCategories.map((c) => c.category))].filter(
+      (name) => !categoryList.categories.some((c) => c.active && c.name === name),
+    ),
+  ];
+  const categories: CategoryDatum[] = categoryNames.map((category) => {
     const rows = scopedCategories.filter((c) => c.category === category);
     const amount = sum(rows, (r) => n(r.total_amount));
     return {

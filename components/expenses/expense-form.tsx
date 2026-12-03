@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useTransition, type FormEvent } from "rea
 import { Camera, FileText, LoaderCircle, Trash2 } from "lucide-react";
 import { saveExpense, type ExpenseInput } from "@/app/(app)/expenses/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
-import { EXPENSE_CATEGORIES, STAGES } from "@/lib/constants";
+import { STAGES } from "@/lib/constants";
 import { compressImage, formatFileSize } from "@/lib/image-compression";
 import { uploadEvidence } from "@/lib/storage";
 import type { ExpenseFormOptions } from "@/lib/expenses";
@@ -179,7 +179,10 @@ export function ExpenseForm({
             <option value="" disabled>
               เลือกหมวด
             </option>
-            {EXPENSE_CATEGORIES.map((c) => (
+            {(options.categories.includes(initial.category) || !initial.category
+              ? options.categories
+              : [...options.categories, initial.category]
+            ).map((c) => (
               <option key={c} value={c}>
                 {c}
               </option>

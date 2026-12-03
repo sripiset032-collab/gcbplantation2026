@@ -23,7 +23,6 @@ import { Button, inputClass } from "@/components/ui/form";
 import { Lightbox, type LightboxImage } from "@/components/ui/lightbox";
 import { Modal } from "@/components/ui/modal";
 import type { ExpenseItem, ExpensesData } from "@/lib/expenses";
-import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { formatBaht, formatBahtExact, formatNumber, formatThaiShortDate } from "@/lib/format";
 import type { Role } from "@/lib/types";
 
@@ -152,6 +151,7 @@ export function ExpensesView({
       ? {
           plants: [{ id: formInitial.plant_id, name: data.expenses.find((x) => x.id === formInitial.id)?.plantName ?? "" }],
           subPlots: [],
+          categories: data.form.categories,
         }
       : data.form;
 
@@ -199,7 +199,7 @@ export function ExpensesView({
           </select>
           <select aria-label="กรองหมวด" value={category} onChange={(e) => setCategory(e.target.value)} className={inputClass}>
             <option value="">ทุกหมวด</option>
-            {EXPENSE_CATEGORIES.map((c) => (
+            {data.filterCategories.map((c) => (
               <option key={c} value={c}>
                 {c}
               </option>

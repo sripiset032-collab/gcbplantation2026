@@ -2,8 +2,7 @@ import { emailButton, emailLayout, escapeHtml, parseEmails, sendEmail, type Emai
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const money = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const tons = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 3 });
-const longDate = new Intl.DateTimeFormat("th-TH", { dateStyle: "long", timeZone: "UTC" });
+const tons = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 
 export interface Recipients {
   to: string[];
@@ -55,27 +54,38 @@ export async function notifyNewDelivery(id: string, baseUrl: string): Promise<No
     admin.from("sub_plots").select("name, crop_type").eq("id", d.sub_plot_id).maybeSingle<{ name: string; crop_type: string }>(),
     d.created_by ? admin.from("profiles").select("full_name").eq("id", d.created_by).maybeSingle<{ full_name: string }>() : Promise.resolve({ data: null }),
   ]);
+  const customer = d.customer_id
+    ? (await admin.from("customers").select("code, phone").eq("id", d.customer_id).maybeSingle<{ code: string; phone: string | null }>()).data
+    : null;
+  const phone = customer?.phone?.trim() || "";
 
   const total = money.format(Number(d.total_amount));
   const status = String(d.po_status);
-  const date = longDate.format(new Date(`${String(d.delivery_date).slice(0, 10)}T00:00:00Z`));
+  const [y, m, dd] = String(d.delivery_date).slice(0, 10).split("-").map(Number);
+  const shortDate = `${String(dd).padStart(2, "0")}/${String(m).padStart(2, "0")}/${y + 543}`;
+  const weight = tons.format(Number(d.net_weight_tons));
+  const product = String(d.product ?? "หญ้าสดสับ");
   const link = (path: string) => `${baseUrl}${path}`;
   const fileLink = (url: string | null, label: string) =>
     url ? `<a href="${escapeHtml(url)}" style="color:#047857;font-weight:600">${escapeHtml(label)}</a>` : '<span style="color:#94a3b8">ไม่มีไฟล์แนบ</span>';
 
+  const big = (label: string, value: string) =>
+    `<tr><td style="padding:8px 0;color:#047857;font-size:14px;width:34%;vertical-align:middle">${escapeHtml(label)}</td><td style="padding:8px 0;font-size:20px;font-weight:700;color:#065f46;vertical-align:middle">${value}</td></tr>`;
+
   const body = `
-<p style="margin:0 0 4px;font-size:14px;color:#64748b">แจ้งเตือนการส่งมอบสินค้าใหม่</p>
-<h1 style="margin:0 0 16px;font-size:22px;color:#0f172a">${escapeHtml(String(d.dn_number))} · ${escapeHtml(String(d.customer_name))}</h1>
-<div style="margin:0 0 18px;padding:16px;border-radius:12px;background:#ecfdf5;border:1px solid #a7f3d0">
-  <div style="font-size:13px;color:#047857">ยอดเงินรวม</div>
-  <div style="font-size:26px;font-weight:700;color:#065f46">฿${total}</div>
-  <div style="font-size:13px;color:#047857">${escapeHtml(String(d.product ?? "หญ้าสดสับ"))} ${tons.format(Number(d.net_weight_tons))} ตัน × ฿${money.format(Number(d.price_per_ton))}/ตัน</div>
+<p style="margin:0 0 12px;font-size:14px;color:#64748b">แจ้งเตือนการส่งมอบสินค้าใหม่ · ${escapeHtml(String(d.dn_number))}</p>
+<div style="margin:0 0 20px;padding:12px 18px;border-radius:12px;background:#ecfdf5;border:1px solid #a7f3d0">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
+${big("ชื่อลูกค้า", escapeHtml(String(d.customer_name)) + (customer?.code ? ` <span style="font-size:13px;font-weight:600;color:#047857">(${escapeHtml(customer.code)})</span>` : ""))}
+${big("เบอร์โทร", phone ? `<a href="tel:${escapeHtml(phone.replace(/[^0-9+]/g, ""))}" style="color:#065f46;text-decoration:none">${escapeHtml(phone)}</a>` : '<span style="font-size:15px;font-weight:400;color:#64748b">ไม่มีในทะเบียนลูกค้า</span>')}
+${big("จำนวน", `${weight} ตัน <span style="font-size:13px;font-weight:400;color:#047857">${escapeHtml(product)} × ฿${money.format(Number(d.price_per_ton))}/ตัน</span>`)}
+${big("จำนวนเงิน", `฿${total}`)}
+${big("วันที่ส่ง", escapeHtml(shortDate))}
+</table>
 </div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
-${row("วันที่ส่งมอบ", escapeHtml(date))}
-${row("ลูกค้า", escapeHtml(String(d.customer_name)))}
+${row("เลขที่ใบส่งสินค้า", escapeHtml(String(d.dn_number)))}
 ${row("ทะเบียนรถ", escapeHtml(String(d.truck_plate || "-")))}
-${row("สินค้า", `<strong>${escapeHtml(String(d.product ?? "หญ้าสดสับ"))}</strong>`)}
 ${row("ต้นทาง", escapeHtml(`${plant.data ? `${plant.data.name} (${plant.data.code})` : "-"} · ${sub.data?.name ?? "-"}`))}
 ${row("ในใบส่งของ", escapeHtml(`${plant.data?.dn_label || plant.data?.name || "-"} · Source: ${plant.data?.source || "-"}`))}
 ${row("สถานะ PO", `<span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:600;${STATUS_COLOR[status] ?? ""}">${escapeHtml(status)}</span>`)}
@@ -93,9 +103,9 @@ ${status === "รอหลักฐาน PO" ? '<p style="margin:16px 0 0;font-
   const result = await sendEmail({
     to,
     cc,
-    subject: `[GCB] ส่งมอบใหม่ ${d.dn_number} · ${d.customer_name} · ${d.product ?? "หญ้าสดสับ"} · ฿${total} · ${status}`,
+    subject: `[GCB] ${d.customer_name}${phone ? ` · โทร ${phone}` : ""} · ${weight} ตัน · ฿${total} · ${shortDate}`,
     html: emailLayout(`ส่งมอบ ${d.dn_number}`, body),
-    text: `ส่งมอบใหม่ ${d.dn_number}\nลูกค้า: ${d.customer_name}\nยอดเงิน: ฿${total}\nสถานะ PO: ${status}\nอัปเดต PO: ${link(`/deliveries?po=${d.id}`)}`,
+    text: `ชื่อลูกค้า: ${d.customer_name}\nเบอร์โทร: ${phone || "-"}\nจำนวน: ${weight} ตัน (${product})\nจำนวนเงิน: ฿${total}\nวันที่ส่ง: ${shortDate}\nเลขที่: ${d.dn_number} · สถานะ PO: ${status}\nอัปเดต PO: ${link(`/deliveries?po=${d.id}`)}`,
   });
 
   if (!result.ok) await admin.from("deliveries").update({ admin_notified_at: null }).eq("id", id);

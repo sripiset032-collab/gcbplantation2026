@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { EXPENSE_CATEGORIES, STAGES } from "@/lib/constants";
+import { STAGES } from "@/lib/constants";
+import { loadExpenseCategories } from "@/lib/expense-categories";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 
 export interface ExpenseInput {
@@ -26,7 +27,6 @@ function validate(input: ExpenseInput): string | null {
   if (!DATE_RE.test(input.expense_date)) return "กรุณาเลือกวันที่";
   if (!input.plant_id) return "กรุณาเลือก Plant";
   if (input.stage_name && !(STAGES as readonly string[]).includes(input.stage_name)) return "ขั้นตอนไม่ถูกต้อง";
-  if (!(EXPENSE_CATEGORIES as readonly string[]).includes(input.category)) return "กรุณาเลือกหมวดค่าใช้จ่าย";
   if (!Number.isFinite(input.amount) || input.amount <= 0) return "จำนวนเงินต้องมากกว่า 0";
   if (input.amount > 99_999_999) return "จำนวนเงินสูงเกินไป";
   return null;
@@ -55,6 +55,9 @@ export async function saveExpense(input: ExpenseInput): Promise<ActionResult> {
   };
 
   const supabase = await createClient();
+  const { categories } = await loadExpenseCategories(supabase);
+  if (!categories.some((c) => c.name === input.category)) return { ok: false, error: "กรุณาเลือกหมวดค่าใช้จ่าย" };
+
   if (input.id) {
     const { data, error } = await supabase.from("expenses").update(row).eq("id", input.id).select("id");
     if (error) return { ok: false, error: thaiDbError(error) };

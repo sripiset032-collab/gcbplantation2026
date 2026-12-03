@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { DocumentSettingsForm } from "@/components/settings/document-settings-form";
+import { ExpenseCategoryManager } from "@/components/settings/expense-category-manager";
+import { loadExpenseCategories } from "@/lib/expense-categories";
 import { SettingsView } from "@/components/settings/settings-view";
 import { loadDocumentSettings } from "@/lib/document-settings";
 import { requireSession } from "@/lib/auth";
@@ -30,7 +32,15 @@ export default async function SettingsPage() {
   const cfg = emailConfig();
   const appUrlEnv = process.env.NEXT_PUBLIC_APP_URL?.trim() || null;
 
-  const docSettings = await loadDocumentSettings(supabase);
+  const [docSettings, categoryList, usageRes] = await Promise.all([
+    loadDocumentSettings(supabase),
+    loadExpenseCategories(supabase),
+    supabase.from("v_expense_by_category").select("category, expense_count"),
+  ]);
+  const used = new Map<string, number>();
+  for (const r of (usageRes.data ?? []) as { category: string; expense_count: number }[]) {
+    used.set(r.category, (used.get(r.category) ?? 0) + Number(r.expense_count || 0));
+  }
 
   return (
     <div className="space-y-6">
@@ -51,6 +61,11 @@ export default async function SettingsPage() {
         appUrlSet: Boolean(appUrlEnv && !appUrlEnv.includes("localhost")),
         serviceKey: serviceKeyStatus() === "ok",
       }}
+    />
+    <ExpenseCategoryManager
+      categories={categoryList.categories.map((c) => ({ ...c, used: used.get(c.name) ?? 0 }))}
+      managed={categoryList.managed}
+      canEdit={profile.role === "owner" || profile.role === "admin"}
     />
     <DocumentSettingsForm initial={docSettings} canEdit={profile.role === "owner"} />
     </div>
