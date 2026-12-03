@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Building2, MapPin, Pencil, Plus, Trash2, UserRound } from "lucide-react";
+import { Building2, MapPin, Pencil, Plus, Trash2, UserRound, FileText } from "lucide-react";
 import { deletePlant, deleteSubPlot, type SubPlotInput } from "@/app/(app)/plants/actions";
 import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -31,6 +31,8 @@ export interface ManagedPlant {
   name: string;
   location: string | null;
   manager_name: string | null;
+  dn_label: string | null;
+  source: string | null;
   sub_plots: ManagedSubPlot[];
 }
 
@@ -92,6 +94,11 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
                     <MapPin className="size-3.5" aria-hidden /> {plant.location}
                   </span>
                 )}
+                <span className={plant.dn_label || plant.source ? "inline-flex items-center gap-1" : "inline-flex items-center gap-1 text-amber-700"}>
+                  <FileText className="size-3.5" aria-hidden />
+                  ใบส่งของ: {plant.dn_label || plant.name}
+                  {plant.source ? ` · Source ${plant.source}` : " · ยังไม่ได้ตั้ง Source"}
+                </span>
                 {plant.manager_name && (
                   <span className="inline-flex items-center gap-1">
                     <UserRound className="size-3.5" aria-hidden /> {plant.manager_name}
@@ -212,6 +219,8 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
                     name: dialog.plant.name,
                     location: dialog.plant.location ?? "",
                     manager_name: dialog.plant.manager_name ?? "",
+                    dn_label: dialog.plant.dn_label ?? "",
+                    source: dialog.plant.source ?? "",
                   }
                 : undefined
             }

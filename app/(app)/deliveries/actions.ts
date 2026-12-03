@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { PO_STATUSES } from "@/lib/constants";
+import { PO_STATUSES, PRODUCTS } from "@/lib/constants";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 
 export interface DeliveryInput {
@@ -12,6 +12,7 @@ export interface DeliveryInput {
   plant_id: string;
   sub_plot_id: string;
   customer_name: string;
+  product: string;
   truck_plate: string;
   net_weight_tons: number;
   price_per_ton: number;
@@ -42,6 +43,7 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
   if (!DATE_RE.test(input.delivery_date)) return { ok: false, error: "กรุณาเลือกวันที่ส่งมอบ" };
   if (!input.plant_id || !input.sub_plot_id) return { ok: false, error: "กรุณาเลือก Plant และแปลงย่อย" };
   if (!input.customer_name.trim()) return { ok: false, error: "กรุณากรอกชื่อลูกค้า" };
+  if (!(PRODUCTS as readonly string[]).includes(input.product)) return { ok: false, error: "กรุณาเลือกสินค้า" };
   if (!Number.isFinite(input.net_weight_tons) || input.net_weight_tons <= 0) return { ok: false, error: "น้ำหนักสุทธิต้องมากกว่า 0" };
   if (!Number.isFinite(input.price_per_ton) || input.price_per_ton < 0) return { ok: false, error: "ราคาต่อตันต้องเป็น 0 หรือมากกว่า" };
 
@@ -50,6 +52,7 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
     plant_id: input.plant_id,
     sub_plot_id: input.sub_plot_id,
     customer_name: input.customer_name.trim(),
+    product: input.product,
     truck_plate: input.truck_plate.trim(),
     net_weight_tons: Math.round(input.net_weight_tons * 1000) / 1000,
     price_per_ton: Math.round(input.price_per_ton * 100) / 100,
@@ -77,6 +80,7 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
     .single();
   if (error || !data) {
     if (error?.code === "42501") return { ok: false, error: "คุณบันทึกการส่งมอบได้เฉพาะ Plant ที่ได้รับมอบหมายเท่านั้น" };
+    if (error?.message?.includes("product")) return { ok: false, error: "ฐานข้อมูลยังไม่มีช่องสินค้า กรุณารันไฟล์ SQL ขั้นที่ 8 ใน Supabase ก่อน" };
     return { ok: false, error: error ? thaiDbError(error) : "บันทึกไม่สำเร็จ" };
   }
 

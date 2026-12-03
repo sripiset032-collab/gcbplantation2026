@@ -11,6 +11,8 @@ export interface PlantInput {
   name: string;
   location: string;
   manager_name: string;
+  dn_label: string;
+  source: string;
 }
 
 export interface SubPlotInput {
@@ -49,6 +51,8 @@ export async function savePlant(input: PlantInput): Promise<ActionResult> {
     name,
     location: blank(input.location),
     manager_name: blank(input.manager_name),
+    dn_label: blank(input.dn_label),
+    source: blank(input.source),
   };
 
   const supabase = await createClient();

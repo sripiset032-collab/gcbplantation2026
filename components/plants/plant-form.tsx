@@ -14,7 +14,7 @@ export function PlantForm({
   onCancel: () => void;
 }) {
   const [values, setValues] = useState<PlantInput>(
-    initial ?? { code: "", name: "", location: "", manager_name: "" },
+    initial ?? { code: "", name: "", location: "", manager_name: "", dn_label: "", source: "" },
   );
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -48,6 +48,17 @@ export function PlantForm({
       <Field label="ผู้จัดการ Plant" htmlFor="plant-manager">
         <input id="plant-manager" value={values.manager_name} onChange={set("manager_name")} className={inputClass} />
       </Field>
+      <fieldset className="space-y-3 rounded-xl border border-slate-200 p-4">
+        <legend className="px-1 text-sm font-semibold text-slate-800">แสดงในใบส่งของ (ลูกค้าเห็น)</legend>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="ชื่อ Plant ในใบส่งของ" htmlFor="plant-dn-label" hint="เช่น Plant 1 (ว่างไว้ = ใช้ชื่อ Plant)">
+            <input id="plant-dn-label" value={values.dn_label} onChange={set("dn_label")} className={inputClass} placeholder="Plant 1" />
+          </Field>
+          <Field label="Source (แหล่งที่มา)" htmlFor="plant-source" hint="เช่น ห้วยแร่, สร่างโศก">
+            <input id="plant-source" value={values.source} onChange={set("source")} className={inputClass} placeholder="ห้วยแร่" />
+          </Field>
+        </div>
+      </fieldset>
       <FormError message={error} />
       <FormActions>
         <Button type="button" variant="secondary" onClick={onCancel}>

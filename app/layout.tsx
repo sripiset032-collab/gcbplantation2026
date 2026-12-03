@@ -21,6 +21,14 @@ export const metadata: Metadata = {
     template: "%s · GCB Plantation",
   },
   description: "ระบบบริหารแปลงพืชพลังงาน ต้นทุน การส่งมอบ และใบสั่งซื้อ (PO)",
+  applicationName: "GCB Plantation",
+  // Installed app on iPhone: full screen, with this name and icon on the home screen.
+  appleWebApp: { capable: true, title: "GCB", statusBarStyle: "default" },
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }, { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+  },
+  formatDetection: { telephone: false },
 };
 
 export const viewport: Viewport = {

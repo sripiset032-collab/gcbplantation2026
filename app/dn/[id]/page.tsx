@@ -19,6 +19,7 @@ interface Row {
   plant_id: string;
   sub_plot_id: string;
   customer_name: string;
+  product?: string | null;
   truck_plate: string;
   net_weight_tons: number | string;
   price_per_ton: number | string;
@@ -34,9 +35,7 @@ const loadDelivery = cache(async (id: string) => {
   const supabase = await createClient();
   const { data } = await supabase
     .from("deliveries")
-    .select(
-      "id, dn_number, delivery_date, plant_id, sub_plot_id, customer_name, truck_plate, net_weight_tons, price_per_ton, total_amount, weighbridge_ticket_url, po_number, created_by",
-    )
+    .select("*")
     .eq("id", id)
     .maybeSingle<Row>();
   return data;
@@ -53,16 +52,18 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
   if (!d) notFound();
   const supabase = await createClient();
 
-  const [plantRes, subRes, creatorRes] = await Promise.all([
-    supabase.from("plants").select("name, code, location").eq("id", d.plant_id).maybeSingle<{ name: string; code: string; location: string | null }>(),
-    supabase.from("sub_plots").select("name, crop_type").eq("id", d.sub_plot_id).maybeSingle<{ name: string; crop_type: string }>(),
+  const [plantRes, creatorRes] = await Promise.all([
+    supabase.from("plants").select("*").eq("id", d.plant_id).maybeSingle<{ name: string; code: string; dn_label?: string | null; source?: string | null }>(),
     d.created_by
       ? supabase.from("profiles").select("full_name").eq("id", d.created_by).maybeSingle<{ full_name: string }>()
       : Promise.resolve({ data: null }),
   ]);
   const plant = plantRes.data;
-  const sub = subRes.data;
   const creator = creatorRes.data?.full_name ?? "";
+  // Customer-facing names: "Plant 1" + Source, never the internal plant/sub-plot names
+  const plantLabel = plant?.dn_label?.trim() || plant?.name || "-";
+  const source = plant?.source?.trim() || "-";
+  const product = d.product?.trim() || "หญ้าสดสับ";
 
   const weight = Number(d.net_weight_tons);
   const price = Number(d.price_per_ton);
@@ -72,10 +73,10 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
   return (
     <div className="dn-root min-h-screen bg-slate-100 py-6 print:bg-white print:py-0">
       <style>{`
-        @page { size: A4; margin: 12mm 14mm; }
+        @page { size: A4; margin: 0; }
         @media print {
           html, body { background: #fff !important; }
-          .dn-sheet { box-shadow: none !important; border: 0 !important; margin: 0 !important; padding: 0 !important; width: auto !important; min-height: 0 !important; }
+          .dn-sheet { box-shadow: none !important; border: 0 !important; margin: 0 !important; padding: 12mm 14mm !important; width: auto !important; min-height: 0 !important; }
           * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }
       `}</style>
@@ -105,12 +106,10 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
             <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
               <dt className="text-slate-500">ทะเบียนรถ</dt>
               <dd>{d.truck_plate || "-"}</dd>
-              <dt className="text-slate-500">ต้นทาง</dt>
-              <dd>
-                {plant ? `${plant.name} (${plant.code})` : "-"}
-                {sub ? ` · ${sub.name}` : ""}
-                {plant?.location ? ` · ${plant.location}` : ""}
-              </dd>
+              <dt className="text-slate-500">Plant</dt>
+              <dd>{plantLabel}</dd>
+              <dt className="text-slate-500">Source</dt>
+              <dd>{source}</dd>
             </dl>
           </div>
           <dl className="grid grid-cols-[auto_auto] content-start gap-x-4 gap-y-1 rounded-lg border border-slate-200 p-3">
@@ -137,9 +136,9 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
             <tr className="border-b border-slate-200 align-top">
               <td className="px-2 py-3 text-center">1</td>
               <td className="px-2 py-3">
-                <p className="font-medium text-slate-900">{sub?.crop_type ?? "พืชพลังงาน"}</p>
+                <p className="font-medium text-slate-900">{product}</p>
                 <p className="text-xs text-slate-500">
-                  แปลงย่อย: {sub?.name ?? "-"}
+                  {plantLabel} · Source: {source}
                   {d.weighbridge_ticket_url ? " · อ้างอิงใบชั่งน้ำหนักที่แนบในระบบ" : ""}
                 </p>
               </td>

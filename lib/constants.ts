@@ -13,6 +13,10 @@ export const EXPENSE_CATEGORIES = [
 
 export const ACTIVITY_STATUSES = ["เสร็จสิ้น", "กำลังดำเนินการ", "ล่าช้า"] as const;
 
+/** Products sold to customers (deliveries.product) */
+export const PRODUCTS = ["หญ้าสดสับ", "หญ้าแห้ง", "หญ้าหมัก"] as const;
+export type Product = (typeof PRODUCTS)[number];
+
 export const PO_STATUSES = ["รอหลักฐาน PO", "แนบ PO เรียบร้อย", "วางบิลแล้ว"] as const;
 
 export const ROLE_LABELS: Record<Role, string> = {

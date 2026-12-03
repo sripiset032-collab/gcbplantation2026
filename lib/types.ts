@@ -13,6 +13,10 @@ export interface Plant {
   name: string;
   location: string | null;
   manager_name: string | null;
+  /** Name customers see on the delivery note, e.g. "Plant 1" */
+  dn_label: string | null;
+  /** Source shown on the delivery note, e.g. "ห้วยแร่" */
+  source: string | null;
 }
 
 /** Row of view public.v_plant_summary */

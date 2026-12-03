@@ -10,6 +10,7 @@ import { PlantCards } from "@/components/dashboard/plant-cards";
 import { CostCategoryChart } from "@/components/dashboard/cost-category-chart";
 import { SubPlotChart } from "@/components/dashboard/sub-plot-chart";
 import { SubPlotTable } from "@/components/dashboard/sub-plot-table";
+import { ProductBreakdown } from "@/components/dashboard/product-breakdown";
 
 export const metadata: Metadata = { title: "ภาพรวม & ต้นทุน" };
 
@@ -75,6 +76,10 @@ export default async function DashboardPage({
           <SubPlotChart data={data.subPlotChart} />
         </Card>
       </div>
+
+      <Card title="ส่งมอบแยกตามสินค้า" description="น้ำหนักและยอดขายของหญ้าสดสับ หญ้าแห้ง และหญ้าหมัก">
+        <ProductBreakdown plantId={selectedPlant?.id ?? null} />
+      </Card>
 
       <SubPlotTable groups={data.groups} grandTotal={data.grandTotal} showProfit={data.showProfit} />
     </div>

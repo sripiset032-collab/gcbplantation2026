@@ -5,6 +5,7 @@ import { saveDelivery, type DeliveryInput } from "@/app/(app)/deliveries/actions
 import { FileAttach, type PickedFile } from "@/components/ui/file-attach";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
 import type { DeliveriesData } from "@/lib/deliveries";
+import { PRODUCTS } from "@/lib/constants";
 import { formatBahtExact } from "@/lib/format";
 import { uploadEvidence } from "@/lib/storage";
 
@@ -38,10 +39,24 @@ export function DeliveryForm({
   const set = (patch: Partial<DeliveryInput>) => setValues((v) => ({ ...v, ...patch }));
   const busy = (b: boolean) => setBusyFiles((n) => n + (b ? 1 : -1));
 
+  // Last price this customer paid for this product (falls back to any product)
+  function lastPrice(name: string, product: string) {
+    const exact = customers.find((c) => c.name === name && c.product === product);
+    return exact?.lastPrice ?? customers.find((c) => c.name === name)?.lastPrice ?? 0;
+  }
+
   function onCustomer(name: string) {
     set({ customer_name: name });
-    const known = customers.find((c) => c.name === name);
-    if (known && !priceText && known.lastPrice > 0) setPriceText(String(known.lastPrice));
+    const price = lastPrice(name, values.product);
+    if (!priceText && price > 0) setPriceText(String(price));
+  }
+
+  function onProduct(product: string) {
+    const prevAuto = lastPrice(values.customer_name, values.product);
+    set({ product });
+    const next = customers.find((c) => c.name === values.customer_name && c.product === product)?.lastPrice ?? 0;
+    // replace the price only if it is empty or was filled in automatically
+    if (next > 0 && (!priceText || toNumber(priceText) === prevAuto)) setPriceText(String(next));
   }
 
   function submit(e: FormEvent) {
@@ -109,11 +124,29 @@ export function DeliveryForm({
         <Field label="ชื่อลูกค้า" htmlFor="dl-customer" required className="sm:col-span-2" hint={customers.length ? "เลือกจากรายชื่อเดิมได้ ระบบจะใส่ราคาล่าสุดให้" : undefined}>
           <input id="dl-customer" required list="dl-customers" value={values.customer_name} onChange={(e) => onCustomer(e.target.value)} className={inputClass} />
           <datalist id="dl-customers">
-            {customers.map((c) => (
-              <option key={c.name} value={c.name} />
+            {Array.from(new Set(customers.map((c) => c.name))).map((name) => (
+              <option key={name} value={name} />
             ))}
           </datalist>
         </Field>
+        <fieldset className="sm:col-span-2">
+          <legend className="mb-1.5 block text-sm font-medium text-slate-700">
+            สินค้า<span className="ml-0.5 text-rose-600">*</span>
+          </legend>
+          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="สินค้า">
+            {PRODUCTS.map((p) => (
+              <label
+                key={p}
+                className={`flex cursor-pointer items-center justify-center rounded-lg border px-2 py-2.5 text-sm font-medium transition has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-emerald-600 ${
+                  values.product === p ? "border-emerald-600 bg-emerald-50 text-emerald-800 ring-2 ring-emerald-100" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                <input type="radio" name="dl-product" value={p} checked={values.product === p} onChange={() => onProduct(p)} className="sr-only" />
+                {p}
+              </label>
+            ))}
+          </div>
+        </fieldset>
         <Field label="น้ำหนักสุทธิ (ตัน)" htmlFor="dl-weight" required>
           <input id="dl-weight" required inputMode="decimal" pattern="[0-9,]*\.?[0-9]{0,3}" value={weightText} onChange={(e) => setWeightText(e.target.value)} className={`${inputClass} text-right tabular-nums`} placeholder="0.000" />
         </Field>

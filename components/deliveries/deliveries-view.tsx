@@ -12,7 +12,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button, inputClass } from "@/components/ui/form";
 import { Lightbox, type LightboxImage } from "@/components/ui/lightbox";
 import { Modal } from "@/components/ui/modal";
-import { PO_STATUSES } from "@/lib/constants";
+import { PO_STATUSES, PRODUCTS } from "@/lib/constants";
 import type { DeliveriesData, DeliveryItem } from "@/lib/deliveries";
 import { formatBahtExact, formatNumber, formatThaiShortDate } from "@/lib/format";
 import type { Role } from "@/lib/types";
@@ -36,6 +36,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [subPlot, setSubPlot] = useState("");
+  const [product, setProduct] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [notify, setNotify] = useState<{ state: "sending" | "sent" | "warn"; text: string } | null>(null);
@@ -49,11 +50,12 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
       (d) =>
         (!status || d.poStatus === status) &&
         (!subPlot || d.subPlotId === subPlot) &&
+        (!product || d.product === product) &&
         (!from || d.deliveryDate >= from) &&
         (!to || d.deliveryDate <= to) &&
-        (!q || [d.dnNumber, d.customerName, d.truckPlate, d.poNumber ?? ""].some((v) => v.toLowerCase().includes(q))),
+        (!q || [d.dnNumber, d.customerName, d.truckPlate, d.poNumber ?? "", d.product].some((v) => v.toLowerCase().includes(q))),
     );
-  }, [data.deliveries, search, status, subPlot, from, to]);
+  }, [data.deliveries, search, status, subPlot, product, from, to]);
 
   const totals = useMemo(() => {
     const pending = filtered.filter((d) => d.poStatus === "รอหลักฐาน PO");
@@ -91,7 +93,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
     }
   }
 
-  const filtersActive = Boolean(search || status || subPlot || from || to);
+  const filtersActive = Boolean(search || status || subPlot || product || from || to);
 
   function openNew() {
     setDialog({
@@ -101,6 +103,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         plant_id: data.form.plants.length === 1 ? data.form.plants[0].id : "",
         sub_plot_id: "",
         customer_name: "",
+        product: PRODUCTS[0],
         truck_plate: "",
         net_weight_tons: 0,
         price_per_ton: 0,
@@ -120,6 +123,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         plant_id: d.plantId,
         sub_plot_id: d.subPlotId,
         customer_name: d.customerName,
+        product: d.product,
         truck_plate: d.truckPlate,
         net_weight_tons: d.netWeightTons,
         price_per_ton: d.pricePerTon,
@@ -179,6 +183,14 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
               </option>
             ))}
           </select>
+          <select aria-label="กรองสินค้า" value={product} onChange={(e) => setProduct(e.target.value)} className={inputClass}>
+            <option value="">ทุกสินค้า</option>
+            {PRODUCTS.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
           <label className="flex min-w-0 items-center gap-2 text-sm text-slate-500">
             <span className="shrink-0">ตั้งแต่</span>
             <input type="date" aria-label="ตั้งแต่วันที่" value={from} onChange={(e) => setFrom(e.target.value)} className={`${inputClass} min-w-0`} />
@@ -194,6 +206,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                 setSearch("");
                 setStatus("");
                 setSubPlot("");
+                setProduct("");
                 setFrom("");
                 setTo("");
               }}
@@ -232,6 +245,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                       </td>
                       <td className="px-3 py-3">
                         <p className="text-slate-900">{d.customerName}</p>
+                        <ProductChip product={d.product} />
                         {d.truckPlate && (
                           <p className="inline-flex items-center gap-1 text-xs text-slate-500">
                             <Truck className="size-3.5" aria-hidden /> {d.truckPlate}
@@ -290,7 +304,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                     <p className="font-semibold tabular-nums whitespace-nowrap text-slate-900">{formatBahtExact(d.totalAmount)}</p>
                   </div>
                   <p className="text-xs text-slate-500">
-                    {tons.format(d.netWeightTons)} ตัน × {formatBahtExact(d.pricePerTon)} · {d.subPlotName} ({d.plantCode})
+                    <ProductChip product={d.product} /> {tons.format(d.netWeightTons)} ตัน × {formatBahtExact(d.pricePerTon)} · {d.subPlotName} ({d.plantCode})
                     {d.truckPlate ? ` · ${d.truckPlate}` : ""}
                   </p>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -464,6 +478,20 @@ function Tile({
         <p className="text-xs text-slate-400">{sub}</p>
       </div>
     </div>
+  );
+}
+
+const PRODUCT_TONE: Record<string, string> = {
+  หญ้าสดสับ: "bg-lime-50 text-lime-800 ring-lime-200",
+  หญ้าแห้ง: "bg-amber-50 text-amber-800 ring-amber-200",
+  หญ้าหมัก: "bg-teal-50 text-teal-800 ring-teal-200",
+};
+
+function ProductChip({ product }: { product: string }) {
+  return (
+    <span className={clsx("mr-1 inline-block rounded-md px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset", PRODUCT_TONE[product] ?? "bg-slate-50 text-slate-700 ring-slate-200")}>
+      {product}
+    </span>
   );
 }
 

@@ -50,7 +50,7 @@ export function PoUpdateForm({ delivery, onDone, onCancel }: { delivery: Deliver
         <dd className="text-slate-900">{delivery.customerName}</dd>
         <dt className="text-slate-500">วันที่ / น้ำหนัก</dt>
         <dd className="text-slate-900">
-          {formatThaiShortDate(delivery.deliveryDate)} · {formatNumber(delivery.netWeightTons)} ตัน
+          {delivery.product} · {formatThaiShortDate(delivery.deliveryDate)} · {formatNumber(delivery.netWeightTons)} ตัน
         </dd>
         <dt className="text-slate-500">ยอดเงิน</dt>
         <dd className="font-semibold tabular-nums text-slate-900">{formatBahtExact(delivery.totalAmount)}</dd>

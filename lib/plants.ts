@@ -7,7 +7,7 @@ export const getPlants = cache(async (): Promise<Plant[]> => {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("plants")
-    .select("id, code, name, location, manager_name")
+    .select("*")
     .order("code");
   if (error) throw new Error(`โหลดรายการ Plant ไม่สำเร็จ: ${error.message}`);
   return data ?? [];

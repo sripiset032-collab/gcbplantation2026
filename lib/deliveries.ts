@@ -12,6 +12,7 @@ export interface DeliveryItem {
   subPlotId: string;
   subPlotName: string;
   customerName: string;
+  product: string;
   truckPlate: string;
   netWeightTons: number;
   pricePerTon: number;
@@ -33,7 +34,7 @@ export interface DeliveriesData {
     subPlots: { id: string; plantId: string; name: string }[];
   };
   /** Known customers with their most recent price/ton, for autofill */
-  customers: { name: string; lastPrice: number }[];
+  customers: { name: string; product: string; lastPrice: number }[];
   filterSubPlots: { id: string; label: string }[];
   truncated: boolean;
 }
@@ -45,6 +46,7 @@ interface DeliveryRow {
   plant_id: string;
   sub_plot_id: string;
   customer_name: string;
+  product: string | null;
   truck_plate: string;
   net_weight_tons: number | string;
   price_per_ton: number | string;
@@ -70,9 +72,7 @@ export async function loadDeliveries(options: {
 
   let query = supabase
     .from("deliveries")
-    .select(
-      "id, dn_number, delivery_date, plant_id, sub_plot_id, customer_name, truck_plate, net_weight_tons, price_per_ton, total_amount, weighbridge_ticket_url, po_number, po_document_url, po_status, created_by, created_at",
-    )
+    .select("*")
     .order("delivery_date", { ascending: false })
     .order("created_at", { ascending: false })
     .limit(LIMIT);
@@ -102,6 +102,7 @@ export async function loadDeliveries(options: {
     subPlotId: d.sub_plot_id,
     subPlotName: subPlotById.get(d.sub_plot_id)?.name ?? "",
     customerName: d.customer_name,
+    product: d.product ?? "หญ้าสดสับ",
     truckPlate: d.truck_plate,
     netWeightTons: num(d.net_weight_tons),
     pricePerTon: num(d.price_per_ton),
@@ -116,8 +117,11 @@ export async function loadDeliveries(options: {
   }));
 
   // most recent price per customer (rows are newest first)
-  const customers = new Map<string, number>();
-  for (const d of deliveries) if (!customers.has(d.customerName)) customers.set(d.customerName, d.pricePerTon);
+  const customers = new Map<string, { name: string; product: string; lastPrice: number }>();
+  for (const d of deliveries) {
+    const key = `${d.customerName}|${d.product}`;
+    if (!customers.has(key)) customers.set(key, { name: d.customerName, product: d.product, lastPrice: d.pricePerTon });
+  }
 
   const writablePlants =
     profile.role === "staff" && profile.assigned_plant_id
@@ -134,7 +138,7 @@ export async function loadDeliveries(options: {
         .filter((s) => writablePlants.some((p) => p.id === s.plant_id))
         .map((s) => ({ id: s.id, plantId: s.plant_id, name: s.name })),
     },
-    customers: [...customers.entries()].map(([name, lastPrice]) => ({ name, lastPrice })),
+    customers: [...customers.values()],
     filterSubPlots: subPlots
       .filter((s) => !selectedPlant || s.plant_id === selectedPlant.id)
       .map((s) => ({ id: s.id, label: multiPlant ? `${plantById.get(s.plant_id)?.code ?? ""} · ${s.name}` : s.name })),

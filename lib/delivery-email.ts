@@ -36,7 +36,7 @@ export async function notifyNewDelivery(id: string, baseUrl: string): Promise<No
   const admin = createAdminClient();
   const { data: d } = await admin
     .from("deliveries")
-    .select("id, dn_number, delivery_date, plant_id, sub_plot_id, customer_name, truck_plate, net_weight_tons, price_per_ton, total_amount, weighbridge_ticket_url, po_number, po_document_url, po_status, created_by, admin_notified_at")
+    .select("*")
     .eq("id", id)
     .maybeSingle();
   if (!d) return { ok: false, error: "ไม่พบรายการส่งมอบ" };
@@ -51,7 +51,7 @@ export async function notifyNewDelivery(id: string, baseUrl: string): Promise<No
   if (!claimed?.length) return { ok: true, id: "", alreadySent: true };
 
   const [plant, sub, creator] = await Promise.all([
-    admin.from("plants").select("name, code").eq("id", d.plant_id).maybeSingle<{ name: string; code: string }>(),
+    admin.from("plants").select("*").eq("id", d.plant_id).maybeSingle<{ name: string; code: string; dn_label?: string | null; source?: string | null }>(),
     admin.from("sub_plots").select("name, crop_type").eq("id", d.sub_plot_id).maybeSingle<{ name: string; crop_type: string }>(),
     d.created_by ? admin.from("profiles").select("full_name").eq("id", d.created_by).maybeSingle<{ full_name: string }>() : Promise.resolve({ data: null }),
   ]);
@@ -69,14 +69,15 @@ export async function notifyNewDelivery(id: string, baseUrl: string): Promise<No
 <div style="margin:0 0 18px;padding:16px;border-radius:12px;background:#ecfdf5;border:1px solid #a7f3d0">
   <div style="font-size:13px;color:#047857">ยอดเงินรวม</div>
   <div style="font-size:26px;font-weight:700;color:#065f46">฿${total}</div>
-  <div style="font-size:13px;color:#047857">${tons.format(Number(d.net_weight_tons))} ตัน × ฿${money.format(Number(d.price_per_ton))}/ตัน</div>
+  <div style="font-size:13px;color:#047857">${escapeHtml(String(d.product ?? "หญ้าสดสับ"))} ${tons.format(Number(d.net_weight_tons))} ตัน × ฿${money.format(Number(d.price_per_ton))}/ตัน</div>
 </div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
 ${row("วันที่ส่งมอบ", escapeHtml(date))}
 ${row("ลูกค้า", escapeHtml(String(d.customer_name)))}
 ${row("ทะเบียนรถ", escapeHtml(String(d.truck_plate || "-")))}
+${row("สินค้า", `<strong>${escapeHtml(String(d.product ?? "หญ้าสดสับ"))}</strong>`)}
 ${row("ต้นทาง", escapeHtml(`${plant.data ? `${plant.data.name} (${plant.data.code})` : "-"} · ${sub.data?.name ?? "-"}`))}
-${row("ชนิดพืช", escapeHtml(sub.data?.crop_type ?? "-"))}
+${row("ในใบส่งของ", escapeHtml(`${plant.data?.dn_label || plant.data?.name || "-"} · Source: ${plant.data?.source || "-"}`))}
 ${row("สถานะ PO", `<span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:600;${STATUS_COLOR[status] ?? ""}">${escapeHtml(status)}</span>`)}
 ${row("เลขที่ PO", escapeHtml(String(d.po_number || "-")))}
 ${row("ใบชั่งน้ำหนัก", fileLink(d.weighbridge_ticket_url as string | null, "เปิดรูปใบชั่ง"))}
@@ -92,7 +93,7 @@ ${status === "รอหลักฐาน PO" ? '<p style="margin:16px 0 0;font-
   const result = await sendEmail({
     to,
     cc,
-    subject: `[GCB] ส่งมอบใหม่ ${d.dn_number} · ${d.customer_name} · ฿${total} · ${status}`,
+    subject: `[GCB] ส่งมอบใหม่ ${d.dn_number} · ${d.customer_name} · ${d.product ?? "หญ้าสดสับ"} · ฿${total} · ${status}`,
     html: emailLayout(`ส่งมอบ ${d.dn_number}`, body),
     text: `ส่งมอบใหม่ ${d.dn_number}\nลูกค้า: ${d.customer_name}\nยอดเงิน: ฿${total}\nสถานะ PO: ${status}\nอัปเดต PO: ${link(`/deliveries?po=${d.id}`)}`,
   });
