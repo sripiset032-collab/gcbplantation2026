@@ -1,4 +1,5 @@
-import { LogOut, UserRound } from "lucide-react";
+import Link from "next/link";
+import { KeyRound, LogOut, UserRound } from "lucide-react";
 import { RoleBadge } from "@/components/ui/role-badge";
 import type { Role } from "@/lib/types";
 
@@ -26,7 +27,14 @@ export function UserMenu({ name, email, role }: { name: string; email: string; r
             <RoleBadge role={role} />
           </div>
         </div>
-        <form action="/auth/signout" method="post" className="mt-1 border-t border-slate-100 pt-1">
+        <Link
+          href="/reset-password"
+          className="mt-1 flex w-full items-center gap-2 rounded-lg border-t border-slate-100 px-2 py-2 text-sm text-slate-700 transition hover:bg-slate-50"
+        >
+          <KeyRound className="size-4" aria-hidden />
+          เปลี่ยนรหัสผ่าน
+        </Link>
+        <form action="/auth/signout" method="post" className="border-t border-slate-100 pt-1">
           <button
             type="submit"
             className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-rose-700 transition hover:bg-rose-50"

@@ -10,6 +10,7 @@ import {
   Receipt,
   Settings,
   Truck,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import type { Role } from "@/lib/types";
@@ -47,7 +48,7 @@ const TABS: Tab[] = [
     shortLabel: "ค่าใช้จ่าย",
     icon: Receipt,
     roles: ["owner", "admin", "staff"],
-    available: false,
+    available: true,
   },
   {
     href: "/deliveries",
@@ -63,6 +64,14 @@ const TABS: Tab[] = [
     shortLabel: "Plant",
     icon: Building2,
     roles: ["owner", "admin"],
+    available: true,
+  },
+  {
+    href: "/users",
+    label: "จัดการผู้ใช้",
+    shortLabel: "ผู้ใช้",
+    icon: Users,
+    roles: ["owner"],
     available: true,
   },
   {

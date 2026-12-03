@@ -63,3 +63,11 @@ export function daysBetween(from: string, to: string): number {
   const b = Date.parse(`${to.slice(0, 10)}T00:00:00Z`);
   return Math.round((b - a) / 86_400_000);
 }
+
+const moneyFmt = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Baht with satang, for ledgers and receipts, e.g. '฿3,250.50'. */
+export function formatBahtExact(value: number): string {
+  const sign = value < 0 ? "-" : "";
+  return `${sign}฿${moneyFmt.format(Math.abs(value))}`;
+}
