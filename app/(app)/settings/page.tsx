@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { DocumentSettingsForm } from "@/components/settings/document-settings-form";
 import { SettingsView } from "@/components/settings/settings-view";
+import { loadDocumentSettings } from "@/lib/document-settings";
 import { requireSession } from "@/lib/auth";
 import { appBaseUrl, emailConfig } from "@/lib/email";
 import { serviceKeyStatus } from "@/lib/supabase/admin";
@@ -28,7 +30,10 @@ export default async function SettingsPage() {
   const cfg = emailConfig();
   const appUrlEnv = process.env.NEXT_PUBLIC_APP_URL?.trim() || null;
 
+  const docSettings = await loadDocumentSettings(supabase);
+
   return (
+    <div className="space-y-6">
     <SettingsView
       canEdit={profile.role === "owner"}
       settings={{
@@ -47,5 +52,7 @@ export default async function SettingsPage() {
         serviceKey: serviceKeyStatus() === "ok",
       }}
     />
+    <DocumentSettingsForm initial={docSettings} canEdit={profile.role === "owner"} />
+    </div>
   );
 }

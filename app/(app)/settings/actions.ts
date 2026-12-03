@@ -63,3 +63,41 @@ export async function sendTestEmail(): Promise<TestEmailResult> {
   });
   return result.ok ? { ok: true, to, cc } : result;
 }
+
+export interface DocumentSettingsInput {
+  company_name_th: string;
+  company_name_en: string;
+  bank_name: string;
+  bank_branch: string;
+  bank_account_no: string;
+  bank_account_name: string;
+  payment_terms_days: number;
+}
+
+export async function saveDocumentSettings(input: DocumentSettingsInput): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { profile } = await requireSession();
+  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่แก้ไขการตั้งค่าได้" };
+  if (!input.company_name_th.trim()) return { ok: false, error: "กรุณากรอกชื่อบริษัท (ภาษาไทย)" };
+  const days = Math.round(input.payment_terms_days);
+  if (!Number.isFinite(days) || days < 0 || days > 365) return { ok: false, error: "จำนวนวันกำหนดชำระต้องอยู่ระหว่าง 0–365" };
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("document_settings")
+    .update({
+      company_name_th: input.company_name_th.trim(),
+      company_name_en: input.company_name_en.trim(),
+      bank_name: input.bank_name.trim(),
+      bank_branch: input.bank_branch.trim(),
+      bank_account_no: input.bank_account_no.trim(),
+      bank_account_name: input.bank_account_name.trim(),
+      payment_terms_days: days,
+    })
+    .eq("id", 1)
+    .select("id");
+  if (error) return { ok: false, error: error.message.includes("document_settings") ? "ยังไม่ได้รันไฟล์ SQL ขั้นที่ 9 ใน Supabase" : thaiDbError(error) };
+  if (!data?.length) return { ok: false, error: NO_PERMISSION };
+  revalidatePath("/settings");
+  revalidatePath("/deliveries");
+  return { ok: true };
+}

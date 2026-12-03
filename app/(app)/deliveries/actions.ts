@@ -11,6 +11,7 @@ export interface DeliveryInput {
   delivery_date: string;
   plant_id: string;
   sub_plot_id: string;
+  customer_id: string | null;
   customer_name: string;
   product: string;
   truck_plate: string;
@@ -19,6 +20,15 @@ export interface DeliveryInput {
   weighbridge_ticket_url: string | null;
   po_number: string;
   po_document_url: string | null;
+  ticket_no: string;
+  delivery_photo_url: string | null;
+  payment_due_date: string;
+  payment_slip_url: string | null;
+  /** 'YYYY-MM-DDTHH:mm' in Bangkok time, or "" */
+  payment_paid_at: string;
+  payment_amount: number | null;
+  payment_ref: string;
+  payment_memo: string;
 }
 
 export interface PoUpdateInput {
@@ -42,8 +52,11 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
 
   if (!DATE_RE.test(input.delivery_date)) return { ok: false, error: "กรุณาเลือกวันที่ส่งมอบ" };
   if (!input.plant_id || !input.sub_plot_id) return { ok: false, error: "กรุณาเลือก Plant และแปลงย่อย" };
-  if (!input.customer_name.trim()) return { ok: false, error: "กรุณากรอกชื่อลูกค้า" };
+  if (!input.customer_id && !input.customer_name.trim()) return { ok: false, error: "กรุณาเลือกลูกค้า" };
   if (!(PRODUCTS as readonly string[]).includes(input.product)) return { ok: false, error: "กรุณาเลือกสินค้า" };
+  if (input.payment_due_date && !DATE_RE.test(input.payment_due_date)) return { ok: false, error: "กำหนดชำระเงินไม่ถูกต้อง" };
+  if (input.payment_paid_at && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(input.payment_paid_at)) return { ok: false, error: "วันที่/เวลาโอนไม่ถูกต้อง" };
+  if (input.payment_amount !== null && (!Number.isFinite(input.payment_amount) || input.payment_amount < 0)) return { ok: false, error: "จำนวนเงินที่โอนไม่ถูกต้อง" };
   if (!Number.isFinite(input.net_weight_tons) || input.net_weight_tons <= 0) return { ok: false, error: "น้ำหนักสุทธิต้องมากกว่า 0" };
   if (!Number.isFinite(input.price_per_ton) || input.price_per_ton < 0) return { ok: false, error: "ราคาต่อตันต้องเป็น 0 หรือมากกว่า" };
 
@@ -59,13 +72,30 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
     weighbridge_ticket_url: input.weighbridge_ticket_url || null,
     po_number: input.po_number.trim() || null,
     po_document_url: input.po_document_url || null,
+    ticket_no: input.ticket_no.trim() || null,
+    delivery_photo_url: input.delivery_photo_url || null,
+    payment_due_date: input.payment_due_date || null,
+    payment_slip_url: input.payment_slip_url || null,
+    payment_paid_at: input.payment_paid_at ? `${input.payment_paid_at}:00+07:00` : null,
+    payment_amount: input.payment_amount === null ? null : Math.round(input.payment_amount * 100) / 100,
+    payment_ref: input.payment_ref.trim() || null,
+    payment_memo: input.payment_memo.trim() || null,
   };
 
   const supabase = await createClient();
 
+  if (input.customer_id) {
+    // Store the customer's current name on the delivery (the document keeps the name it was issued with)
+    const { data: customer } = await supabase.from("customers").select("name").eq("id", input.customer_id).maybeSingle<{ name: string }>();
+    if (!customer) return { ok: false, error: "ไม่พบลูกค้าที่เลือก กรุณาเลือกใหม่" };
+    Object.assign(row, { customer_id: input.customer_id, customer_name: customer.name });
+  }
+
   if (input.id) {
     if (profile.role === "staff") return { ok: false, error: "หัวหน้าแปลงแก้ไขรายการส่งมอบไม่ได้ กรุณาแจ้งฝ่ายบัญชี" };
     const { data, error } = await supabase.from("deliveries").update(row).eq("id", input.id).select("id, dn_number");
+    if (error && /product|ticket_no|payment_|delivery_photo/.test(error.message ?? ""))
+      return { ok: false, error: "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 8 และ 9 ใน Supabase ก่อน" };
     if (error) return { ok: false, error: thaiDbError(error) };
     if (!data?.length) return { ok: false, error: NO_PERMISSION };
     refresh();
@@ -80,7 +110,7 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
     .single();
   if (error || !data) {
     if (error?.code === "42501") return { ok: false, error: "คุณบันทึกการส่งมอบได้เฉพาะ Plant ที่ได้รับมอบหมายเท่านั้น" };
-    if (error?.message?.includes("product")) return { ok: false, error: "ฐานข้อมูลยังไม่มีช่องสินค้า กรุณารันไฟล์ SQL ขั้นที่ 8 ใน Supabase ก่อน" };
+    if (error && /product|ticket_no|payment_|delivery_photo/.test(error.message ?? "")) return { ok: false, error: "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 8 และ 9 ใน Supabase ก่อน" };
     return { ok: false, error: error ? thaiDbError(error) : "บันทึกไม่สำเร็จ" };
   }
 

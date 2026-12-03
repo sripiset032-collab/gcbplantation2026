@@ -17,6 +17,13 @@ export const ACTIVITY_STATUSES = ["เสร็จสิ้น", "กำลั�
 export const PRODUCTS = ["หญ้าสดสับ", "หญ้าแห้ง", "หญ้าหมัก"] as const;
 export type Product = (typeof PRODUCTS)[number];
 
+/** How each product is written on the customer's delivery note */
+export const PRODUCT_DOC: Record<string, { th: string; en: string }> = {
+  หญ้าสดสับ: { th: "หญ้าเนเปียร์สับ (สด)", en: "Fresh Chopped Napier Grass" },
+  หญ้าแห้ง: { th: "หญ้าเนเปียร์แห้ง", en: "Napier Hay" },
+  หญ้าหมัก: { th: "หญ้าเนเปียร์หมัก", en: "Napier Grass Silage" },
+};
+
 export const PO_STATUSES = ["รอหลักฐาน PO", "แนบ PO เรียบร้อย", "วางบิลแล้ว"] as const;
 
 export const ROLE_LABELS: Record<Role, string> = {

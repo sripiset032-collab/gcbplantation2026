@@ -52,6 +52,16 @@ export function formatThaiShortDate(isoDate: string): string {
   return shortDateFmt.format(new Date(`${isoDate.slice(0, 10)}T00:00:00Z`));
 }
 
+/** ISO timestamp -> 'YYYY-MM-DDTHH:mm' in Bangkok time, for <input type="datetime-local">. */
+export function isoToBangkokInput(iso: string | null): string {
+  if (!iso) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(iso));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
+}
+
 /** Today's date in Thailand as 'YYYY-MM-DD'. */
 export function todayInBangkok(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());

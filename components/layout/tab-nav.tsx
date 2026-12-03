@@ -10,6 +10,7 @@ import {
   Receipt,
   Settings,
   Truck,
+  UsersRound,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -56,6 +57,14 @@ const TABS: Tab[] = [
     shortLabel: "ส่งมอบ & PO",
     icon: Truck,
     roles: ["owner", "admin", "staff"],
+    available: true,
+  },
+  {
+    href: "/customers",
+    label: "จัดการลูกค้า",
+    shortLabel: "ลูกค้า",
+    icon: UsersRound,
+    roles: ["owner", "admin"],
     available: true,
   },
   {

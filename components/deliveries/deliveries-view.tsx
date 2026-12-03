@@ -14,7 +14,8 @@ import { Lightbox, type LightboxImage } from "@/components/ui/lightbox";
 import { Modal } from "@/components/ui/modal";
 import { PO_STATUSES, PRODUCTS } from "@/lib/constants";
 import type { DeliveriesData, DeliveryItem } from "@/lib/deliveries";
-import { formatBahtExact, formatNumber, formatThaiShortDate } from "@/lib/format";
+import { addDays } from "@/lib/document-settings";
+import { formatBahtExact, formatNumber, formatThaiShortDate, isoToBangkokInput } from "@/lib/format";
 import type { Role } from "@/lib/types";
 
 const PAGE = 100;
@@ -53,7 +54,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         (!product || d.product === product) &&
         (!from || d.deliveryDate >= from) &&
         (!to || d.deliveryDate <= to) &&
-        (!q || [d.dnNumber, d.customerName, d.truckPlate, d.poNumber ?? "", d.product].some((v) => v.toLowerCase().includes(q))),
+        (!q || [d.dnNumber, d.customerName, d.customerCode ?? "", d.truckPlate, d.poNumber ?? "", d.product].some((v) => v.toLowerCase().includes(q))),
     );
   }, [data.deliveries, search, status, subPlot, product, from, to]);
 
@@ -102,6 +103,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         delivery_date: data.today,
         plant_id: data.form.plants.length === 1 ? data.form.plants[0].id : "",
         sub_plot_id: "",
+        customer_id: null,
         customer_name: "",
         product: PRODUCTS[0],
         truck_plate: "",
@@ -110,6 +112,14 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         weighbridge_ticket_url: null,
         po_number: "",
         po_document_url: null,
+        ticket_no: "",
+        delivery_photo_url: null,
+        payment_due_date: addDays(data.today, data.paymentTermsDays),
+        payment_slip_url: null,
+        payment_paid_at: "",
+        payment_amount: null,
+        payment_ref: "",
+        payment_memo: "",
       },
     });
   }
@@ -122,6 +132,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         delivery_date: d.deliveryDate,
         plant_id: d.plantId,
         sub_plot_id: d.subPlotId,
+        customer_id: d.customerId,
         customer_name: d.customerName,
         product: d.product,
         truck_plate: d.truckPlate,
@@ -130,6 +141,14 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         weighbridge_ticket_url: d.ticketUrl,
         po_number: d.poNumber ?? "",
         po_document_url: d.poDocumentUrl,
+        ticket_no: d.ticketNo ?? "",
+        delivery_photo_url: d.deliveryPhotoUrl,
+        payment_due_date: d.paymentDueDate ?? "",
+        payment_slip_url: d.paymentSlipUrl,
+        payment_paid_at: isoToBangkokInput(d.paymentPaidAt),
+        payment_amount: d.paymentAmount,
+        payment_ref: d.paymentRef ?? "",
+        payment_memo: d.paymentMemo ?? "",
       },
     });
   }
@@ -356,6 +375,8 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                 : data.form
             }
             customers={data.customers}
+            customerList={data.customerList}
+            paymentTermsDays={data.paymentTermsDays}
             onCancel={() => setDialog(null)}
             onSaved={(id, dnNumber) => {
               setDialog({ kind: "saved", id, dnNumber, isNew: !formInitial.id });
@@ -496,9 +517,23 @@ function ProductChip({ product }: { product: string }) {
 }
 
 function PoCell({ d, onOpen }: { d: DeliveryItem; onOpen: (url: string, caption: string) => void }) {
+  const paid = Boolean(d.paymentSlipUrl || d.paymentPaidAt);
   return (
     <div className="space-y-1">
-      <PoStatusBadge status={d.poStatus} />
+      <div className="flex flex-wrap items-center gap-1">
+        <PoStatusBadge status={d.poStatus} />
+        {paid && (
+          <button
+            type="button"
+            disabled={!d.paymentSlipUrl}
+            onClick={() => d.paymentSlipUrl && onOpen(d.paymentSlipUrl, `สลิปโอนเงิน ${d.dnNumber}`)}
+            className="inline-flex items-center rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white enabled:hover:bg-emerald-700"
+            aria-label={`ชำระเงินแล้ว ${d.dnNumber}${d.paymentSlipUrl ? " ดูสลิป" : ""}`}
+          >
+            ชำระแล้ว
+          </button>
+        )}
+      </div>
       {(d.poNumber || d.poDocumentUrl) && (
         <p className="flex items-center gap-1.5 text-xs text-slate-600">
           {d.poNumber ?? "ไม่มีเลขที่"}

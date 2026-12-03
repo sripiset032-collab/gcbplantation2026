@@ -1,11 +1,15 @@
 "use client";
 
 import { useMemo, useState, useTransition, type FormEvent } from "react";
+import { UserPlus } from "lucide-react";
 import { saveDelivery, type DeliveryInput } from "@/app/(app)/deliveries/actions";
+import { CustomerForm, customerToInput, nextCustomerCode } from "@/components/customers/customer-form";
 import { FileAttach, type PickedFile } from "@/components/ui/file-attach";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
-import type { DeliveriesData } from "@/lib/deliveries";
 import { PRODUCTS } from "@/lib/constants";
+import type { Customer } from "@/lib/customers";
+import type { DeliveriesData } from "@/lib/deliveries";
+import { addDays } from "@/lib/document-settings";
 import { formatBahtExact } from "@/lib/format";
 import { uploadEvidence } from "@/lib/storage";
 
@@ -15,20 +19,31 @@ export function DeliveryForm({
   initial,
   form,
   customers,
+  customerList,
+  paymentTermsDays,
   onSaved,
   onCancel,
 }: {
   initial: DeliveryInput;
   form: DeliveriesData["form"];
+  /** Last price per customer name + product, for autofill */
   customers: DeliveriesData["customers"];
+  customerList: Customer[];
+  paymentTermsDays: number;
   onSaved: (id: string, dnNumber: string) => void;
   onCancel: () => void;
 }) {
   const [values, setValues] = useState<DeliveryInput>(initial);
   const [weightText, setWeightText] = useState(initial.net_weight_tons ? String(initial.net_weight_tons) : "");
   const [priceText, setPriceText] = useState(initial.price_per_ton ? String(initial.price_per_ton) : "");
+  const [amountText, setAmountText] = useState(initial.payment_amount === null ? "" : String(initial.payment_amount));
+  const [list, setList] = useState<Customer[]>(customerList);
+  const [adding, setAdding] = useState(false);
+  const [dueTouched, setDueTouched] = useState(Boolean(initial.id));
   const [ticket, setTicket] = useState<PickedFile | null>(null);
+  const [photo, setPhoto] = useState<PickedFile | null>(null);
   const [po, setPo] = useState<PickedFile | null>(null);
+  const [slip, setSlip] = useState<PickedFile | null>(null);
   const [busyFiles, setBusyFiles] = useState(0);
   const [phase, setPhase] = useState<"idle" | "uploading" | "saving">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +53,14 @@ export function DeliveryForm({
   const total = (toNumber(weightText) || 0) * (toNumber(priceText) || 0);
   const set = (patch: Partial<DeliveryInput>) => setValues((v) => ({ ...v, ...patch }));
   const busy = (b: boolean) => setBusyFiles((n) => n + (b ? 1 : -1));
+  const selected = list.find((c) => c.id === values.customer_id) ?? null;
+  // Old rows saved before the customer list existed keep their typed name
+  const legacyName = !values.customer_id && values.customer_name ? values.customer_name : null;
+  const hasPayment = Boolean(values.payment_slip_url || values.payment_paid_at || values.payment_ref || initial.payment_amount !== null);
+
+  function dueFor(date: string, customer: Customer | null) {
+    return date ? addDays(date, customer?.payment_terms_days ?? paymentTermsDays) : "";
+  }
 
   // Last price this customer paid for this product (falls back to any product)
   function lastPrice(name: string, product: string) {
@@ -45,10 +68,18 @@ export function DeliveryForm({
     return exact?.lastPrice ?? customers.find((c) => c.name === name)?.lastPrice ?? 0;
   }
 
-  function onCustomer(name: string) {
-    set({ customer_name: name });
-    const price = lastPrice(name, values.product);
+  function chooseCustomer(customer: Customer | null) {
+    set({
+      customer_id: customer?.id ?? null,
+      customer_name: customer?.name ?? "",
+      ...(dueTouched ? {} : { payment_due_date: dueFor(values.delivery_date, customer) }),
+    });
+    const price = customer ? lastPrice(customer.name, values.product) : 0;
     if (!priceText && price > 0) setPriceText(String(price));
+  }
+
+  function onDate(date: string) {
+    set({ delivery_date: date, ...(dueTouched ? {} : { payment_due_date: dueFor(date, selected) }) });
   }
 
   function onProduct(product: string) {
@@ -62,13 +93,26 @@ export function DeliveryForm({
   function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!values.customer_id && !legacyName) {
+      setError("กรุณาเลือกลูกค้า หรือกด เพิ่มลูกค้าใหม่");
+      return;
+    }
+    const amount = amountText.trim() === "" ? null : toNumber(amountText);
+    if (amount !== null && !Number.isFinite(amount)) {
+      setError("จำนวนเงินที่โอนไม่ถูกต้อง");
+      return;
+    }
     startTransition(async () => {
       let ticketUrl = values.weighbridge_ticket_url;
+      let photoUrl = values.delivery_photo_url;
       let poUrl = values.po_document_url;
+      let slipUrl = values.payment_slip_url;
       try {
-        if (ticket || po) setPhase("uploading");
+        if (ticket || photo || po || slip) setPhase("uploading");
         if (ticket) ticketUrl = await uploadEvidence(ticket.file, "tickets");
+        if (photo) photoUrl = await uploadEvidence(photo.file, "tickets");
         if (po) poUrl = await uploadEvidence(po.file, "po-docs");
+        if (slip) slipUrl = await uploadEvidence(slip.file, "receipts");
       } catch (err) {
         setPhase("idle");
         setError(err instanceof Error ? err.message : "อัปโหลดไฟล์ไม่สำเร็จ");
@@ -80,7 +124,10 @@ export function DeliveryForm({
         net_weight_tons: toNumber(weightText),
         price_per_ton: toNumber(priceText),
         weighbridge_ticket_url: ticketUrl,
+        delivery_photo_url: photoUrl,
         po_document_url: poUrl,
+        payment_slip_url: slipUrl,
+        payment_amount: amount,
       });
       setPhase("idle");
       if (result.ok) onSaved(result.id, result.dnNumber);
@@ -91,8 +138,47 @@ export function DeliveryForm({
   return (
     <form onSubmit={submit} className="space-y-5">
       <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="ลูกค้า" htmlFor="dl-customer" required className="sm:col-span-2" hint={selected?.phone ? `โทร ${selected.phone}` : undefined}>
+          <div className="flex gap-2">
+            <select
+              id="dl-customer"
+              value={values.customer_id ?? (legacyName ? "__legacy" : "")}
+              onChange={(e) => chooseCustomer(list.find((c) => c.id === e.target.value) ?? null)}
+              className={`${inputClass} min-w-0 flex-1`}
+            >
+              <option value="" disabled>
+                {list.length ? "เลือกลูกค้า" : "ยังไม่มีลูกค้า กด เพิ่มใหม่"}
+              </option>
+              {legacyName && <option value="__legacy">{legacyName} (ยังไม่อยู่ในทะเบียน)</option>}
+              {list.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.code} · {c.name}
+                </option>
+              ))}
+            </select>
+            <Button type="button" variant="secondary" onClick={() => setAdding((a) => !a)} aria-expanded={adding} className="shrink-0 px-3">
+              <UserPlus className="size-4" aria-hidden /> <span className="hidden sm:inline">เพิ่มใหม่</span>
+              <span className="sr-only sm:hidden">เพิ่มลูกค้าใหม่</span>
+            </Button>
+          </div>
+        </Field>
+        {adding && (
+          <div className="sm:col-span-2">
+            <CustomerForm
+              compact
+              initial={customerToInput(null)}
+              nextCode={nextCustomerCode(list)}
+              onCancel={() => setAdding(false)}
+              onSaved={(c) => {
+                setList((l) => [...l, c].sort((a, b) => a.code.localeCompare(b.code)));
+                setAdding(false);
+                chooseCustomer(c);
+              }}
+            />
+          </div>
+        )}
         <Field label="วันที่ส่งมอบ" htmlFor="dl-date" required>
-          <input id="dl-date" type="date" required value={values.delivery_date} onChange={(e) => set({ delivery_date: e.target.value })} className={inputClass} />
+          <input id="dl-date" type="date" required value={values.delivery_date} onChange={(e) => onDate(e.target.value)} className={inputClass} />
         </Field>
         <Field label="ทะเบียนรถ" htmlFor="dl-plate">
           <input id="dl-plate" value={values.truck_plate} onChange={(e) => set({ truck_plate: e.target.value })} className={inputClass} placeholder="เช่น 80-1234 สระบุรี" />
@@ -120,14 +206,6 @@ export function DeliveryForm({
               </option>
             ))}
           </select>
-        </Field>
-        <Field label="ชื่อลูกค้า" htmlFor="dl-customer" required className="sm:col-span-2" hint={customers.length ? "เลือกจากรายชื่อเดิมได้ ระบบจะใส่ราคาล่าสุดให้" : undefined}>
-          <input id="dl-customer" required list="dl-customers" value={values.customer_name} onChange={(e) => onCustomer(e.target.value)} className={inputClass} />
-          <datalist id="dl-customers">
-            {Array.from(new Set(customers.map((c) => c.name))).map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
         </Field>
         <fieldset className="sm:col-span-2">
           <legend className="mb-1.5 block text-sm font-medium text-slate-700">
@@ -160,23 +238,54 @@ export function DeliveryForm({
         <span className="text-xl font-semibold tabular-nums text-emerald-800">{formatBahtExact(total)}</span>
       </div>
 
-      <FileAttach
-        label="รูปใบชั่งน้ำหนัก"
-        emptyText="ถ่ายรูปใบชั่ง หรือเลือกไฟล์"
-        allowPdf
-        existingUrl={values.weighbridge_ticket_url}
-        picked={ticket}
-        onPick={setTicket}
-        onClear={() => {
-          setTicket(null);
-          set({ weighbridge_ticket_url: null });
-        }}
-        onBusyChange={busy}
-      />
+      <Field label="กำหนดชำระเงินภายในวันที่" htmlFor="dl-due" hint={selected?.payment_terms_days != null ? `เครดิตลูกค้า ${selected.payment_terms_days} วัน` : `ค่าเริ่มต้น ${paymentTermsDays} วันหลังส่งสินค้า`}>
+        <input
+          id="dl-due"
+          type="date"
+          value={values.payment_due_date}
+          onChange={(e) => {
+            setDueTouched(true);
+            set({ payment_due_date: e.target.value });
+          }}
+          className={inputClass}
+        />
+      </Field>
+
+      <fieldset className="space-y-4 rounded-xl border border-slate-200 p-4">
+        <legend className="px-1 text-sm font-medium text-slate-700">ใบชั่งน้ำหนักและรูปส่งสินค้า</legend>
+        <Field label="เลขที่ใบชั่ง" htmlFor="dl-ticket-no" hint="ไม่บังคับ เช่น T-01">
+          <input id="dl-ticket-no" value={values.ticket_no} onChange={(e) => set({ ticket_no: e.target.value })} className={inputClass} />
+        </Field>
+        <FileAttach
+          label="รูปใบชั่งน้ำหนัก"
+          emptyText="ถ่ายรูปใบชั่ง หรือเลือกไฟล์"
+          allowPdf
+          existingUrl={values.weighbridge_ticket_url}
+          picked={ticket}
+          onPick={setTicket}
+          onClear={() => {
+            setTicket(null);
+            set({ weighbridge_ticket_url: null });
+          }}
+          onBusyChange={busy}
+        />
+        <FileAttach
+          label="รูปถ่ายการส่งสินค้า (ไม่บังคับ)"
+          emptyText="ถ่ายรูปรถ/สินค้าตอนส่งถึงลูกค้า"
+          existingUrl={values.delivery_photo_url}
+          picked={photo}
+          onPick={setPhoto}
+          onClear={() => {
+            setPhoto(null);
+            set({ delivery_photo_url: null });
+          }}
+          onBusyChange={busy}
+        />
+      </fieldset>
 
       <fieldset className="space-y-4 rounded-xl border border-slate-200 p-4">
         <legend className="px-1 text-sm font-medium text-slate-700">ใบสั่งซื้อ PO (ถ้ามี)</legend>
-        <Field label="เลขที่ PO" htmlFor="dl-po">
+        <Field label="เลขที่ PO" htmlFor="dl-po" hint="พิมพ์ในช่อง อ้างอิง ของใบส่งสินค้า">
           <input id="dl-po" value={values.po_number} onChange={(e) => set({ po_number: e.target.value })} className={inputClass} placeholder="เช่น PO-2569-0012 หรือเว้นว่างถ้ายังไม่มี" />
         </Field>
         <FileAttach
@@ -194,6 +303,48 @@ export function DeliveryForm({
         />
         <p className="text-xs text-slate-500">ใส่ทั้งเลขที่ PO และไฟล์หลักฐานแล้ว สถานะจะเปลี่ยนเป็น “แนบ PO เรียบร้อย” อัตโนมัติ</p>
       </fieldset>
+
+      <details className="group rounded-xl border border-slate-200 p-4" open={hasPayment}>
+        <summary className="cursor-pointer text-sm font-medium text-slate-700 marker:text-slate-400">
+          หลักฐานการชำระเงิน (ถ้าลูกค้าโอนแล้ว)
+        </summary>
+        <div className="mt-4 space-y-4">
+          <FileAttach
+            label="สลิปโอนเงิน"
+            emptyText="แนบรูปสลิปโอนเงิน"
+            allowPdf
+            existingUrl={values.payment_slip_url}
+            picked={slip}
+            onPick={setSlip}
+            onClear={() => {
+              setSlip(null);
+              set({ payment_slip_url: null });
+            }}
+            onBusyChange={busy}
+          />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="วันที่/เวลาโอน" htmlFor="dl-paid-at">
+              <input id="dl-paid-at" type="datetime-local" value={values.payment_paid_at} onChange={(e) => set({ payment_paid_at: e.target.value })} className={inputClass} />
+            </Field>
+            <Field label="จำนวนเงินที่โอน (บาท)" htmlFor="dl-paid-amount" hint="ว่างไว้ = เท่ากับยอดในใบส่งสินค้า">
+              <input
+                id="dl-paid-amount"
+                inputMode="decimal"
+                value={amountText}
+                onChange={(e) => setAmountText(e.target.value)}
+                className={`${inputClass} text-right tabular-nums`}
+                placeholder={total ? total.toFixed(2) : "0.00"}
+              />
+            </Field>
+            <Field label="เลขที่รายการ" htmlFor="dl-paid-ref">
+              <input id="dl-paid-ref" value={values.payment_ref} onChange={(e) => set({ payment_ref: e.target.value })} className={inputClass} placeholder="ตามสลิป" />
+            </Field>
+            <Field label="บันทึกช่วยจำ" htmlFor="dl-paid-memo">
+              <input id="dl-paid-memo" value={values.payment_memo} onChange={(e) => set({ payment_memo: e.target.value })} className={inputClass} placeholder="เช่น เนเปียร์ 3.7@1200" />
+            </Field>
+          </div>
+        </div>
+      </details>
 
       <FormError message={error} />
       <FormActions>

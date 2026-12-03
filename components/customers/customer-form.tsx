@@ -1,0 +1,136 @@
+"use client";
+
+import { useState, useTransition, type FormEvent } from "react";
+import { saveCustomer, type CustomerInput } from "@/app/(app)/customers/actions";
+import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
+import type { Customer } from "@/lib/customers";
+
+export function customerToInput(c?: Customer | null): CustomerInput {
+  return {
+    id: c?.id,
+    code: c?.code ?? "",
+    name: c?.name ?? "",
+    phone: c?.phone ?? "",
+    address: c?.address ?? "",
+    tax_id: c?.tax_id ?? "",
+    payment_terms_days: c?.payment_terms_days === null || c?.payment_terms_days === undefined ? "" : String(c.payment_terms_days),
+    notes: c?.notes ?? "",
+  };
+}
+
+export function CustomerForm({
+  initial,
+  nextCode,
+  onSaved,
+  onCancel,
+  compact = false,
+}: {
+  initial: CustomerInput;
+  nextCode: string;
+  onSaved: (customer: Customer) => void;
+  onCancel: () => void;
+  /** Quick add inside the delivery form: name + phone only */
+  compact?: boolean;
+}) {
+  const [v, setV] = useState(initial);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const set = (key: keyof CustomerInput) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV((s) => ({ ...s, [key]: e.target.value }));
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    setError(null);
+    start(async () => {
+      const r = await saveCustomer(v);
+      if (r.ok) onSaved(r.customer);
+      else setError(r.error);
+    });
+  }
+
+  const fields = (
+    <>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {!compact && (
+          <Field label="รหัสลูกค้า" htmlFor="cus-code" hint={v.id ? undefined : `ว่างไว้ = ${nextCode}`}>
+            <input id="cus-code" value={v.code} onChange={set("code")} maxLength={12} className={`${inputClass} uppercase`} placeholder={nextCode} />
+          </Field>
+        )}
+        <Field label="ชื่อลูกค้า" htmlFor="cus-name" required className={compact ? "sm:col-span-2" : "sm:col-span-2"}>
+          <input id="cus-name" value={v.name} onChange={set("name")} className={inputClass} placeholder="เช่น คุณสมชาย ใจดี / บจก. ..." autoFocus={compact} />
+        </Field>
+        <Field label="เบอร์โทร" htmlFor="cus-phone">
+          <input id="cus-phone" type="tel" value={v.phone} onChange={set("phone")} className={inputClass} />
+        </Field>
+      </div>
+      {!compact && (
+        <>
+          <Field label="ที่อยู่" htmlFor="cus-address">
+            <textarea id="cus-address" rows={2} value={v.address} onChange={set("address")} className={inputClass} />
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="เลขประจำตัวผู้เสียภาษี" htmlFor="cus-tax" hint="ไม่บังคับ">
+              <input id="cus-tax" inputMode="numeric" value={v.tax_id} onChange={set("tax_id")} className={inputClass} />
+            </Field>
+            <Field label="เครดิต (วัน)" htmlFor="cus-terms" hint="ว่างไว้ = ใช้ค่าในหน้าตั้งค่า">
+              <input id="cus-terms" inputMode="numeric" value={v.payment_terms_days} onChange={set("payment_terms_days")} className={inputClass} />
+            </Field>
+          </div>
+          <Field label="หมายเหตุ" htmlFor="cus-notes" hint="เช่น One-time customer, ชำระเงินสด">
+            <input id="cus-notes" value={v.notes} onChange={set("notes")} className={inputClass} />
+          </Field>
+        </>
+      )}
+      <FormError message={error} />
+    </>
+  );
+
+  if (compact) {
+    return (
+      <div
+        className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4"
+        onKeyDown={(e) => {
+          // Enter adds the customer instead of submitting the delivery form around it
+          if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") {
+            e.preventDefault();
+            submit(e as unknown as FormEvent);
+          }
+        }}
+      >
+        <p className="text-sm font-medium text-emerald-900">เพิ่มลูกค้าใหม่ (รหัส {nextCode})</p>
+        {fields}
+        <div className="flex gap-2">
+          <Button type="button" onClick={(e) => submit(e as unknown as FormEvent)} pending={pending}>
+            เพิ่มลูกค้า
+          </Button>
+          <Button type="button" variant="ghost" onClick={onCancel}>
+            ยกเลิก
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      {fields}
+      <FormActions>
+        <Button type="button" variant="secondary" onClick={onCancel}>
+          ยกเลิก
+        </Button>
+        <Button type="submit" pending={pending}>
+          บันทึก
+        </Button>
+      </FormActions>
+    </form>
+  );
+}
+
+/** Next automatic code, e.g. C008 (the database assigns the real one). */
+export function nextCustomerCode(customers: { code: string }[]): string {
+  const max = customers.reduce((m, c) => {
+    const n = /^C(\d+)$/.exec(c.code)?.[1];
+    return n ? Math.max(m, Number(n)) : m;
+  }, 0);
+  return `C${String(max + 1).padStart(3, "0")}`;
+}

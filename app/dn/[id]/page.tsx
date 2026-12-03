@@ -1,23 +1,20 @@
+/* eslint-disable @next/next/no-img-element -- evidence photos come from Supabase Storage at print time */
 import type { Metadata } from "next";
 import { cache } from "react";
 import { notFound } from "next/navigation";
-import { Sprout } from "lucide-react";
 import { PrintToolbar } from "@/components/dn/print-toolbar";
 import { requireSession } from "@/lib/auth";
 import { bahtText } from "@/lib/baht-text";
+import { PRODUCT_DOC } from "@/lib/constants";
+import { addDays, loadDocumentSettings, maskAccount } from "@/lib/document-settings";
 import { createClient } from "@/lib/supabase/server";
-
-
-const money = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const longDate = new Intl.DateTimeFormat("th-TH", { dateStyle: "long", timeZone: "UTC" });
-const tons = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 
 interface Row {
   id: string;
   dn_number: string;
   delivery_date: string;
   plant_id: string;
-  sub_plot_id: string;
+  customer_id?: string | null;
   customer_name: string;
   product?: string | null;
   truck_plate: string;
@@ -26,25 +23,98 @@ interface Row {
   total_amount: number | string;
   weighbridge_ticket_url: string | null;
   po_number: string | null;
-  created_by: string | null;
+  ticket_no?: string | null;
+  delivery_photo_url?: string | null;
+  payment_due_date?: string | null;
+  payment_slip_url?: string | null;
+  payment_paid_at?: string | null;
+  payment_amount?: number | string | null;
+  payment_ref?: string | null;
+  payment_memo?: string | null;
 }
+
+const NAVY = "#1f3a5f";
+const money = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const tonsFmt = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+const kgFmt = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 0 });
+const price = (v: number) => (Number.isInteger(v) ? new Intl.NumberFormat("th-TH").format(v) : money.format(v));
+const isPdf = (url: string) => url.toLowerCase().split("?")[0].endsWith(".pdf");
+
+/** 2026-11-26 -> 26/11/2569 */
+function thaiDate(iso: string | null | undefined): string {
+  if (!iso) return "-";
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return `${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}/${y + 543}`;
+}
+
+/** ISO timestamp -> "26 พ.ย. 2569 เวลา 11:45 น." in Bangkok time */
+function thaiDateTime(iso: string): string {
+  const d = new Date(iso);
+  const date = new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" }).format(d);
+  const time = new Intl.DateTimeFormat("th-TH", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Bangkok" }).format(d);
+  return `${date} เวลา ${time} น.`;
+}
+
+const shortBank = (name: string) => name.replace(/^ธนาคาร/, "ธ.").replace(/\s*จำกัด\s*\(มหาชน\)\s*$/, "").trim();
 
 const loadDelivery = cache(async (id: string) => {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   await requireSession();
   const supabase = await createClient();
-  const { data } = await supabase
-    .from("deliveries")
-    .select("*")
-    .eq("id", id)
-    .maybeSingle<Row>();
+  const { data } = await supabase.from("deliveries").select("*").eq("id", id).maybeSingle<Row>();
   return data;
 });
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const d = await loadDelivery((await params).id);
   // Browsers use the page title as the default PDF file name.
-  return { title: { absolute: d ? `${d.dn_number} ${d.customer_name}` : "ใบส่งของ" } };
+  return { title: { absolute: d ? `${d.dn_number} ${d.customer_name}` : "ใบส่งสินค้า" } };
+}
+
+function DocHeader({ th, en, right }: { th: string; en: string; right: string }) {
+  return (
+    <header className="flex items-end justify-between gap-4 border-b-4 pb-2" style={{ borderColor: NAVY }}>
+      <div className="min-w-0">
+        <p className="text-xl font-bold sm:text-2xl" style={{ color: NAVY }}>
+          {th}
+        </p>
+        {en && <p className="text-xs text-slate-500">{en}</p>}
+      </div>
+      <p className="shrink-0 text-right text-xs text-slate-500">{right}</p>
+    </header>
+  );
+}
+
+function Sheet({ children, last = false }: { children: React.ReactNode; last?: boolean }) {
+  return (
+    <article
+      className={`dn-sheet mx-auto mb-6 w-full max-w-[210mm] bg-white p-5 text-[13px] leading-relaxed text-slate-800 shadow-sm sm:min-h-[297mm] sm:p-[14mm] print:mb-0 print:max-w-none ${last ? "" : "dn-break"}`}
+    >
+      {children}
+    </article>
+  );
+}
+
+function Bar({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="px-3 py-1.5 text-sm font-semibold text-white" style={{ backgroundColor: NAVY }}>
+      {children}
+    </p>
+  );
+}
+
+function Evidence({ url, alt, maxH }: { url: string; alt: string; maxH: string }) {
+  if (isPdf(url)) {
+    return (
+      <p className="p-4 text-sm">
+        ไฟล์ PDF แนบในระบบ:{" "}
+        <a href={url} className="break-all text-sky-700 underline">
+          {url}
+        </a>
+      </p>
+    );
+  }
+  return <img src={url} alt={alt} className="mx-auto block w-full object-contain" style={{ maxHeight: maxH }} />;
 }
 
 export default async function DeliveryNotePage({ params }: { params: Promise<{ id: string }> }) {
@@ -52,23 +122,31 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
   if (!d) notFound();
   const supabase = await createClient();
 
-  const [plantRes, creatorRes] = await Promise.all([
-    supabase.from("plants").select("*").eq("id", d.plant_id).maybeSingle<{ name: string; code: string; dn_label?: string | null; source?: string | null }>(),
-    d.created_by
-      ? supabase.from("profiles").select("full_name").eq("id", d.created_by).maybeSingle<{ full_name: string }>()
+  const [plantRes, customerRes, doc] = await Promise.all([
+    supabase.from("plants").select("*").eq("id", d.plant_id).maybeSingle<{ name: string; dn_label?: string | null; source?: string | null }>(),
+    d.customer_id
+      ? supabase.from("customers").select("*").eq("id", d.customer_id).maybeSingle<{ notes?: string | null; payment_terms_days?: number | null }>()
       : Promise.resolve({ data: null }),
+    loadDocumentSettings(supabase),
   ]);
   const plant = plantRes.data;
-  const creator = creatorRes.data?.full_name ?? "";
-  // Customer-facing names: "Plant 1" + Source, never the internal plant/sub-plot names
-  const plantLabel = plant?.dn_label?.trim() || plant?.name || "-";
-  const source = plant?.source?.trim() || "-";
-  const product = d.product?.trim() || "หญ้าสดสับ";
+  const customer = customerRes.data;
 
+  const product = d.product?.trim() || "หญ้าสดสับ";
+  const productDoc = PRODUCT_DOC[product] ?? { th: product, en: "" };
+  const plantLabel = plant?.dn_label?.trim() || plant?.name || "";
+  const source = plant?.source?.trim() || "";
   const weight = Number(d.net_weight_tons);
-  const price = Number(d.price_per_ton);
+  const unitPrice = Number(d.price_per_ton);
   const total = Number(d.total_amount);
   const date = String(d.delivery_date).slice(0, 10);
+  const due = d.payment_due_date ? String(d.payment_due_date).slice(0, 10) : addDays(date, customer?.payment_terms_days ?? doc.payment_terms_days);
+  const paidAmount = d.payment_amount === null || d.payment_amount === undefined ? total : Number(d.payment_amount);
+  const hasAttachments = Boolean(d.weighbridge_ticket_url || d.delivery_photo_url);
+  const hasPayment = Boolean(d.payment_slip_url || d.payment_paid_at || d.payment_ref);
+  const companyTh = doc.company_name_th || "GCB Plantation";
+  const attachRight = `เอกสารแนบ • เลขที่ ${d.dn_number}`;
+  const itemNote = [plantLabel, source && `Source: ${source}`, d.truck_plate && `ทะเบียนรถ ${d.truck_plate}`].filter(Boolean).join(" · ");
 
   return (
     <div className="dn-root min-h-screen bg-slate-100 py-6 print:bg-white print:py-0">
@@ -76,109 +154,241 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
         @page { size: A4; margin: 0; }
         @media print {
           html, body { background: #fff !important; }
-          .dn-sheet { box-shadow: none !important; border: 0 !important; margin: 0 !important; padding: 12mm 14mm !important; width: auto !important; min-height: 0 !important; }
+          .dn-sheet { box-shadow: none !important; margin: 0 !important; padding: 12mm 14mm !important; width: auto !important; min-height: 0 !important; }
+          .dn-break { break-after: page; }
           * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }
       `}</style>
       <PrintToolbar title={`${d.dn_number} ${d.customer_name}`} />
 
-      <article className="dn-sheet mx-auto w-full max-w-[210mm] bg-white p-6 text-[13px] leading-relaxed text-slate-800 shadow-sm sm:min-h-[297mm] sm:p-[14mm] print:max-w-none">
-        <header className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-emerald-700 pb-4">
-          <div className="flex items-center gap-3">
-            <span className="grid size-12 place-items-center rounded-xl bg-emerald-700 text-white">
-              <Sprout className="size-7" aria-hidden />
-            </span>
-            <div className="leading-tight">
-              <p className="text-xl font-bold tracking-tight text-slate-900">GCB Plantation</p>
-              <p className="text-xs text-slate-500">หญ้าเนเปียร์ · ข้าวฟ่างยักษ์ · พืชพลังงานชีวมวล</p>
-            </div>
-          </div>
-          <div className="text-right">
-            <h1 className="text-xl font-bold text-emerald-800">ใบส่งของ</h1>
-            <p className="text-xs tracking-widest text-slate-500">DELIVERY NOTE</p>
-          </div>
-        </header>
+      {/* ---------- Page 1: delivery note ---------- */}
+      <Sheet last={!hasAttachments && !hasPayment}>
+        <DocHeader th={companyTh} en={doc.company_name_en} right="ต้นฉบับ (สำหรับลูกค้าลงนามส่งคืน)" />
 
-        <section className="mt-5 grid gap-4 sm:grid-cols-[1fr_auto] print:grid-cols-[1fr_auto]">
-          <div className="rounded-lg border border-slate-200 p-3">
-            <p className="text-xs text-slate-500">ลูกค้า / Customer</p>
-            <p className="mt-0.5 text-base font-semibold text-slate-900">{d.customer_name}</p>
-            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-              <dt className="text-slate-500">ทะเบียนรถ</dt>
-              <dd>{d.truck_plate || "-"}</dd>
-              <dt className="text-slate-500">Plant</dt>
-              <dd>{plantLabel}</dd>
-              <dt className="text-slate-500">Source</dt>
-              <dd>{source}</dd>
-            </dl>
-          </div>
-          <dl className="grid grid-cols-[auto_auto] content-start gap-x-4 gap-y-1 rounded-lg border border-slate-200 p-3">
-            <dt className="text-slate-500">เลขที่ / No.</dt>
-            <dd className="font-semibold text-slate-900">{d.dn_number}</dd>
-            <dt className="text-slate-500">วันที่ / Date</dt>
-            <dd>{longDate.format(new Date(`${date}T00:00:00Z`))}</dd>
-            <dt className="text-slate-500">เลขที่ PO</dt>
-            <dd>{d.po_number || "-"}</dd>
+        <h1 className="mt-6 text-3xl font-bold sm:text-4xl" style={{ color: NAVY }}>
+          ใบส่งสินค้า / ใบรับสินค้า
+        </h1>
+        <p className="text-sm text-slate-500 italic">Delivery Note{productDoc.en ? ` — ${productDoc.en}` : ""}</p>
+
+        <section className="mt-4 flex flex-wrap justify-between gap-x-6 gap-y-1 text-[15px]">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-6">
+            <dt>ลูกค้า :</dt>
+            <dd className="font-medium">{d.customer_name}</dd>
+            <dt>วันที่ส่งสินค้า :</dt>
+            <dd>{thaiDate(date)}</dd>
+          </dl>
+          <dl className="grid grid-cols-[auto_auto] content-start gap-x-1 text-right">
+            <dt>เลขที่ :</dt>
+            <dd className="text-left font-medium">{d.dn_number}</dd>
+            <dt>อ้างอิง :</dt>
+            <dd className="text-left">{d.po_number || "........................"}</dd>
           </dl>
         </section>
 
-        <table className="mt-5 w-full border-collapse text-[13px]">
+        <table className="mt-4 w-full border-collapse text-[14px]">
           <thead>
-            <tr className="bg-emerald-700 text-white">
-              <th scope="col" className="w-10 px-2 py-2 text-center font-medium">ลำดับ</th>
-              <th scope="col" className="px-2 py-2 text-left font-medium">รายการ</th>
-              <th scope="col" className="px-2 py-2 text-right font-medium">น้ำหนักสุทธิ (ตัน)</th>
-              <th scope="col" className="px-2 py-2 text-right font-medium">ราคา/ตัน (บาท)</th>
-              <th scope="col" className="px-2 py-2 text-right font-medium">จำนวนเงิน (บาท)</th>
+            <tr className="text-white" style={{ backgroundColor: NAVY }}>
+              <th scope="col" className="w-14 px-2 py-2 font-semibold">ลำดับ</th>
+              <th scope="col" className="px-2 py-2 font-semibold">รายการสินค้า</th>
+              <th scope="col" className="w-20 px-2 py-2 text-center leading-tight font-semibold">
+                จำนวน
+                <br />
+                (ตัน)
+              </th>
+              <th scope="col" className="w-14 px-2 py-2 font-semibold">หน่วย</th>
+              <th scope="col" className="w-28 px-2 py-2 text-center leading-tight font-semibold">
+                ราคาต่อหน่วย
+                <br />
+                (บาท/ตัน)
+              </th>
+              <th scope="col" className="w-28 px-2 py-2 text-center leading-tight font-semibold">
+                จำนวนเงิน
+                <br />
+                (บาท)
+              </th>
             </tr>
           </thead>
-          <tbody>
-            <tr className="border-b border-slate-200 align-top">
-              <td className="px-2 py-3 text-center">1</td>
-              <td className="px-2 py-3">
-                <p className="font-medium text-slate-900">{product}</p>
-                <p className="text-xs text-slate-500">
-                  {plantLabel} · Source: {source}
-                  {d.weighbridge_ticket_url ? " · อ้างอิงใบชั่งน้ำหนักที่แนบในระบบ" : ""}
-                </p>
+          <tbody className="[&_td]:border [&_td]:border-slate-300">
+            <tr className="bg-slate-50 align-top">
+              <td className="px-2 py-2 text-center">1</td>
+              <td className="px-2 py-2">
+                <p>{productDoc.th}</p>
+                {itemNote && <p className="text-xs text-slate-500">{itemNote}</p>}
               </td>
-              <td className="px-2 py-3 text-right tabular-nums">{tons.format(weight)}</td>
-              <td className="px-2 py-3 text-right tabular-nums">{money.format(price)}</td>
-              <td className="px-2 py-3 text-right tabular-nums">{money.format(total)}</td>
+              <td className="px-2 py-2 text-right tabular-nums">{tonsFmt.format(weight)}</td>
+              <td className="px-2 py-2 text-center">ตัน</td>
+              <td className="px-2 py-2 text-right tabular-nums">{price(unitPrice)}</td>
+              <td className="px-2 py-2 text-right tabular-nums">{money.format(total)}</td>
             </tr>
+            {[0, 1].map((i) => (
+              <tr key={i} className="h-8">
+                <td />
+                <td />
+                <td />
+                <td />
+                <td />
+                <td />
+              </tr>
+            ))}
           </tbody>
           <tfoot>
-            <tr>
-              <td colSpan={3} className="px-2 pt-3 align-top">
-                <p className="rounded-md bg-slate-50 px-3 py-2 text-slate-700">({bahtText(total)})</p>
+            <tr className="border-y-4 border-double" style={{ borderColor: NAVY, backgroundColor: "#eef2f7" }}>
+              <th scope="row" colSpan={5} className="px-2 py-2 text-right text-base font-bold" style={{ color: NAVY }}>
+                รวมเป็นเงินทั้งสิ้น
+              </th>
+              <td className="border-l border-slate-300 px-2 py-2 text-right text-base font-bold tabular-nums" style={{ color: NAVY }}>
+                {money.format(total)}
               </td>
-              <th scope="row" className="px-2 pt-3 text-right align-top font-semibold">รวมทั้งสิ้น</th>
-              <td className="px-2 pt-3 text-right align-top text-base font-bold tabular-nums text-slate-900">{money.format(total)}</td>
             </tr>
           </tfoot>
         </table>
+        <p className="mt-2 text-right text-base font-bold" style={{ color: NAVY }}>
+          ({bahtText(total)})
+        </p>
 
-        <p className="mt-6 text-xs text-slate-500">ได้รับสินค้าตามรายการข้างต้นไว้ถูกต้องและอยู่ในสภาพเรียบร้อยแล้ว</p>
+        <section className="mt-5 text-[14px]">
+          <p className="font-bold text-slate-600">หมายเหตุ :</p>
+          <p className="font-bold text-red-700">
+            1. กำหนดชำระเงินภายในวันที่ {thaiDate(due)}
+            {customer?.notes ? ` (${customer.notes})` : ""}
+          </p>
+          <p className="text-slate-600">2. กรุณาตรวจสอบสินค้า ลงนามรับสินค้า และส่งเอกสารฉบับนี้กลับคืนบริษัทฯ</p>
+        </section>
 
-        <section className="mt-14 grid grid-cols-3 gap-6 text-center">
+        {doc.bank_account_no && (
+          <section className="mt-5 border border-slate-300 text-[14px]">
+            <Bar>ช่องทางการชำระเงิน (โอนเข้าบัญชี)</Bar>
+            <dl className="grid grid-cols-[30%_1fr] [&>*]:px-4 [&>*]:py-1.5 [&>dt]:text-slate-600">
+              <dt className="bg-slate-50">ธนาคาร</dt>
+              <dd className="bg-slate-50">{doc.bank_name}</dd>
+              <dt>สาขา</dt>
+              <dd>{doc.bank_branch || "-"}</dd>
+              <dt className="bg-slate-50">เลขที่บัญชี</dt>
+              <dd className="bg-slate-50 text-xl font-bold tracking-wide" style={{ color: NAVY }}>
+                {doc.bank_account_no}
+              </dd>
+              <dt>ชื่อบัญชี</dt>
+              <dd>{doc.bank_account_name}</dd>
+            </dl>
+          </section>
+        )}
+
+        <p className="mt-6 text-center text-base text-slate-700 italic">ได้รับสินค้าตามรายการข้างต้นไว้ถูกต้องครบถ้วนและอยู่ในสภาพเรียบร้อยแล้ว</p>
+        <section className="mt-8 grid grid-cols-2 gap-6 text-center text-[14px]">
           {[
-            { label: "ผู้ส่งของ", name: creator },
-            { label: "ผู้รับของ", name: "" },
-            { label: "ผู้ตรวจสอบ", name: "" },
+            { role: "ผู้ส่งสินค้า", name: "........................................" },
+            { role: "ผู้รับสินค้า", name: ` ${d.customer_name} ` },
           ].map((s) => (
-            <div key={s.label} className="min-w-0">
-              <div className="h-10 border-b border-dotted border-slate-400" />
-              <p className="mt-1 truncate text-slate-600">{s.name ? `(${s.name})` : "(.......................)"}</p>
-              <p className="font-medium text-slate-800">{s.label}</p>
-              <p className="mt-2 text-xs text-slate-500">วันที่ ......./......./.......</p>
+            <div key={s.role} className="min-w-0 space-y-1.5">
+              <p>ลงชื่อ ........................................</p>
+              <p className="truncate">({s.name})</p>
+              <p className="font-bold">{s.role}</p>
+              <p>วันที่ ......../......../........</p>
             </div>
           ))}
         </section>
+      </Sheet>
 
-        <footer className="mt-12 border-t border-slate-200 pt-2 text-center text-[11px] text-slate-400">
-          เอกสารออกจากระบบ GCB Plantation · {d.dn_number}
-        </footer>
-      </article>
+      {/* ---------- Page 2: weighbridge ticket + delivery photo ---------- */}
+      {hasAttachments && (
+        <Sheet last={!hasPayment}>
+          <DocHeader th={companyTh} en={doc.company_name_en} right={attachRight} />
+          <h2 className="mt-6 text-2xl font-bold sm:text-3xl" style={{ color: NAVY }}>
+            เอกสารแนบ : {d.weighbridge_ticket_url ? "ใบตั๋วชั่งน้ำหนัก" : "ภาพถ่ายการส่งสินค้า"}
+          </h2>
+          <p className="text-sm text-slate-500 italic">
+            ลูกค้า {d.customer_name} • สินค้า {productDoc.th} • วันที่ส่ง {thaiDate(date)}
+          </p>
+
+          {d.weighbridge_ticket_url && (
+            <figure className="mt-4 break-inside-avoid border border-slate-300">
+              <Bar>
+                {d.ticket_no ? `${d.ticket_no}  |  ` : ""}วันที่ {thaiDate(date)} | น้ำหนักสุทธิ {kgFmt.format(weight * 1000)} กก. ({tonsFmt.format(weight)} ตัน)
+              </Bar>
+              <Evidence url={d.weighbridge_ticket_url} alt="ใบตั๋วชั่งน้ำหนัก" maxH="75mm" />
+            </figure>
+          )}
+
+          {d.delivery_photo_url && (
+            <>
+              {d.weighbridge_ticket_url && (
+                <h3 className="mt-6 text-lg font-bold" style={{ color: NAVY }}>
+                  ภาพถ่ายการส่งสินค้า
+                </h3>
+              )}
+              <figure className="mt-2 break-inside-avoid border border-slate-300">
+                <Bar>
+                  วันที่ {thaiDate(date)} | ส่ง{productDoc.th}ถึงลูกค้า
+                </Bar>
+                <Evidence url={d.delivery_photo_url} alt="ภาพถ่ายการส่งสินค้า" maxH={d.weighbridge_ticket_url ? "105mm" : "190mm"} />
+              </figure>
+            </>
+          )}
+        </Sheet>
+      )}
+
+      {/* ---------- Page 3: payment proof ---------- */}
+      {hasPayment && (
+        <Sheet last>
+          <DocHeader th={companyTh} en={doc.company_name_en} right={attachRight} />
+          <h2 className="mt-6 text-2xl font-bold sm:text-3xl" style={{ color: NAVY }}>
+            เอกสารแนบ : หลักฐานการชำระเงิน
+          </h2>
+          <p className="text-sm text-slate-500 italic">
+            ลูกค้า {d.customer_name} • สินค้า {productDoc.th} {tonsFmt.format(weight)} ตัน
+          </p>
+
+          <div className="mt-4 grid gap-5 sm:grid-cols-2 print:grid-cols-2">
+            <div className="space-y-4">
+              <table className="w-full border-collapse text-[14px] [&_td]:border [&_td]:border-slate-300 [&_td]:px-3 [&_td]:py-2 [&_th]:border [&_th]:border-slate-300 [&_th]:px-3 [&_th]:py-2">
+                <tbody>
+                  {(
+                    [
+                      ["อ้างอิงใบส่งสินค้า", d.dn_number],
+                      ["ผู้ชำระ", d.customer_name],
+                      ["ผู้รับเงิน", doc.bank_account_name ? `${doc.bank_account_name} (${shortBank(doc.bank_name)} ${maskAccount(doc.bank_account_no)})` : companyTh],
+                      ["วันที่/เวลาโอน", d.payment_paid_at ? thaiDateTime(d.payment_paid_at) : "-"],
+                      ["จำนวนเงิน", `${money.format(paidAmount)} บาท`],
+                      ["เลขที่รายการ", d.payment_ref || "-"],
+                      ["บันทึกช่วยจำ", d.payment_memo || "-"],
+                    ] as const
+                  ).map(([label, value], i) => (
+                    <tr key={label} className={i % 2 ? "bg-slate-50" : ""}>
+                      <th scope="row" className="w-[38%] text-left font-normal">
+                        {label}
+                      </th>
+                      <td className={label === "จำนวนเงิน" ? "text-lg font-bold" : "break-words"} style={label === "จำนวนเงิน" ? { color: NAVY } : undefined}>
+                        {value}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {Math.abs(paidAmount - total) < 0.005 ? (
+                <div className="rounded-md border border-emerald-700 bg-emerald-50 px-3 py-2 text-emerald-800">
+                  <p className="font-bold">✓ ได้รับชำระเงินครบถ้วนตามใบส่งสินค้าเลขที่ {d.dn_number}</p>
+                  <p className="text-sm">
+                    ยอดตามใบส่งสินค้า {money.format(total)} บาท = ยอดโอน {money.format(paidAmount)} บาท
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-md border border-amber-600 bg-amber-50 px-3 py-2 text-amber-900">
+                  <p className="font-bold">ยอดโอนไม่ตรงกับใบส่งสินค้า</p>
+                  <p className="text-sm">
+                    ยอดตามใบส่งสินค้า {money.format(total)} บาท · ยอดโอน {money.format(paidAmount)} บาท · ต่างกัน {money.format(paidAmount - total)} บาท
+                  </p>
+                </div>
+              )}
+            </div>
+            {d.payment_slip_url && (
+              <figure className="border border-slate-300">
+                <Bar>สลิปโอนเงิน</Bar>
+                <Evidence url={d.payment_slip_url} alt="สลิปโอนเงิน" maxH="200mm" />
+              </figure>
+            )}
+          </div>
+        </Sheet>
+      )}
     </div>
   );
 }

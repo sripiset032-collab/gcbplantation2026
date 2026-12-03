@@ -1,4 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
+import { loadCustomers, type Customer } from "@/lib/customers";
+import { loadDocumentSettings } from "@/lib/document-settings";
 import { todayInBangkok } from "@/lib/format";
 import type { Plant, Profile } from "@/lib/types";
 
@@ -11,6 +13,8 @@ export interface DeliveryItem {
   plantCode: string;
   subPlotId: string;
   subPlotName: string;
+  customerId: string | null;
+  customerCode: string | null;
   customerName: string;
   product: string;
   truckPlate: string;
@@ -21,6 +25,14 @@ export interface DeliveryItem {
   poNumber: string | null;
   poDocumentUrl: string | null;
   poStatus: string;
+  ticketNo: string | null;
+  deliveryPhotoUrl: string | null;
+  paymentDueDate: string | null;
+  paymentSlipUrl: string | null;
+  paymentPaidAt: string | null;
+  paymentAmount: number | null;
+  paymentRef: string | null;
+  paymentMemo: string | null;
   createdBy: string | null;
   creatorName: string | null;
   createdAt: string;
@@ -37,6 +49,10 @@ export interface DeliveriesData {
   customers: { name: string; product: string; lastPrice: number }[];
   filterSubPlots: { id: string; label: string }[];
   truncated: boolean;
+  /** Customer master (empty until the step-9 SQL is run) */
+  customerList: Customer[];
+  /** Default days from delivery to payment due date (document settings) */
+  paymentTermsDays: number;
 }
 
 interface DeliveryRow {
@@ -45,6 +61,7 @@ interface DeliveryRow {
   delivery_date: string;
   plant_id: string;
   sub_plot_id: string;
+  customer_id?: string | null;
   customer_name: string;
   product: string | null;
   truck_plate: string;
@@ -55,6 +72,14 @@ interface DeliveryRow {
   po_number: string | null;
   po_document_url: string | null;
   po_status: string;
+  ticket_no?: string | null;
+  delivery_photo_url?: string | null;
+  payment_due_date?: string | null;
+  payment_slip_url?: string | null;
+  payment_paid_at?: string | null;
+  payment_amount?: number | string | null;
+  payment_ref?: string | null;
+  payment_memo?: string | null;
   created_by: string | null;
   created_at: string;
 }
@@ -78,11 +103,14 @@ export async function loadDeliveries(options: {
     .limit(LIMIT);
   if (selectedPlant) query = query.eq("plant_id", selectedPlant.id);
 
-  const [deliveryRes, subPlotRes, profileRes] = await Promise.all([
+  const [deliveryRes, subPlotRes, profileRes, docSettings, customerList] = await Promise.all([
     query,
     supabase.from("sub_plots").select("id, plant_id, name").order("name"),
     supabase.from("profiles").select("id, full_name"),
+    loadDocumentSettings(supabase),
+    loadCustomers(supabase),
   ]);
+  const customerById = new Map(customerList.map((c) => [c.id, c]));
   const firstError = deliveryRes.error ?? subPlotRes.error ?? profileRes.error;
   if (firstError) throw new Error(`โหลดข้อมูลการส่งมอบไม่สำเร็จ: ${firstError.message}`);
 
@@ -101,6 +129,8 @@ export async function loadDeliveries(options: {
     plantCode: plantById.get(d.plant_id)?.code ?? "",
     subPlotId: d.sub_plot_id,
     subPlotName: subPlotById.get(d.sub_plot_id)?.name ?? "",
+    customerId: d.customer_id ?? null,
+    customerCode: d.customer_id ? (customerById.get(d.customer_id)?.code ?? null) : null,
     customerName: d.customer_name,
     product: d.product ?? "หญ้าสดสับ",
     truckPlate: d.truck_plate,
@@ -111,6 +141,14 @@ export async function loadDeliveries(options: {
     poNumber: d.po_number,
     poDocumentUrl: d.po_document_url,
     poStatus: d.po_status,
+    ticketNo: d.ticket_no ?? null,
+    deliveryPhotoUrl: d.delivery_photo_url ?? null,
+    paymentDueDate: d.payment_due_date ? String(d.payment_due_date).slice(0, 10) : null,
+    paymentSlipUrl: d.payment_slip_url ?? null,
+    paymentPaidAt: d.payment_paid_at ?? null,
+    paymentAmount: d.payment_amount === null || d.payment_amount === undefined ? null : num(d.payment_amount),
+    paymentRef: d.payment_ref ?? null,
+    paymentMemo: d.payment_memo ?? null,
     createdBy: d.created_by,
     creatorName: d.created_by ? (names.get(d.created_by) ?? null) : null,
     createdAt: d.created_at,
@@ -143,5 +181,7 @@ export async function loadDeliveries(options: {
       .filter((s) => !selectedPlant || s.plant_id === selectedPlant.id)
       .map((s) => ({ id: s.id, label: multiPlant ? `${plantById.get(s.plant_id)?.code ?? ""} · ${s.name}` : s.name })),
     truncated: rows.length >= LIMIT,
+    paymentTermsDays: docSettings.payment_terms_days,
+    customerList,
   };
 }
