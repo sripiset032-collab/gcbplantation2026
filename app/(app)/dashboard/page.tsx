@@ -1,0 +1,82 @@
+import type { Metadata } from "next";
+import { CalendarDays, Sprout } from "lucide-react";
+import { canSeeProfit, requireSession } from "@/lib/auth";
+import { loadDashboard } from "@/lib/dashboard";
+import { formatThaiDate } from "@/lib/format";
+import { getPlants, resolvePlant } from "@/lib/plants";
+import { Card } from "@/components/ui/card";
+import { KpiCards } from "@/components/dashboard/kpi-cards";
+import { PlantCards } from "@/components/dashboard/plant-cards";
+import { CostCategoryChart } from "@/components/dashboard/cost-category-chart";
+import { SubPlotChart } from "@/components/dashboard/sub-plot-chart";
+import { SubPlotTable } from "@/components/dashboard/sub-plot-table";
+
+export const metadata: Metadata = { title: "ภาพรวม & ต้นทุน" };
+
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ plant?: string | string[] }>;
+}) {
+  const [{ plant: plantParam }, session, plants] = await Promise.all([
+    searchParams,
+    requireSession(),
+    getPlants(),
+  ]);
+
+  const selectedPlant = resolvePlant(plants, plantParam);
+  const showProfit = canSeeProfit(session.profile);
+
+  if (plants.length === 0) {
+    return (
+      <div className="mx-auto max-w-lg rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
+        <Sprout className="mx-auto size-10 text-emerald-600" aria-hidden />
+        <h1 className="mt-4 text-lg font-semibold text-slate-900">ยังไม่มีข้อมูล Plant</h1>
+        <p className="mt-2 text-sm text-slate-500">
+          ผู้บริหารสามารถเพิ่ม Plant และแปลงย่อยได้จาก Supabase (ตาราง plants และ sub_plots)
+          หรือรันไฟล์ supabase/seed.sql เพื่อทดลองใช้งานด้วยข้อมูลตัวอย่าง
+        </p>
+      </div>
+    );
+  }
+
+  const data = await loadDashboard({ plants, selectedPlant, showProfit });
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">ภาพรวม & ต้นทุน</h1>
+          <p className="mt-1 text-sm text-slate-500">{data.scopeName}</p>
+        </div>
+        <p className="inline-flex items-center gap-1.5 text-sm text-slate-500">
+          <CalendarDays className="size-4" aria-hidden />
+          ข้อมูล ณ {formatThaiDate(new Date())}
+        </p>
+      </div>
+
+      <KpiCards kpi={data.kpi} showProfit={data.showProfit} />
+
+      <PlantCards plants={data.plants} selectedCode={data.selectedPlantCode} showProfit={data.showProfit} />
+
+      <div className="grid gap-6 lg:grid-cols-5">
+        <Card
+          className="lg:col-span-2"
+          title="ต้นทุนแยกตามหมวด"
+          description="รวมค่าใช้จ่ายแปลงย่อยและส่วนกลาง Plant"
+        >
+          <CostCategoryChart data={data.categories} />
+        </Card>
+        <Card
+          className="lg:col-span-3"
+          title="เปรียบเทียบรายแปลงย่อย"
+          description="รายได้จริง vs แผนรายได้ vs ต้นทุนรวม พร้อมตันส่งมอบ"
+        >
+          <SubPlotChart data={data.subPlotChart} />
+        </Card>
+      </div>
+
+      <SubPlotTable groups={data.groups} grandTotal={data.grandTotal} showProfit={data.showProfit} />
+    </div>
+  );
+}

@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-inter), var(--font-sarabun), ui-sans-serif, system-ui, sans-serif;
+  --font-thai: var(--font-sarabun), ui-sans-serif, system-ui, sans-serif;
+
+  /* chart series (validated categorical slots) */
+  --color-series-actual: #00b894;
+  --color-series-plan: #257de0;
+  --color-series-cost: #f47230;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background-color: var(--color-slate-50);
+  color: var(--color-slate-900);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Recharts: remove focus outline box on click, keep keyboard focus visible */
+.recharts-wrapper :focus:not(:focus-visible) {
+  outline: none;
+}
