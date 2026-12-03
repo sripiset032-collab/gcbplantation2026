@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import {
+  Building2,
   ClipboardList,
   LayoutDashboard,
   Receipt,
@@ -38,7 +39,7 @@ const TABS: Tab[] = [
     shortLabel: "กิจกรรม",
     icon: ClipboardList,
     roles: ["owner", "admin", "staff"],
-    available: false,
+    available: true,
   },
   {
     href: "/expenses",
@@ -55,6 +56,14 @@ const TABS: Tab[] = [
     icon: Truck,
     roles: ["owner", "admin", "staff"],
     available: false,
+  },
+  {
+    href: "/plants",
+    label: "จัดการ Plant & แปลงย่อย",
+    shortLabel: "Plant",
+    icon: Building2,
+    roles: ["owner", "admin"],
+    available: true,
   },
   {
     href: "/settings",

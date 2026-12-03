@@ -1,0 +1,128 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireSession } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
+
+export interface PlantInput {
+  id?: string;
+  code: string;
+  name: string;
+  location: string;
+  manager_name: string;
+}
+
+export interface SubPlotInput {
+  id?: string;
+  plant_id: string;
+  name: string;
+  crop_type: string;
+  area_rai: number;
+  budget: number;
+  target_tons: number;
+  target_revenue: number;
+  planting_date: string | null;
+  harvest_status_note: string;
+}
+
+const blank = (v: string) => v.trim() || null;
+
+function refresh() {
+  revalidatePath("/", "layout");
+}
+
+function validNumber(v: number) {
+  return Number.isFinite(v) && v >= 0;
+}
+
+export async function savePlant(input: PlantInput): Promise<ActionResult> {
+  const { profile } = await requireSession();
+  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่เพิ่มหรือแก้ไข Plant ได้" };
+
+  const code = input.code.trim().toUpperCase();
+  const name = input.name.trim();
+  if (!code || !name) return { ok: false, error: "กรุณากรอกรหัสและชื่อ Plant" };
+
+  const row = {
+    code,
+    name,
+    location: blank(input.location),
+    manager_name: blank(input.manager_name),
+  };
+
+  const supabase = await createClient();
+  if (input.id) {
+    const { data, error } = await supabase.from("plants").update(row).eq("id", input.id).select("id");
+    if (error) return { ok: false, error: thaiDbError(error) };
+    if (!data?.length) return { ok: false, error: NO_PERMISSION };
+  } else {
+    const { error } = await supabase.from("plants").insert(row);
+    if (error) return { ok: false, error: thaiDbError(error) };
+  }
+
+  refresh();
+  return { ok: true };
+}
+
+export async function deletePlant(id: string): Promise<ActionResult> {
+  const { profile } = await requireSession();
+  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ลบ Plant ได้" };
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("plants").delete().eq("id", id).select("id");
+  if (error) return { ok: false, error: thaiDbError(error) };
+  if (!data?.length) return { ok: false, error: NO_PERMISSION };
+
+  refresh();
+  return { ok: true };
+}
+
+export async function saveSubPlot(input: SubPlotInput): Promise<ActionResult> {
+  const { profile } = await requireSession();
+  if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือฝ่ายบัญชีเท่านั้นที่จัดการแปลงย่อยได้" };
+
+  const name = input.name.trim();
+  if (!input.plant_id || !name) return { ok: false, error: "กรุณาเลือก Plant และกรอกชื่อแปลงย่อย" };
+  if (![input.area_rai, input.budget, input.target_tons, input.target_revenue].every(validNumber)) {
+    return { ok: false, error: "ตัวเลขต้องเป็น 0 หรือมากกว่า" };
+  }
+
+  const row = {
+    plant_id: input.plant_id,
+    name,
+    crop_type: input.crop_type.trim() || "หญ้าเนเปียร์",
+    area_rai: input.area_rai,
+    budget: input.budget,
+    target_tons: input.target_tons,
+    target_revenue: input.target_revenue,
+    planting_date: input.planting_date || null,
+    harvest_status_note: blank(input.harvest_status_note),
+  };
+
+  const supabase = await createClient();
+  if (input.id) {
+    const { data, error } = await supabase.from("sub_plots").update(row).eq("id", input.id).select("id");
+    if (error) return { ok: false, error: thaiDbError(error) };
+    if (!data?.length) return { ok: false, error: NO_PERMISSION };
+  } else {
+    const { error } = await supabase.from("sub_plots").insert(row);
+    if (error) return { ok: false, error: thaiDbError(error) };
+  }
+
+  refresh();
+  return { ok: true };
+}
+
+export async function deleteSubPlot(id: string): Promise<ActionResult> {
+  const { profile } = await requireSession();
+  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ลบแปลงย่อยได้" };
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("sub_plots").delete().eq("id", id).select("id");
+  if (error) return { ok: false, error: thaiDbError(error) };
+  if (!data?.length) return { ok: false, error: NO_PERMISSION };
+
+  refresh();
+  return { ok: true };
+}

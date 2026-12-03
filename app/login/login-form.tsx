@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, LoaderCircle, Lock } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -63,9 +64,14 @@ export function LoginForm({ next }: { next: string }) {
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="password" className="text-sm font-medium text-slate-700">
-          รหัสผ่าน
-        </label>
+        <div className="flex items-center justify-between">
+          <label htmlFor="password" className="text-sm font-medium text-slate-700">
+            รหัสผ่าน
+          </label>
+          <Link href="/forgot-password" className="text-sm font-medium text-emerald-700 hover:underline">
+            ลืมรหัสผ่าน?
+          </Link>
+        </div>
         <div className="relative">
           <input
             id="password"

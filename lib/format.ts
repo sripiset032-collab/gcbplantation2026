@@ -39,3 +39,27 @@ export function percentOf(part: number, whole: number): number {
 export function formatThaiDate(date: Date): string {
   return new Intl.DateTimeFormat("th-TH", { dateStyle: "long" }).format(date);
 }
+
+const shortDateFmt = new Intl.DateTimeFormat("th-TH", {
+  day: "numeric",
+  month: "short",
+  year: "2-digit",
+  timeZone: "UTC",
+});
+
+/** Formats a 'YYYY-MM-DD' date column, e.g. '3 ธ.ค. 69'. */
+export function formatThaiShortDate(isoDate: string): string {
+  return shortDateFmt.format(new Date(`${isoDate.slice(0, 10)}T00:00:00Z`));
+}
+
+/** Today's date in Thailand as 'YYYY-MM-DD'. */
+export function todayInBangkok(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+}
+
+/** Whole days from `from` to `to` (both 'YYYY-MM-DD'). */
+export function daysBetween(from: string, to: string): number {
+  const a = Date.parse(`${from.slice(0, 10)}T00:00:00Z`);
+  const b = Date.parse(`${to.slice(0, 10)}T00:00:00Z`);
+  return Math.round((b - a) / 86_400_000);
+}

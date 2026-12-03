@@ -8,9 +8,9 @@ export const metadata: Metadata = { title: "เข้าสู่ระบบ" }
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string }>;
+  searchParams: Promise<{ next?: string; error?: string }>;
 }) {
-  const { next } = await searchParams;
+  const { next, error } = await searchParams;
   const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
 
   return (
@@ -47,6 +47,12 @@ export default async function LoginPage({
             <h2 className="text-2xl font-semibold text-slate-900">เข้าสู่ระบบ</h2>
             <p className="text-sm text-slate-500">ใช้อีเมลและรหัสผ่านที่ผู้บริหารสร้างให้</p>
           </div>
+          {error === "link" && (
+            <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              ลิงก์ตั้งรหัสผ่านไม่ถูกต้องหรือหมดอายุแล้ว กรุณากด “ลืมรหัสผ่าน” เพื่อขอลิงก์ใหม่
+              แล้วเปิดลิงก์ด้วยเบราว์เซอร์เดียวกับที่ใช้ขอ
+            </p>
+          )}
           <LoginForm next={safeNext} />
         </div>
       </section>
