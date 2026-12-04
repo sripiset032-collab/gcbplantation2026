@@ -1,124 +1,158 @@
 "use client";
 
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Legend,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { useMemo, useState } from "react";
+import { Search } from "lucide-react";
+import clsx from "clsx";
 import type { SubPlotChartDatum } from "@/lib/dashboard";
-import { formatBaht, formatBahtCompact, formatNumber, formatPercent, percentOf } from "@/lib/format";
+import { formatBaht, formatNumber, formatPercent, percentOf } from "@/lib/format";
 
-const SERIES = [
-  { key: "actualRevenue", name: "รายได้จริง", color: "var(--color-series-actual)" },
-  { key: "targetRevenue", name: "แผนรายได้", color: "var(--color-series-plan)" },
-  { key: "totalCost", name: "ต้นทุนรวม", color: "var(--color-series-cost)" },
-] as const;
+type SortKey = "tons" | "revenue" | "cost" | "costPerRai" | "name";
 
-interface TooltipProps {
-  active?: boolean;
-  payload?: Array<{ payload: SubPlotChartDatum }>;
-}
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: "tons", label: "ตันส่งมอบ (มาก → น้อย)" },
+  { key: "revenue", label: "รายได้ (มาก → น้อย)" },
+  { key: "cost", label: "ต้นทุน (มาก → น้อย)" },
+  { key: "costPerRai", label: "ต้นทุนต่อไร่ (มาก → น้อย)" },
+  { key: "name", label: "ชื่อแปลง (ก → ฮ / A → Z)" },
+];
 
-function SubPlotTooltip({ active, payload }: TooltipProps) {
-  if (!active || !payload?.length) return null;
-  const d = payload[0].payload;
-  return (
-    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs shadow-lg">
-      <p className="mb-1.5 font-semibold text-slate-900">{d.label}</p>
-      {SERIES.map((s) => (
-        <p key={s.key} className="flex items-center justify-between gap-4">
-          <span className="flex items-center gap-1.5 text-slate-600">
-            <span className="size-2.5 rounded-sm" style={{ background: s.color }} aria-hidden />
-            {s.name}
-          </span>
-          <span className="tabular-nums text-slate-900">{formatBaht(d[s.key])}</span>
-        </p>
-      ))}
-      <p className="mt-1.5 border-t border-slate-100 pt-1.5 tabular-nums text-slate-500">
-        {formatNumber(d.deliveredTons)} / {formatNumber(d.targetTons)} ตัน
-      </p>
-    </div>
-  );
-}
+const byName = (a: SubPlotChartDatum, b: SubPlotChartDatum) =>
+  a.label.localeCompare(b.label, "th", { numeric: true, sensitivity: "base" });
 
+const costPerRai = (d: SubPlotChartDatum) => (d.areaRai > 0 ? d.totalCost / d.areaRai : 0);
+
+/** Each sub-plot's own performance: tons vs target, revenue, cost. */
 export function SubPlotChart({ data }: { data: SubPlotChartDatum[] }) {
+  const groups = useMemo(() => {
+    const counts = new Map<string, number>();
+    data.forEach((d) => counts.set(d.group, (counts.get(d.group) ?? 0) + 1));
+    return [...counts.entries()];
+  }, [data]);
+
+  const [group, setGroup] = useState<string>("");
+  const [sort, setSort] = useState<SortKey>("tons");
+  const [query, setQuery] = useState("");
+
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = data.filter((d) => (!group || d.group === group) && (!q || d.label.toLowerCase().includes(q)));
+    const value: Record<Exclude<SortKey, "name">, (d: SubPlotChartDatum) => number> = {
+      tons: (d) => d.deliveredTons,
+      revenue: (d) => d.actualRevenue,
+      cost: (d) => d.totalCost,
+      costPerRai: costPerRai,
+    };
+    return [...list].sort((a, b) => (sort === "name" ? byName(a, b) : value[sort](b) - value[sort](a) || byName(a, b)));
+  }, [data, group, sort, query]);
+
   if (!data.length) {
     return <p className="grid h-72 place-items-center text-sm text-slate-400">ยังไม่มีแปลงย่อย</p>;
   }
 
-  const minWidth = Math.max(480, data.length * 110);
+  const total = rows.reduce(
+    (t, d) => ({
+      rai: t.rai + d.areaRai,
+      tons: t.tons + d.deliveredTons,
+      revenue: t.revenue + d.actualRevenue,
+      cost: t.cost + d.totalCost,
+    }),
+    { rai: 0, tons: 0, revenue: 0, cost: 0 },
+  );
 
   return (
-    <div className="space-y-4">
-      <div className="overflow-x-auto">
-        <div className="h-80" style={{ minWidth }} role="img" aria-label="กราฟเปรียบเทียบรายได้จริง แผนรายได้ และต้นทุนรายแปลงย่อย">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barGap={2} barCategoryGap="22%">
-              <CartesianGrid vertical={false} stroke="#e2e8f0" />
-              <XAxis
-                dataKey="label"
-                tick={{ fontSize: 12, fill: "#334155" }}
-                axisLine={{ stroke: "#cbd5e1" }}
-                tickLine={false}
-                interval={0}
-              />
-              <YAxis
-                tickFormatter={(v: number) => formatBahtCompact(v)}
-                tick={{ fontSize: 11, fill: "#64748b" }}
-                axisLine={false}
-                tickLine={false}
-                width={64}
-              />
-              <Tooltip content={<SubPlotTooltip />} cursor={{ fill: "#f1f5f9" }} />
-              <Legend
-                verticalAlign="top"
-                align="right"
-                itemSorter={null}
-                iconType="square"
-                iconSize={10}
-                wrapperStyle={{ fontSize: 12, paddingBottom: 8, color: "#334155" }}
-              />
-              {SERIES.map((s) => (
-                <Bar
-                  key={s.key}
-                  isAnimationActive={false}
-                  dataKey={s.key}
-                  name={s.name}
-                  fill={s.color}
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={28}
-                  stroke="#ffffff"
-                  strokeWidth={1}
-                />
-              ))}
-            </BarChart>
-          </ResponsiveContainer>
+    <div className="space-y-3">
+      {groups.length > 1 && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="เลือก Source">
+          {[["", data.length] as [string, number], ...groups].map(([g, count]) => (
+            <button
+              key={g || "all"}
+              type="button"
+              onClick={() => setGroup(g)}
+              aria-pressed={group === g}
+              className={clsx(
+                "rounded-full border px-3 py-1 text-xs font-medium transition",
+                group === g
+                  ? "border-emerald-700 bg-emerald-700 text-white"
+                  : "border-slate-200 bg-white text-slate-600 hover:border-emerald-300 hover:text-emerald-800",
+              )}
+            >
+              {g || "ทุก Source"} <span className="tabular-nums opacity-75">({count})</span>
+            </button>
+          ))}
         </div>
+      )}
+
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <label className="relative flex-1">
+          <span className="sr-only">ค้นหาแปลงย่อย</span>
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="ค้นหาแปลง เช่น A1-1"
+            className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+          />
+        </label>
+        <label className="sm:w-56">
+          <span className="sr-only">เรียงตาม</span>
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as SortKey)}
+            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+          >
+            {SORTS.map((s) => (
+              <option key={s.key} value={s.key}>
+                เรียงตาม: {s.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
-      <ul className="flex flex-wrap gap-2" aria-label="ตันส่งมอบเทียบเป้าหมายรายแปลง">
-        {data.map((d) => {
+      <p className="text-xs text-slate-500">
+        {formatNumber(rows.length)} แปลง · {formatNumber(total.rai)} ไร่ · ส่งมอบ {formatNumber(total.tons)} ตัน · รายได้{" "}
+        {formatBaht(total.revenue)} · ต้นทุน {formatBaht(total.cost)}
+      </p>
+
+      <ul className="max-h-[30rem] divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200" aria-label="ผลงานรายแปลงย่อย">
+        {rows.map((d) => {
+          const hasTarget = d.targetTons > 0;
           const pct = percentOf(d.deliveredTons, d.targetTons);
           return (
-            <li
-              key={d.key}
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-600"
-            >
-              <span className="font-medium text-slate-800">{d.label}</span>
-              <span className="tabular-nums">
-                {formatNumber(d.deliveredTons)}/{formatNumber(d.targetTons)} ตัน
-              </span>
-              <span className="rounded-full bg-emerald-100 px-1.5 font-medium tabular-nums text-emerald-800">
-                {formatPercent(pct)}
-              </span>
+            <li key={d.key} className="space-y-1.5 px-3 py-2.5">
+              <div className="flex items-baseline justify-between gap-3">
+                <p className="min-w-0 truncate">
+                  <span className="font-semibold text-slate-900">{d.label}</span>
+                  <span className="ml-2 text-xs text-slate-500">
+                    {groups.length > 1 && `${d.group} · `}
+                    {formatNumber(d.areaRai)} ไร่
+                  </span>
+                </p>
+                <p className="shrink-0 text-sm font-semibold tabular-nums text-emerald-800">{formatBaht(d.actualRevenue)}</p>
+              </div>
+              <div className="flex items-center justify-between gap-3 text-xs tabular-nums text-slate-600">
+                <span>
+                  ส่งมอบ {formatNumber(d.deliveredTons)}
+                  {hasTarget ? ` / ${formatNumber(d.targetTons)}` : ""} ตัน
+                  {!hasTarget && <span className="text-slate-400"> · ยังไม่ตั้งเป้า</span>}
+                </span>
+                {hasTarget && <span className="font-semibold text-emerald-800">{formatPercent(pct)}</span>}
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden>
+                <div
+                  className={clsx("h-full rounded-full", pct >= 100 ? "bg-emerald-600" : "bg-emerald-500")}
+                  style={{ width: `${Math.min(100, hasTarget ? pct : 0)}%` }}
+                />
+              </div>
+              <p className="text-xs tabular-nums text-slate-500">
+                ต้นทุน {formatBaht(d.totalCost)}
+                {d.areaRai > 0 && d.totalCost > 0 && <> · {formatBaht(costPerRai(d))}/ไร่</>}
+                {d.targetRevenue > 0 && <> · แผนรายได้ {formatBaht(d.targetRevenue)}</>}
+              </p>
             </li>
           );
         })}
+        {!rows.length && <li className="px-3 py-8 text-center text-sm text-slate-400">ไม่พบแปลงที่ค้นหา</li>}
       </ul>
     </div>
   );

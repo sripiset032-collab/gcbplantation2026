@@ -103,7 +103,7 @@ export function SubPlotForm({
           <input id="sp-planting" type="date" value={values.planting_date} onChange={set("planting_date")} className={inputClass} />
         </Field>
       </div>
-      <Field label="หมายเหตุสถานะการเก็บเกี่ยว" htmlFor="sp-note">
+      <Field label="หมายเหตุ (เช่น เลขโฉนด หรือสถานะการเก็บเกี่ยว)" htmlFor="sp-note">
         <textarea id="sp-note" rows={2} value={values.harvest_status_note} onChange={set("harvest_status_note")} className={inputClass} />
       </Field>
       <FormError message={error} />

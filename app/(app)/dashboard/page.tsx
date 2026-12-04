@@ -70,8 +70,8 @@ export default async function DashboardPage({
         </Card>
         <Card
           className="lg:col-span-3"
-          title="เปรียบเทียบรายแปลงย่อย"
-          description="รายได้จริง vs แผนรายได้ vs ต้นทุนรวม พร้อมตันส่งมอบ"
+          title="ผลงานรายแปลงย่อย"
+          description="ตันส่งมอบเทียบเป้า รายได้ และต้นทุนของแต่ละแปลง"
         >
           <SubPlotChart data={data.subPlotChart} />
         </Card>
