@@ -4,7 +4,7 @@
 
 **Stack:** Next.js 15 (App Router, TypeScript) · Tailwind CSS 4 · Supabase (Postgres, Auth, Storage) · Recharts · Lucide
 
-## What is in this build (Step 1 + Step 2)
+## What is in this build (Steps 1–6)
 
 | Area | Status |
 |---|---|
@@ -13,7 +13,19 @@
 | Login (email + password), session middleware, role lookup | Done |
 | Global header: plant switcher, role badge, user menu, tab navigation | Done |
 | Tab 1 — ภาพรวม & ต้นทุน (Executive Dashboard) | Done |
-| Tabs 2–5 (activities, expenses, deliveries/PO, settings), Resend email, Excel/PDF export | Next steps — tabs are shown greyed out in the nav |
+| Plant & sub-plot management (`/plants`, owner/admin) | Done |
+| Tab 2 — ความคืบหน้าแปลง & กิจกรรม (`/activities`): sub-plot cards, log/edit activity modal, client-side photo compression, timeline grid, lightbox | Done |
+| Forgot password (`/forgot-password` → email → `/auth/callback` → `/reset-password`) | Done — add `https://<your-app>/**` to Supabase Auth → URL Configuration → Redirect URLs |
+| Tab 3 — บันทึกค่าใช้จ่าย (`/expenses`): form with sub-plot or ส่วนกลาง Plant, compressed receipt upload (image/PDF), filterable ledger, lightbox, admin ยืนยันบิล, 24-hour staff lock | Done |
+| User management (`/users`, owner only): create users with a temporary password, set role and assigned plant, reset password, delete | Done — needs `SUPABASE_SERVICE_ROLE_KEY` (Supabase secret key) as a server-only env var |
+| Tab 4 — ส่งมอบลูกค้า & ใบสั่งซื้อ PO (`/deliveries`): delivery form with weighbridge ticket, PO number + PO proof (image/LINE screenshot or PDF), filters and totals, admin PO update, owner delete | Done |
+| Delivery note (`/dn/[id]`): A4 printable ใบส่งของ with amount in Thai words; `?print=1` opens the print dialog so users choose *Save as PDF* | Done |
+| Tab 5 — ตั้งค่า & ทดสอบอีเมล (`/settings`, owner edits / admin reads): admin + CC recipients, live config checklist, test email | Done — needs `RESEND_API_KEY` (Secret), optional `RESEND_FROM_EMAIL`, `NEXT_PUBLIC_APP_URL` |
+| Delivery email (`/api/send-po-email`): sent once per new delivery via the Resend REST API (no SDK), stamps `admin_notified_at`; failure only shows a warning | Done |
+| Installable app (PWA): `app/manifest.ts`, icons in `public/icons/`, Apple web-app meta; no service worker, so data is never served stale | Done |
+| Products (หญ้าสดสับ / หญ้าแห้ง / หญ้าหมัก) on deliveries, plant `dn_label` + `source` shown on the delivery note, product breakdown on the dashboard — run `supabase/migrations/2026-12-03_product_and_source.sql` on existing databases | Done |
+| Delivery note v2 (ใบส่งสินค้า / ใบรับสินค้า): company header + bank account from `document_settings` (Settings tab), page 2 weighbridge ticket + delivery photo, page 3 payment proof; customer master `/customers` (C001…) picked in the delivery form — run `supabase/migrations/2026-12-03_delivery_note_v2.sql` | Done |
+| Excel export | Next step |
 
 ## Setup
 
