@@ -13,6 +13,8 @@ export interface PlantInput {
   manager_name: string;
   dn_label: string;
   source: string;
+  /** ค่าหญ้า (บาท/ตัน), "" = not set (step-16 SQL not run yet) */
+  grass_cost_per_ton: string;
 }
 
 export interface SubPlotInput {
@@ -46,7 +48,7 @@ export async function savePlant(input: PlantInput): Promise<ActionResult> {
   const name = input.name.trim();
   if (!code || !name) return { ok: false, error: "กรุณากรอกรหัสและชื่อ Plant" };
 
-  const row = {
+  const row: Record<string, string | number | null> = {
     code,
     name,
     location: blank(input.location),
@@ -54,6 +56,12 @@ export async function savePlant(input: PlantInput): Promise<ActionResult> {
     dn_label: blank(input.dn_label),
     source: blank(input.source),
   };
+  const rateText = input.grass_cost_per_ton.trim().replace(/,/g, "");
+  if (rateText) {
+    const rate = Number(rateText);
+    if (!validNumber(rate) || rate > 100_000) return { ok: false, error: "ค่าหญ้าต่อตันต้องเป็นตัวเลข 0 ขึ้นไป" };
+    row.grass_cost_per_ton = Math.round(rate * 100) / 100;
+  }
 
   const supabase = await createClient();
   if (input.id) {

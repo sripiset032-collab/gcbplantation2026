@@ -23,6 +23,8 @@ export interface ExpenseItem {
   createdBy: string | null;
   creatorName: string | null;
   createdAt: string;
+  /** Set when this is the automatic ค่าหญ้า row of a sale (step 16) */
+  deliveryId: string | null;
 }
 
 export interface ExpenseFormOptions {
@@ -61,6 +63,7 @@ interface ExpenseRow {
   locked: boolean;
   created_by: string | null;
   created_at: string;
+  delivery_id?: string | null;
 }
 
 const LIMIT = 2000;
@@ -75,9 +78,7 @@ export async function loadExpenses(options: {
 
   let query = supabase
     .from("expenses")
-    .select(
-      "id, expense_date, plant_id, sub_plot_id, stage_name, category, description, amount, receipt_url, verified, verified_by, verified_at, locked, created_by, created_at",
-    )
+    .select("*")
     .order("expense_date", { ascending: false })
     .order("created_at", { ascending: false })
     .limit(LIMIT);
@@ -118,6 +119,7 @@ export async function loadExpenses(options: {
     createdBy: e.created_by,
     creatorName: e.created_by ? (names.get(e.created_by) ?? null) : null,
     createdAt: e.created_at,
+    deliveryId: e.delivery_id ?? null,
   }));
 
   const writablePlants =

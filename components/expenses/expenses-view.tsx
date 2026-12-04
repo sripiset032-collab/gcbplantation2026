@@ -68,8 +68,8 @@ export function ExpensesView({
     const left = Date.parse(e.createdAt) + DAY_MS - nowMs;
     return left > 0 ? Math.ceil(left / 3_600_000) : null;
   }
-  const canEdit = (e: ExpenseItem) => isAdminLike || staffHoursLeft(e) !== null;
-  const canDelete = (e: ExpenseItem) => role === "owner" || (role === "staff" && staffHoursLeft(e) !== null);
+  const canEdit = (e: ExpenseItem) => !e.deliveryId && (isAdminLike || staffHoursLeft(e) !== null);
+  const canDelete = (e: ExpenseItem) => !e.deliveryId && (role === "owner" || (role === "staff" && staffHoursLeft(e) !== null));
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -273,7 +273,7 @@ export function ExpensesView({
                         <p className="font-medium text-slate-900">{e.category}</p>
                         {e.description && <p className="text-xs text-slate-500">{e.description}</p>}
                         <p className="mt-0.5 text-[11px] text-slate-400">
-                          {e.stageName ? `${e.stageName} · ` : ""}โดย {e.creatorName ?? "ไม่ระบุ"}
+                          {e.stageName ? `${e.stageName} · ` : ""}โดย {e.deliveryId ? "ระบบ (จากการขาย)" : (e.creatorName ?? "ไม่ระบุ")}
                         </p>
                       </td>
                       <td className="px-3 py-3 text-right font-semibold tabular-nums whitespace-nowrap text-slate-900">{formatBahtExact(e.amount)}</td>
@@ -469,6 +469,16 @@ function ReceiptThumb({ e, onOpen }: { e: ExpenseItem; onOpen: () => void }) {
 }
 
 function VerifyState({ e, hoursLeft, role }: { e: ExpenseItem; hoursLeft: number | null; role: Role }) {
+  if (e.deliveryId) {
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-600/20 ring-inset"
+        title="ลงให้อัตโนมัติจากการขาย แก้ที่รายการขายหรืออัตราค่าหญ้าในหน้าจัดการ Plant"
+      >
+        <Lock className="size-3.5" aria-hidden /> อัตโนมัติจากการขาย
+      </span>
+    );
+  }
   return (
     <div className="space-y-1">
       {e.verified ? (
@@ -510,6 +520,7 @@ function RowActions({
   onEdit?: () => void;
   onDelete?: () => void;
 }) {
+  if (e.deliveryId) return null;
   return (
     <div className="flex items-center justify-end gap-1">
       {isAdminLike &&

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Building2, MapPin, Pencil, Plus, Trash2, UserRound, FileText } from "lucide-react";
+import { Building2, MapPin, Pencil, Plus, Trash2, UserRound, FileText, Sprout } from "lucide-react";
 import { deletePlant, deleteSubPlot, type SubPlotInput } from "@/app/(app)/plants/actions";
 import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -33,6 +33,8 @@ export interface ManagedPlant {
   manager_name: string | null;
   dn_label: string | null;
   source: string | null;
+  /** missing until the step-16 SQL is run */
+  grass_cost_per_ton?: number | string | null;
   sub_plots: ManagedSubPlot[];
 }
 
@@ -99,6 +101,11 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
                   ใบส่งของ: {plant.dn_label || plant.name}
                   {plant.source ? ` · Source ${plant.source}` : " · ยังไม่ได้ตั้ง Source"}
                 </span>
+                {plant.grass_cost_per_ton !== undefined && plant.grass_cost_per_ton !== null && (
+                  <span className="inline-flex items-center gap-1">
+                    <Sprout className="size-3.5" aria-hidden /> ค่าหญ้า ฿{Number(plant.grass_cost_per_ton).toLocaleString("th-TH")}/ตัน
+                  </span>
+                )}
                 {plant.manager_name && (
                   <span className="inline-flex items-center gap-1">
                     <UserRound className="size-3.5" aria-hidden /> {plant.manager_name}
@@ -221,6 +228,10 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
                     manager_name: dialog.plant.manager_name ?? "",
                     dn_label: dialog.plant.dn_label ?? "",
                     source: dialog.plant.source ?? "",
+                    grass_cost_per_ton:
+                      dialog.plant.grass_cost_per_ton === undefined || dialog.plant.grass_cost_per_ton === null
+                        ? ""
+                        : String(Number(dialog.plant.grass_cost_per_ton)),
                   }
                 : undefined
             }
