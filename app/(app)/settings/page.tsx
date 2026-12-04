@@ -2,6 +2,9 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { DocumentSettingsForm } from "@/components/settings/document-settings-form";
 import { ExpenseCategoryManager } from "@/components/settings/expense-category-manager";
+import { LineSettings } from "@/components/settings/line-settings";
+import { loadLineLink, type LineLink } from "@/lib/delivery-line";
+import { lineConfig } from "@/lib/line";
 import { loadExpenseCategories } from "@/lib/expense-categories";
 import { SettingsView } from "@/components/settings/settings-view";
 import { loadDocumentSettings } from "@/lib/document-settings";
@@ -37,6 +40,10 @@ export default async function SettingsPage() {
     loadExpenseCategories(supabase),
     supabase.from("v_expense_by_category").select("category, expense_count"),
   ]);
+  const lineCfg = lineConfig();
+  const emptyLink: LineLink = { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false };
+  const lineLink = serviceKeyStatus() === "ok" ? await loadLineLink().catch(() => emptyLink) : emptyLink;
+  const baseForWebhook = appUrlEnv?.replace(/\/+$/, "") ?? (await appBaseUrl());
   const used = new Map<string, number>();
   for (const r of (usageRes.data ?? []) as { category: string; expense_count: number }[]) {
     used.set(r.category, (used.get(r.category) ?? 0) + Number(r.expense_count || 0));
@@ -61,6 +68,18 @@ export default async function SettingsPage() {
         appUrlSet: Boolean(appUrlEnv && !appUrlEnv.includes("localhost")),
         serviceKey: serviceKeyStatus() === "ok",
       }}
+    />
+    <LineSettings
+      canLink={profile.role === "owner"}
+      canTest={profile.role === "owner" || profile.role === "admin"}
+      hasToken={lineCfg.hasToken}
+      hasSecret={lineCfg.hasSecret}
+      ready={lineLink.ready}
+      linked={Boolean(lineLink.groupId)}
+      groupName={lineLink.groupName}
+      linkedAt={lineLink.linkedAt}
+      webhookUrl={`${baseForWebhook}/api/line/webhook`}
+      webhookIsHttps={baseForWebhook.startsWith("https://")}
     />
     <ExpenseCategoryManager
       categories={categoryList.categories.map((c) => ({ ...c, used: used.get(c.name) ?? 0 }))}

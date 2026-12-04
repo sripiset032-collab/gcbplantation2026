@@ -1,0 +1,175 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { CircleAlert, CircleCheck, Copy, Link2Off, MessageCircle, RefreshCw, Send } from "lucide-react";
+import { createLineLinkCode, sendLineTest, unlinkLineGroup } from "@/app/(app)/settings/line-actions";
+import { Card } from "@/components/ui/card";
+import { Button, FormError } from "@/components/ui/form";
+
+export interface LineSettingsProps {
+  canLink: boolean;
+  canTest: boolean;
+  hasToken: boolean;
+  hasSecret: boolean;
+  ready: boolean;
+  groupName: string | null;
+  linked: boolean;
+  linkedAt: string | null;
+  webhookUrl: string;
+  webhookIsHttps: boolean;
+}
+
+const dateTime = new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" });
+
+function Check({ ok, label, detail }: { ok: boolean; label: string; detail: string }) {
+  return (
+    <li className="flex items-start gap-2">
+      {ok ? (
+        <CircleCheck className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden />
+      ) : (
+        <CircleAlert className="mt-0.5 size-4 shrink-0 text-amber-500" aria-hidden />
+      )}
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-slate-800">{label}</p>
+        <p className="break-all text-xs text-slate-500">{detail}</p>
+      </div>
+    </li>
+  );
+}
+
+export function LineSettings(p: LineSettingsProps) {
+  const router = useRouter();
+  const [codeState, setCode] = useState<{ code: string; expiresAt: string; createdAt: string } | null>(null);
+  // Hide the code once the group was linked after it was made
+  const code = codeState && !(p.linkedAt && p.linkedAt > codeState.createdAt) ? codeState : null;
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [pending, start] = useTransition();
+  const configured = p.hasToken && p.hasSecret && p.ready;
+
+  function act(fn: () => Promise<void>) {
+    setError(null);
+    setNotice(null);
+    start(fn);
+  }
+
+  const makeCode = () =>
+    act(async () => {
+      const r = await createLineLinkCode();
+      if (!r.ok) return setError(r.error);
+      setCode({ code: r.code, expiresAt: r.expiresAt, createdAt: new Date().toISOString() });
+    });
+
+  const test = () =>
+    act(async () => {
+      const r = await sendLineTest();
+      if (!r.ok) return setError(r.error);
+      setNotice("ส่งข้อความทดสอบเข้ากลุ่ม LINE แล้ว ลองเปิดดูในกลุ่มได้เลย");
+    });
+
+  const unlink = () =>
+    act(async () => {
+      const r = await unlinkLineGroup();
+      if (!r.ok) return setError(r.error);
+      setNotice("ยกเลิกการเชื่อมกลุ่มแล้ว จะไม่แจ้งเตือนทาง LINE จนกว่าจะเชื่อมกลุ่มใหม่");
+      router.refresh();
+    });
+
+  async function copyWebhook() {
+    try {
+      await navigator.clipboard.writeText(p.webhookUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* clipboard blocked: the URL is visible to copy by hand */
+    }
+  }
+
+  return (
+    <Card
+      title={
+        <span className="inline-flex items-center gap-2">
+          <MessageCircle className="size-5 text-[#06c755]" aria-hidden /> แจ้งเตือนเข้ากลุ่ม LINE
+        </span>
+      }
+      description="ทุกครั้งที่บันทึกการขาย/ส่งมอบใหม่ จะส่งชื่อลูกค้า เบอร์โทร จำนวนตัน จำนวนเงิน และวันที่ เข้ากลุ่ม LINE ที่เชื่อมไว้"
+    >
+      <div className="space-y-5">
+        <ul className="grid gap-3 sm:grid-cols-2">
+          <Check ok={p.hasToken} label="LINE_CHANNEL_ACCESS_TOKEN" detail={p.hasToken ? "ตั้งค่าแล้ว" : "ยังไม่ได้ตั้งใน Vercel"} />
+          <Check ok={p.hasSecret} label="LINE_CHANNEL_SECRET" detail={p.hasSecret ? "ตั้งค่าแล้ว" : "ยังไม่ได้ตั้งใน Vercel"} />
+          <Check ok={p.ready} label="ฐานข้อมูล (SQL ขั้นที่ 13)" detail={p.ready ? "พร้อมแล้ว" : "ยังไม่ได้รัน step13-line.sql"} />
+          <Check
+            ok={p.linked}
+            label="กลุ่ม LINE"
+            detail={
+              p.linked
+                ? `${p.groupName ? `"${p.groupName}"` : "เชื่อมแล้ว"}${p.linkedAt ? ` · ${dateTime.format(new Date(p.linkedAt))}` : ""}`
+                : "ยังไม่ได้เชื่อม"
+            }
+          />
+        </ul>
+
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <p className="text-xs font-medium text-slate-600">Webhook URL (ใส่ใน LINE Developers → Messaging API → Webhook settings)</p>
+          <div className="mt-1.5 flex items-center gap-2">
+            <code className="min-w-0 flex-1 break-all text-sm text-slate-900">{p.webhookUrl}</code>
+            <button
+              type="button"
+              onClick={copyWebhook}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Copy className="size-3.5" aria-hidden /> {copied ? "คัดลอกแล้ว" : "คัดลอก"}
+            </button>
+          </div>
+          {!p.webhookIsHttps && (
+            <p className="mt-1.5 text-xs text-amber-700">LINE รับเฉพาะลิงก์ https ให้เปิดหน้านี้จากเว็บจริง (เช่น https://gcbplantation.com)</p>
+          )}
+        </div>
+
+        {code && (
+          <div role="status" className="rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50 p-4 text-center">
+            <p className="text-sm text-emerald-800">พิมพ์ข้อความนี้ในกลุ่ม LINE ที่ต้องการให้แจ้งเตือน</p>
+            <p className="my-2 select-all text-3xl font-bold tracking-widest text-emerald-900">GCB {code.code}</p>
+            <p className="text-xs text-emerald-700">
+              ใช้ได้ถึง {dateTime.format(new Date(code.expiresAt))} · บอทจะตอบในกลุ่มว่าเชื่อมแล้ว จากนั้นกด &quot;ตรวจสอบสถานะ&quot;
+            </p>
+          </div>
+        )}
+
+        <FormError message={error} />
+        {notice && (
+          <p role="status" className="flex items-center gap-1.5 text-sm text-emerald-700">
+            <CircleCheck className="size-4" aria-hidden /> {notice}
+          </p>
+        )}
+
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+          {p.canLink && configured && (
+            <Button type="button" variant={p.linked ? "secondary" : "primary"} pending={pending && !notice} onClick={makeCode}>
+              {p.linked ? "เปลี่ยนกลุ่ม (สร้างรหัสใหม่)" : "สร้างรหัสเชื่อมกลุ่ม"}
+            </Button>
+          )}
+          {code && (
+            <Button type="button" variant="secondary" onClick={() => router.refresh()}>
+              <RefreshCw className="size-4" aria-hidden /> ตรวจสอบสถานะ
+            </Button>
+          )}
+          {p.canTest && p.linked && p.hasToken && (
+            <Button type="button" variant={p.linked && !code ? "primary" : "secondary"} disabled={pending} onClick={test}>
+              <Send className="size-4" aria-hidden /> ส่งข้อความทดสอบเข้ากลุ่ม
+            </Button>
+          )}
+          {p.canLink && p.linked && (
+            <Button type="button" variant="ghost" disabled={pending} onClick={unlink}>
+              <Link2Off className="size-4" aria-hidden /> ยกเลิกการเชื่อม
+            </Button>
+          )}
+        </div>
+        {!p.canLink && !p.linked && <p className="text-xs text-slate-500">ให้ผู้บริหารเป็นผู้เชื่อมกลุ่ม LINE</p>}
+      </div>
+    </Card>
+  );
+}

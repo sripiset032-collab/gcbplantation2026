@@ -80,15 +80,34 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
   }, [data.deliveries, isAdminLike]);
 
   async function notifyAdmin(id: string) {
-    setNotify({ state: "sending", text: "กำลังส่งอีเมลแจ้งฝ่ายบัญชี..." });
+    setNotify({ state: "sending", text: "กำลังส่งแจ้งเตือน..." });
     try {
       const res = await fetch("/api/send-po-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id }),
       });
-      const r = (await res.json()) as { ok: boolean; error?: string; alreadySent?: boolean };
-      setNotify(r.ok ? { state: "sent", text: "ส่งอีเมลแจ้งฝ่ายบัญชีแล้ว" } : { state: "warn", text: r.error ?? "ส่งอีเมลแจ้งไม่สำเร็จ" });
+      const r = (await res.json()) as {
+        ok: boolean;
+        error?: string;
+        alreadySent?: boolean;
+        line?: { ok: boolean; error?: string; skipped?: boolean; alreadySent?: boolean };
+      };
+      const lineSent = r.line?.ok === true;
+      const lineWarn = r.line && !r.line.ok && !r.line.skipped ? `ส่ง LINE ไม่สำเร็จ: ${r.line.error ?? ""}` : null;
+      if (r.ok) {
+        setNotify(
+          lineWarn
+            ? { state: "warn", text: `ส่งอีเมลแจ้งฝ่ายบัญชีแล้ว แต่${lineWarn}` }
+            : { state: "sent", text: lineSent ? "ส่งอีเมลและแจ้งเข้ากลุ่ม LINE แล้ว" : "ส่งอีเมลแจ้งฝ่ายบัญชีแล้ว" },
+        );
+      } else {
+        const emailWarn = r.error ?? "ส่งอีเมลแจ้งไม่สำเร็จ";
+        setNotify({
+          state: "warn",
+          text: lineSent ? `แจ้งเข้ากลุ่ม LINE แล้ว แต่${emailWarn}` : [emailWarn, lineWarn].filter(Boolean).join(" · "),
+        });
+      }
     } catch {
       setNotify({ state: "warn", text: "ส่งอีเมลแจ้งไม่สำเร็จ (เชื่อมต่อไม่ได้)" });
     }

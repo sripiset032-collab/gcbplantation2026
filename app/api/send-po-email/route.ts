@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { notifyNewDelivery } from "@/lib/delivery-email";
+import { notifyDeliveryLine } from "@/lib/delivery-line";
 import { appBaseUrl } from "@/lib/email";
 import { serviceKeyStatus } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -7,7 +8,8 @@ import { createClient } from "@/lib/supabase/server";
 export const dynamic = "force-dynamic";
 
 /**
- * POST { id } — emails admin about a newly saved delivery (once per delivery).
+ * POST { id } — emails admin and posts to the linked LINE group about a newly saved delivery
+ * (each once per delivery).
  * Called by the app right after saving; the delivery is already stored, so any
  * failure here is reported as a warning only.
  */
@@ -29,10 +31,10 @@ export async function POST(request: Request) {
   if (serviceKeyStatus() !== "ok")
     return NextResponse.json({ ok: false, error: "ยังไม่ได้ตั้งค่า SUPABASE_SERVICE_ROLE_KEY ใน Vercel จึงส่งอีเมลแจ้งไม่ได้" });
 
-  try {
-    const result = await notifyNewDelivery(id, await appBaseUrl());
-    return NextResponse.json(result);
-  } catch {
-    return NextResponse.json({ ok: false, error: "ส่งอีเมลแจ้งไม่สำเร็จ" });
-  }
+  const baseUrl = await appBaseUrl();
+  const [email, line] = await Promise.all([
+    notifyNewDelivery(id, baseUrl).catch(() => ({ ok: false as const, error: "ส่งอีเมลแจ้งไม่สำเร็จ" })),
+    notifyDeliveryLine(id, baseUrl).catch(() => ({ ok: false as const, error: "ส่ง LINE ไม่สำเร็จ" })),
+  ]);
+  return NextResponse.json({ ...email, line });
 }
