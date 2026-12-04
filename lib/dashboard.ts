@@ -65,6 +65,10 @@ export interface CategoryDatum {
 export interface SubPlotChartDatum {
   key: string;
   label: string;
+  /** Source / plant the sub-plot belongs to, e.g. "ห้วยแร่" */
+  group: string;
+  areaRai: number;
+  cropType: string;
   actualRevenue: number;
   targetRevenue: number;
   totalCost: number;
@@ -220,11 +224,12 @@ export async function loadDashboard(options: {
     };
   }).sort((a, b) => b.amount - a.amount);
 
-  const multiPlant = !selectedPlant && plants.length > 1;
-
   const subPlotChart: SubPlotChartDatum[] = scopedSubPlots.map((s) => ({
     key: s.sub_plot_id,
-    label: multiPlant ? `${s.plant_code} · ${s.name}` : s.name,
+    label: s.name,
+    group: plants.find((p) => p.id === s.plant_id)?.source || s.plant_name,
+    areaRai: n(s.area_rai),
+    cropType: s.crop_type,
     actualRevenue: n(s.actual_revenue),
     targetRevenue: n(s.target_revenue),
     totalCost: n(s.total_cost),
