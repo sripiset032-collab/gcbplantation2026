@@ -14,6 +14,7 @@ export default async function LoginPage({
 
   return (
     <AuthShell
+      intro
       title="เข้าสู่ระบบ"
       description="ใช้อีเมลและรหัสผ่านที่ผู้บริหารสร้างให้"
       notice={
