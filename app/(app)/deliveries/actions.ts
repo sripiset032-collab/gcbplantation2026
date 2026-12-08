@@ -14,6 +14,8 @@ export interface DeliveryInput {
   customer_id: string | null;
   customer_name: string;
   product: string;
+  /** ผู้ตัดหญ้า: 'วิสาหกิจ' | 'SCG' — only for plants with an SCG grass rate (step 20) */
+  cut_by: string | null;
   truck_plate: string;
   net_weight_tons: number;
   price_per_ton: number;
@@ -41,6 +43,8 @@ export interface PoUpdateInput {
 export type SaveDeliveryResult = { ok: true; id: string; dnNumber: string } | { ok: false; error: string };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const CUT_BY = ["วิสาหกิจ", "SCG"];
+const NEEDS_SQL_20 = "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 20 (step20-multi-plot-cut.sql) ใน Supabase ก่อน";
 
 function refresh() {
   revalidatePath("/deliveries");
@@ -59,6 +63,7 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
   if (input.payment_amount !== null && (!Number.isFinite(input.payment_amount) || input.payment_amount < 0)) return { ok: false, error: "จำนวนเงินที่โอนไม่ถูกต้อง" };
   if (!Number.isFinite(input.net_weight_tons) || input.net_weight_tons <= 0) return { ok: false, error: "น้ำหนักสุทธิต้องมากกว่า 0" };
   if (!Number.isFinite(input.price_per_ton) || input.price_per_ton < 0) return { ok: false, error: "ราคาต่อตันต้องเป็น 0 หรือมากกว่า" };
+  if (input.cut_by !== null && !CUT_BY.includes(input.cut_by)) return { ok: false, error: "กรุณาเลือกผู้ตัดหญ้า" };
 
   const row = {
     delivery_date: input.delivery_date,
@@ -81,6 +86,8 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
     payment_ref: input.payment_ref.trim() || null,
     payment_memo: input.payment_memo.trim() || null,
   };
+  // Only sent when chosen, so plants without the SCG option work before the step-20 SQL
+  if (input.cut_by) Object.assign(row, { cut_by: input.cut_by });
 
   const supabase = await createClient();
 
@@ -94,6 +101,7 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
   if (input.id) {
     if (profile.role === "staff") return { ok: false, error: "หัวหน้าแปลงแก้ไขรายการส่งมอบไม่ได้ กรุณาแจ้งฝ่ายบัญชี" };
     const { data, error } = await supabase.from("deliveries").update(row).eq("id", input.id).select("id, dn_number");
+    if (error && /cut_by/.test(error.message ?? "")) return { ok: false, error: NEEDS_SQL_20 };
     if (error && /product|ticket_no|payment_|delivery_photo/.test(error.message ?? ""))
       return { ok: false, error: "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 8 และ 9 ใน Supabase ก่อน" };
     if (error) return { ok: false, error: thaiDbError(error) };
@@ -110,6 +118,7 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
     .single();
   if (error || !data) {
     if (error?.code === "42501") return { ok: false, error: "คุณบันทึกการส่งมอบได้เฉพาะ Plant ที่ได้รับมอบหมายเท่านั้น" };
+    if (error && /cut_by/.test(error.message ?? "")) return { ok: false, error: NEEDS_SQL_20 };
     if (error && /product|ticket_no|payment_|delivery_photo/.test(error.message ?? "")) return { ok: false, error: "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 8 และ 9 ใน Supabase ก่อน" };
     return { ok: false, error: error ? thaiDbError(error) : "บันทึกไม่สำเร็จ" };
   }

@@ -21,6 +21,7 @@ export function DeliveryForm({
   customers,
   customerList,
   paymentTermsDays,
+  cutCosts,
   onSaved,
   onCancel,
 }: {
@@ -30,6 +31,7 @@ export function DeliveryForm({
   customers: DeliveriesData["customers"];
   customerList: Customer[];
   paymentTermsDays: number;
+  cutCosts?: DeliveriesData["cutCosts"];
   onSaved: (id: string, dnNumber: string) => void;
   onCancel: () => void;
 }) {
@@ -51,6 +53,14 @@ export function DeliveryForm({
 
   const subPlots = useMemo(() => form.subPlots.filter((s) => s.plantId === values.plant_id), [form.subPlots, values.plant_id]);
   const total = (toNumber(weightText) || 0) * (toNumber(priceText) || 0);
+
+  // ค่าหญ้า (ภายใน): Plant ที่มีอัตรา SCG ให้เลือกผู้ตัด — ขั้นที่ 20
+  const plantInfo = form.plants.find((p) => p.id === values.plant_id);
+  const scgRate = plantInfo?.scgRate ?? null;
+  const hasCutChoice = scgRate !== null;
+  const cutBy = hasCutChoice ? (values.cut_by ?? "วิสาหกิจ") : null;
+  const grassRate = cutBy === "SCG" ? scgRate : (plantInfo?.grassRate ?? null);
+  const cutDay = cutCosts?.[values.delivery_date];
   const set = (patch: Partial<DeliveryInput>) => setValues((v) => ({ ...v, ...patch }));
   const busy = (b: boolean) => setBusyFiles((n) => n + (b ? 1 : -1));
   const selected = list.find((c) => c.id === values.customer_id) ?? null;
@@ -121,6 +131,7 @@ export function DeliveryForm({
       setPhase("saving");
       const result = await saveDelivery({
         ...values,
+        cut_by: cutBy,
         net_weight_tons: toNumber(weightText),
         price_per_ton: toNumber(priceText),
         weighbridge_ticket_url: ticketUrl,
@@ -225,6 +236,51 @@ export function DeliveryForm({
             ))}
           </div>
         </fieldset>
+        {hasCutChoice && (
+          <fieldset className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/50 p-3 sm:col-span-2">
+            <legend className="px-1 text-sm font-medium text-slate-700">
+              ผู้ตัดหญ้า (ใช้คิดค่าหญ้า · ภายใน ลูกค้าไม่เห็น)<span className="ml-0.5 text-rose-600">*</span>
+            </legend>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="ผู้ตัดหญ้า">
+              {[
+                { v: "วิสาหกิจ", label: "กลุ่มวิสาหกิจ", rate: plantInfo?.grassRate ?? 0 },
+                { v: "SCG", label: "SCG", rate: scgRate ?? 0 },
+              ].map((o) => (
+                <label
+                  key={o.v}
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border px-2 py-2 text-sm font-medium transition has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-amber-600 ${
+                    cutBy === o.v ? "border-amber-600 bg-white text-amber-900 ring-2 ring-amber-100" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <input type="radio" name="dl-cut-by" value={o.v} checked={cutBy === o.v} onChange={() => set({ cut_by: o.v })} className="sr-only" />
+                  ตัดโดย{o.label}
+                  <span className="text-xs font-normal text-slate-500">ค่าหญ้า ฿{o.rate.toLocaleString("th-TH")}/ตัน</span>
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-slate-600">
+              {grassRate !== null && (toNumber(weightText) || 0) > 0 && (
+                <>
+                  ค่าหญ้าที่จะลงอัตโนมัติ {formatBahtExact((toNumber(weightText) || 0) * grassRate)} ·{" "}
+                </>
+              )}
+              ค่าตัดจากน้ำมันรถตัดวันที่ส่ง:{" "}
+              {cutDay?.perTon != null ? (
+                <strong className="text-amber-900">
+                  {formatBahtExact(cutDay.perTon)}/ตัน
+                </strong>
+              ) : (
+                "ยังไม่มีข้อมูล (ต้องมีค่าน้ำมันรถตัด + ตันที่ตัดของวันเดียวกัน)"
+              )}
+              {cutDay?.perTon != null && (
+                <span className="text-slate-500">
+                  {" "}
+                  (น้ำมัน {formatBahtExact(cutDay.fuel)} ÷ {cutDay.tons.toLocaleString("th-TH", { maximumFractionDigits: 3 })} ตัน)
+                </span>
+              )}
+            </p>
+          </fieldset>
+        )}
         <Field label="น้ำหนักสุทธิ (ตัน)" htmlFor="dl-weight" required>
           <input id="dl-weight" required inputMode="decimal" pattern="[0-9,]*\.?[0-9]{0,3}" value={weightText} onChange={(e) => setWeightText(e.target.value)} className={`${inputClass} text-right tabular-nums`} placeholder="0.000" />
         </Field>

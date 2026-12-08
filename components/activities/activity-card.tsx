@@ -1,16 +1,22 @@
-import { CalendarDays, ImageOff, Pencil, Trash2, UserRound } from "lucide-react";
+import { CalendarDays, Fuel, ImageOff, Pencil, Trash2, UserRound } from "lucide-react";
 import { ActivityStatusBadge } from "@/components/activities/status-badge";
 import { VarianceBadge } from "@/components/ui/variance-badge";
-import type { ActivityItem } from "@/lib/activities";
+import type { ActivityEntry } from "@/lib/activities";
+import type { CutCostDay } from "@/lib/cut-cost";
 import { formatPercent, formatThaiShortDate } from "@/lib/format";
+
+const fmt = (x: number, d = 2) => x.toLocaleString("th-TH", { maximumFractionDigits: d });
 
 export function ActivityCard({
   activity,
+  cutCost,
   onOpenPhoto,
   onEdit,
   onDelete,
 }: {
-  activity: ActivityItem;
+  activity: ActivityEntry;
+  /** ค่าตัดของวันที่ตัด (เฉพาะกิจกรรมที่มีตัน) */
+  cutCost?: CutCostDay | null;
   onOpenPhoto: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
@@ -39,9 +45,53 @@ export function ActivityCard({
         <div>
           <h3 className="font-semibold text-slate-900">{a.taskName}</h3>
           <p className="text-xs text-slate-500">
-            {a.subPlotName} · {a.plantName}
+            {a.plots.length === 1 ? a.plots[0].subPlotName : `${a.plots.length} แปลง`} · {a.plantName}
+            {a.totalArea > 0 && ` · ทำแล้ว ${fmt(a.doneRai)}/${fmt(a.totalArea)} ไร่`}
           </p>
         </div>
+
+        {(a.plots.length > 1 || a.totalTons !== null) && (
+          <ul className="divide-y divide-slate-100 rounded-lg border border-slate-100 text-xs">
+            {a.plots.map((p) => {
+              const rai = p.actualRai && p.actualRai > 0 ? p.actualRai : p.areaRai;
+              return (
+                <li key={p.id} className="flex items-baseline justify-between gap-2 px-2.5 py-1.5">
+                  <span className="min-w-0 truncate text-slate-700">{p.subPlotName}</span>
+                  <span className="shrink-0 text-right text-slate-500 tabular-nums">
+                    {p.actualRai !== null ? `${fmt(p.actualRai)} ไร่` : formatPercent(p.actualPercent)}
+                    {p.tons !== null && (
+                      <>
+                        {" · "}
+                        <span className="font-medium text-slate-800">{fmt(p.tons, 3)} ตัน</span>
+                        {rai > 0 && p.tons > 0 && <span className="text-emerald-700"> · {fmt(p.tons / rai)} ตัน/ไร่</span>}
+                      </>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {a.totalTons !== null && (
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-lg bg-emerald-50 px-2.5 py-2">
+              <p className="text-emerald-800/80">ตันรวม · ตัน/ไร่</p>
+              <p className="font-semibold text-emerald-950 tabular-nums">
+                {fmt(a.totalTons, 3)} ตัน
+                {tonsPerRai(a) !== null && <> · {fmt(tonsPerRai(a)!)}</>}
+              </p>
+            </div>
+            <div className="rounded-lg bg-amber-50 px-2.5 py-2">
+              <p className="inline-flex items-center gap-1 text-amber-800/80">
+                <Fuel className="size-3" aria-hidden /> ค่าตัดวันนั้น
+              </p>
+              <p className="font-semibold text-amber-950 tabular-nums" title={cutCost ? `น้ำมันรถตัด ฿${fmt(cutCost.fuel)} ÷ ${fmt(cutCost.tons, 3)} ตัน` : undefined}>
+                {cutCost?.perTon != null ? `฿${fmt(cutCost.perTon)}/ตัน` : "ยังไม่มีน้ำมันรถตัด"}
+              </p>
+            </div>
+          </div>
+        )}
 
         <dl className="grid grid-cols-2 gap-2 text-xs">
           <div className="rounded-lg bg-sky-50/70 px-2.5 py-2">
@@ -63,7 +113,10 @@ export function ActivityCard({
         </dl>
 
         <div>
-          <VarianceBadge percent={a.variancePercent || (a.varianceDays ?? 0)} label={a.varianceLabel} />
+          <VarianceBadge
+            percent={a.variancePercent || (a.plots.length === 1 ? (a.plots[0].varianceDays ?? 0) : 0)}
+            label={a.varianceLabel}
+          />
         </div>
 
         <footer className="mt-auto flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
@@ -87,4 +140,16 @@ export function ActivityCard({
       </div>
     </article>
   );
+}
+
+/** ตัน/ไร่ ของทั้งกิจกรรม: ตันรวม ÷ ไร่ที่ตัด (แปลงที่ไม่มีไร่ที่ตัดใช้พื้นที่ทั้งแปลง) */
+function tonsPerRai(a: ActivityEntry): number | null {
+  let tons = 0;
+  let rai = 0;
+  for (const p of a.plots) {
+    if (!p.tons) continue;
+    tons += p.tons;
+    rai += p.actualRai && p.actualRai > 0 ? p.actualRai : p.areaRai;
+  }
+  return rai > 0 ? tons / rai : null;
 }

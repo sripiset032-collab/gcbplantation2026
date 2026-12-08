@@ -1,40 +1,104 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition, type FormEvent } from "react";
-import { Camera, LoaderCircle, Trash2 } from "lucide-react";
-import { saveActivity, type ActivityInput } from "@/app/(app)/activities/actions";
+import { Camera, LoaderCircle, Search, Trash2, X } from "lucide-react";
+import { saveActivity, type ActivityPlotInput } from "@/app/(app)/activities/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
 import { ACTIVITY_STATUSES, STAGES } from "@/lib/constants";
+import { cutCostOf, type CutCostMap } from "@/lib/cut-cost";
 import { compressImage, formatFileSize } from "@/lib/image-compression";
 import { uploadEvidence } from "@/lib/storage";
 import type { FormOptions } from "@/lib/activities";
 
-function suggestStatus(v: ActivityInput): string {
-  if (v.actual_percent >= 100) return "เสร็จสิ้น";
-  if (v.actual_percent < v.plan_percent) return "ล่าช้า";
-  if (v.plan_date && v.actual_date && v.actual_date > v.plan_date) return "ล่าช้า";
-  return "กำลังดำเนินการ";
+/** Stage index of เก็บเกี่ยว — shows the tons fields */
+export const HARVEST_STAGE = 3;
+
+/** One plot in the form; numbers kept as text while typing */
+export interface PlotDraft {
+  sub_plot_id: string;
+  planRai: string;
+  actualRai: string;
+  /** Used only for plots without an area */
+  planPct: string;
+  actualPct: string;
+  tons: string;
 }
 
-const clampPercent = (s: string) => {
-  const x = Number(s);
-  if (!Number.isFinite(x)) return 0;
-  return Math.max(0, Math.min(100, x));
+export interface ActivityFormState {
+  group_id: string | null;
+  legacy_id: string | null;
+  plant_id: string;
+  stage_index: number;
+  task_name: string;
+  plan_date: string | null;
+  actual_date: string | null;
+  status: string;
+  photo_url: string | null;
+  plots: PlotDraft[];
+}
+
+const num = (s: string): number | null => {
+  const t = s.replace(/,/g, "").trim();
+  if (!t) return null;
+  const x = Number(t);
+  return Number.isFinite(x) ? x : null;
 };
+const clampPct = (x: number) => Math.max(0, Math.min(100, x));
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const fmt = (x: number, d = 2) => x.toLocaleString("th-TH", { maximumFractionDigits: d });
+
+export function newPlotDraft(areaRai: number, stageIndex: number): Omit<PlotDraft, "sub_plot_id"> {
+  const area = areaRai > 0 ? String(r2(areaRai)) : "";
+  return {
+    planRai: area,
+    // A cut usually covers the whole plot; other work starts at 0
+    actualRai: stageIndex === HARVEST_STAGE ? area : "",
+    planPct: areaRai > 0 ? "" : "100",
+    actualPct: "",
+    tons: "",
+  };
+}
+
+/** % of one plot, from ไร่ when the plot has an area */
+function plotPercents(d: PlotDraft, area: number): { plan: number; actual: number } {
+  if (area > 0) {
+    return {
+      plan: clampPct(r2(((num(d.planRai) ?? 0) / area) * 100)),
+      actual: clampPct(r2(((num(d.actualRai) ?? 0) / area) * 100)),
+    };
+  }
+  return { plan: clampPct(num(d.planPct) ?? 0), actual: clampPct(num(d.actualPct) ?? 0) };
+}
+
+/** ไร่ used for the ตัน/ไร่ ratio: ไร่ที่ทำจริง, else the whole plot */
+function cutRai(d: PlotDraft, area: number): number {
+  const a = num(d.actualRai);
+  return a && a > 0 ? a : area;
+}
+
+function suggestStatus(plan: number, actual: number, planDate: string | null, actualDate: string | null): string {
+  if (actual >= 100) return "เสร็จสิ้น";
+  if (actual < plan) return "ล่าช้า";
+  if (planDate && actualDate && actualDate > planDate) return "ล่าช้า";
+  return "กำลังดำเนินการ";
+}
 
 export function ActivityForm({
   initial,
   options,
+  cutCosts,
   onDone,
   onCancel,
 }: {
-  initial: ActivityInput;
+  initial: ActivityFormState;
   options: FormOptions;
+  cutCosts: CutCostMap;
   onDone: () => void;
   onCancel: () => void;
 }) {
-  const [values, setValues] = useState<ActivityInput>(initial);
-  const [statusTouched, setStatusTouched] = useState(Boolean(initial.id));
+  const [values, setValues] = useState<ActivityFormState>(initial);
+  const [statusTouched, setStatusTouched] = useState(Boolean(initial.group_id || initial.legacy_id));
+  const [search, setSearch] = useState("");
   const [photo, setPhoto] = useState<{ file: File; preview: string; originalSize: number } | null>(null);
   const [compressing, setCompressing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,17 +109,77 @@ export function ActivityForm({
     () => options.subPlots.filter((s) => s.plantId === values.plant_id),
     [options.subPlots, values.plant_id],
   );
+  const areaOf = useMemo(() => new Map(options.subPlots.map((s) => [s.id, s.areaRai])), [options.subPlots]);
+  const nameOf = useMemo(() => new Map(options.subPlots.map((s) => [s.id, s.name])), [options.subPlots]);
+  const selected = useMemo(() => new Set(values.plots.map((p) => p.sub_plot_id)), [values.plots]);
+  const isHarvest = values.stage_index === HARVEST_STAGE;
+
+  // Totals across every plot (area-weighted %)
+  const totals = useMemo(() => {
+    let area = 0;
+    let weight = 0;
+    let planW = 0;
+    let actualW = 0;
+    let doneRai = 0;
+    let tons = 0;
+    let tonRai = 0;
+    for (const d of values.plots) {
+      const a = areaOf.get(d.sub_plot_id) ?? 0;
+      const w = a > 0 ? a : 1;
+      const pct = plotPercents(d, a);
+      area += a;
+      weight += w;
+      planW += pct.plan * w;
+      actualW += pct.actual * w;
+      doneRai += a > 0 ? (num(d.actualRai) ?? 0) : 0;
+      const t = isHarvest ? num(d.tons) : null;
+      if (t && t > 0) {
+        tons += t;
+        tonRai += cutRai(d, a);
+      }
+    }
+    return {
+      area,
+      doneRai,
+      plan: weight ? r2(planW / weight) : 0,
+      actual: weight ? r2(actualW / weight) : 0,
+      tons,
+      tonsPerRai: tonRai > 0 ? tons / tonRai : null,
+    };
+  }, [values.plots, areaOf, isHarvest]);
+
+  // Keep the suggested status in step with the numbers until the user picks one
+  const suggested = suggestStatus(totals.plan, totals.actual, values.plan_date, values.actual_date);
+  const status = statusTouched ? values.status : suggested;
+
+  // ค่าตัด บาท/ตัน ของวันที่ตัดจริง: น้ำมันรถตัดวันนั้น ÷ ตันทุกแปลงวันนั้น (รวมกิจกรรมนี้)
+  const cutCost = useMemo(() => {
+    if (!isHarvest || !values.actual_date) return null;
+    const day = cutCosts[values.actual_date];
+    const initialTons =
+      initial.actual_date === values.actual_date ? initial.plots.reduce((s, p) => s + (num(p.tons) ?? 0), 0) : 0;
+    const dayTons = Math.max(0, (day?.tons ?? 0) - initialTons) + totals.tons;
+    return { fuel: day?.fuel ?? 0, tons: dayTons, perTon: cutCostOf(day?.fuel ?? 0, dayTons) };
+  }, [isHarvest, values.actual_date, cutCosts, initial, totals.tons]);
 
   useEffect(() => () => {
     if (photo) URL.revokeObjectURL(photo.preview);
   }, [photo]);
 
-  function update(patch: Partial<ActivityInput>) {
-    setValues((prev) => {
-      const next = { ...prev, ...patch };
-      if (!statusTouched) next.status = suggestStatus(next);
-      return next;
-    });
+  function update(patch: Partial<ActivityFormState>) {
+    setValues((prev) => ({ ...prev, ...patch }));
+  }
+
+  function togglePlot(id: string) {
+    setValues((prev) =>
+      prev.plots.some((p) => p.sub_plot_id === id)
+        ? { ...prev, plots: prev.plots.filter((p) => p.sub_plot_id !== id) }
+        : { ...prev, plots: [...prev.plots, { sub_plot_id: id, ...newPlotDraft(areaOf.get(id) ?? 0, prev.stage_index) }] },
+    );
+  }
+
+  function updatePlot(id: string, patch: Partial<PlotDraft>) {
+    setValues((prev) => ({ ...prev, plots: prev.plots.map((p) => (p.sub_plot_id === id ? { ...p, ...patch } : p)) }));
   }
 
   async function onPhotoSelected(file: File | undefined) {
@@ -70,9 +194,35 @@ export function ActivityForm({
     }
   }
 
+  function toInput(d: PlotDraft): ActivityPlotInput | string {
+    const area = areaOf.get(d.sub_plot_id) ?? 0;
+    const name = nameOf.get(d.sub_plot_id) ?? "";
+    const planRai = area > 0 ? num(d.planRai) : null;
+    const actualRai = area > 0 ? num(d.actualRai) : null;
+    const tons = isHarvest ? num(d.tons) : null;
+    if (area > 0 && actualRai !== null && actualRai > area * 1.05) {
+      return `${name}: ไร่ที่ทำจริง (${fmt(actualRai)}) มากกว่าพื้นที่แปลง (${fmt(area)} ไร่)`;
+    }
+    const pct = plotPercents(d, area);
+    return { sub_plot_id: d.sub_plot_id, plan_rai: planRai, actual_rai: actualRai, plan_percent: pct.plan, actual_percent: pct.actual, tons };
+  }
+
   function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!values.plots.length) {
+      setError("กรุณาเลือกแปลงย่อยอย่างน้อย 1 แปลง");
+      return;
+    }
+    const plots: ActivityPlotInput[] = [];
+    for (const d of values.plots) {
+      const r = toInput(d);
+      if (typeof r === "string") {
+        setError(r);
+        return;
+      }
+      plots.push(r);
+    }
     startTransition(async () => {
       let photoUrl = values.photo_url;
       if (photo) {
@@ -86,7 +236,18 @@ export function ActivityForm({
         }
       }
       setPhase("saving");
-      const result = await saveActivity({ ...values, photo_url: photoUrl });
+      const result = await saveActivity({
+        group_id: values.group_id,
+        legacy_id: values.legacy_id,
+        plant_id: values.plant_id,
+        stage_index: values.stage_index,
+        task_name: values.task_name,
+        plan_date: values.plan_date,
+        actual_date: values.actual_date,
+        status,
+        photo_url: photoUrl,
+        plots,
+      });
       setPhase("idle");
       if (result.ok) onDone();
       else setError(result.error);
@@ -94,6 +255,8 @@ export function ActivityForm({
   }
 
   const shownPhoto = photo?.preview ?? values.photo_url;
+  const q = search.trim().toLowerCase();
+  const pickable = subPlots.filter((s) => !q || s.name.toLowerCase().includes(q));
 
   return (
     <form onSubmit={submit} className="space-y-4">
@@ -103,7 +266,7 @@ export function ActivityForm({
             id="act-plant"
             required
             value={values.plant_id}
-            onChange={(e) => update({ plant_id: e.target.value, sub_plot_id: "" })}
+            onChange={(e) => update({ plant_id: e.target.value, plots: [] })}
             className={inputClass}
           >
             <option value="" disabled>
@@ -112,25 +275,6 @@ export function ActivityForm({
             {options.plants.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="แปลงย่อย" htmlFor="act-subplot" required>
-          <select
-            id="act-subplot"
-            required
-            value={values.sub_plot_id}
-            onChange={(e) => update({ sub_plot_id: e.target.value })}
-            className={inputClass}
-            disabled={!values.plant_id}
-          >
-            <option value="" disabled>
-              {subPlots.length ? "เลือกแปลงย่อย" : "Plant นี้ยังไม่มีแปลงย่อย"}
-            </option>
-            {subPlots.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
               </option>
             ))}
           </select>
@@ -149,14 +293,14 @@ export function ActivityForm({
             ))}
           </select>
         </Field>
-        <Field label="ชื่อกิจกรรม" htmlFor="act-task" required>
+        <Field label="ชื่อกิจกรรม" htmlFor="act-task" required className="sm:col-span-2">
           <input
             id="act-task"
             required
             value={values.task_name}
             onChange={(e) => update({ task_name: e.target.value })}
             className={inputClass}
-            placeholder="เช่น ไถดะ, ใส่ปุ๋ยรอบ 1"
+            placeholder={isHarvest ? "เช่น ตัดหญ้ารอบ 2" : "เช่น ไถดะ, ใส่ปุ๋ยรอบ 1"}
           />
         </Field>
         <Field label="วันที่ตามแผน" htmlFor="act-plan-date">
@@ -168,7 +312,7 @@ export function ActivityForm({
             className={inputClass}
           />
         </Field>
-        <Field label="วันที่ทำจริง" htmlFor="act-actual-date">
+        <Field label={isHarvest ? "วันที่ตัดจริง" : "วันที่ทำจริง"} htmlFor="act-actual-date">
           <input
             id="act-actual-date"
             type="date"
@@ -177,50 +321,144 @@ export function ActivityForm({
             className={inputClass}
           />
         </Field>
-        <Field label="ความคืบหน้าตามแผน (%)" htmlFor="act-plan-pct" hint="สัดส่วนของขั้นตอนนี้ที่ควรเสร็จ">
-          <input
-            id="act-plan-pct"
-            type="number"
-            inputMode="decimal"
-            min={0}
-            max={100}
-            step="1"
-            value={values.plan_percent}
-            onChange={(e) => update({ plan_percent: clampPercent(e.target.value) })}
-            className={inputClass}
-          />
-        </Field>
-        <Field label="ความคืบหน้าจริง (%)" htmlFor="act-actual-pct" hint="สัดส่วนของขั้นตอนนี้ที่ทำเสร็จจริง">
-          <input
-            id="act-actual-pct"
-            type="number"
-            inputMode="decimal"
-            min={0}
-            max={100}
-            step="1"
-            value={values.actual_percent}
-            onChange={(e) => update({ actual_percent: clampPercent(e.target.value) })}
-            className={inputClass}
-          />
-        </Field>
-        <Field label="สถานะ" htmlFor="act-status" required className="sm:col-span-2" hint={statusTouched ? undefined : "ระบบเลือกให้อัตโนมัติจาก % และวันที่ เปลี่ยนเองได้"}>
-          <select
-            id="act-status"
-            value={values.status}
-            onChange={(e) => {
-              setStatusTouched(true);
-              setValues((v) => ({ ...v, status: e.target.value }));
-            }}
-            className={inputClass}
-          >
-            {ACTIVITY_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </Field>
       </div>
+
+      {/* แปลงย่อย (เลือกได้หลายแปลง) */}
+      <fieldset className="space-y-3 rounded-xl border border-slate-200 p-3 sm:p-4" disabled={!values.plant_id}>
+        <legend className="px-1 text-sm font-medium text-slate-700">
+          แปลงย่อย <span className="text-rose-600">*</span>{" "}
+          <span className="font-normal text-slate-500">เลือกได้หลายแปลง ({values.plots.length} แปลง)</span>
+        </legend>
+
+        {!values.plant_id ? (
+          <p className="text-sm text-slate-500">เลือก Plant ก่อน</p>
+        ) : subPlots.length === 0 ? (
+          <p className="text-sm text-slate-500">Plant นี้ยังไม่มีแปลงย่อย</p>
+        ) : (
+          <div className="space-y-2">
+            {subPlots.length > 8 && (
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
+                <input
+                  type="search"
+                  aria-label="ค้นหาแปลงย่อย"
+                  placeholder="ค้นหาชื่อแปลง / เจ้าของ"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className={`${inputClass} pl-9`}
+                />
+              </div>
+            )}
+            <ul className="grid max-h-48 grid-cols-1 gap-1 overflow-y-auto rounded-lg bg-slate-50 p-1.5 sm:grid-cols-2">
+              {pickable.map((s) => {
+                const on = selected.has(s.id);
+                return (
+                  <li key={s.id}>
+                    <label
+                      className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm ${on ? "bg-emerald-100 text-emerald-900" : "text-slate-700 hover:bg-white"}`}
+                    >
+                      <input type="checkbox" checked={on} onChange={() => togglePlot(s.id)} className="size-4 accent-emerald-700" />
+                      <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                      {s.areaRai > 0 && <span className="shrink-0 text-xs text-slate-500 tabular-nums">{fmt(s.areaRai)} ไร่</span>}
+                    </label>
+                  </li>
+                );
+              })}
+              {pickable.length === 0 && <li className="px-2 py-1.5 text-sm text-slate-500">ไม่พบแปลงที่ค้นหา</li>}
+            </ul>
+          </div>
+        )}
+
+        {values.plots.length > 0 && (
+          <ul className="space-y-2">
+            {values.plots.map((d) => {
+              const area = areaOf.get(d.sub_plot_id) ?? 0;
+              const pct = plotPercents(d, area);
+              const t = num(d.tons);
+              const tpr = isHarvest && t && t > 0 && cutRai(d, area) > 0 ? t / cutRai(d, area) : null;
+              const id = d.sub_plot_id;
+              return (
+                <li key={id} className="rounded-lg border border-slate-200 bg-white p-3">
+                  <div className="mb-2 flex items-start justify-between gap-2">
+                    <p className="min-w-0 text-sm font-medium text-slate-900">
+                      {nameOf.get(id)}
+                      <span className="ml-1 font-normal text-slate-500">{area > 0 ? `· พื้นที่ ${fmt(area)} ไร่` : "· ยังไม่ได้ใส่พื้นที่แปลง"}</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => togglePlot(id)}
+                      className="grid size-7 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      aria-label={`เอา ${nameOf.get(id)} ออก`}
+                    >
+                      <X className="size-4" />
+                    </button>
+                  </div>
+                  <div className={`grid gap-2 ${isHarvest ? "grid-cols-3" : "grid-cols-2"}`}>
+                    {area > 0 ? (
+                      <>
+                        <SmallNum id={`pr-${id}`} label="ไร่ตามแผน" value={d.planRai} onChange={(v) => updatePlot(id, { planRai: v })} />
+                        <SmallNum id={`ar-${id}`} label={isHarvest ? "ไร่ที่ตัด" : "ไร่ที่ทำจริง"} value={d.actualRai} onChange={(v) => updatePlot(id, { actualRai: v })} />
+                      </>
+                    ) : (
+                      <>
+                        <SmallNum id={`pp-${id}`} label="แผน (%)" value={d.planPct} onChange={(v) => updatePlot(id, { planPct: v })} />
+                        <SmallNum id={`ap-${id}`} label="จริง (%)" value={d.actualPct} onChange={(v) => updatePlot(id, { actualPct: v })} />
+                      </>
+                    )}
+                    {isHarvest && <SmallNum id={`t-${id}`} label="ตัน" value={d.tons} onChange={(v) => updatePlot(id, { tons: v })} />}
+                  </div>
+                  <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
+                    แผน {fmt(pct.plan, 1)}% · จริง {fmt(pct.actual, 1)}%
+                    {tpr !== null && <span className="font-medium text-emerald-800"> · {fmt(tpr)} ตัน/ไร่</span>}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {values.plots.length > 0 && (
+          <dl className="grid grid-cols-2 gap-2 rounded-lg bg-emerald-50 p-3 text-xs sm:grid-cols-4">
+            <Stat label="ความคืบหน้า (คิดตามไร่)" value={`${fmt(totals.actual, 1)}% / แผน ${fmt(totals.plan, 1)}%`} />
+            <Stat label="ไร่ที่ทำแล้ว" value={totals.area > 0 ? `${fmt(totals.doneRai)} / ${fmt(totals.area)} ไร่` : "–"} />
+            {isHarvest && <Stat label="ตันรวม" value={totals.tons > 0 ? `${fmt(totals.tons, 3)} ตัน` : "–"} />}
+            {isHarvest && <Stat label="ตัน/ไร่ (ครั้งนี้)" value={totals.tonsPerRai !== null ? fmt(totals.tonsPerRai) : "–"} />}
+          </dl>
+        )}
+
+        {cutCost && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            ค่าตัดวันนี้:{" "}
+            {cutCost.perTon !== null ? (
+              <>
+                <strong className="text-sm">฿{fmt(cutCost.perTon)}/ตัน</strong> (น้ำมันรถตัด ฿{fmt(cutCost.fuel)} ÷ {fmt(cutCost.tons, 3)} ตัน ทุกแปลงในวันนั้น)
+              </>
+            ) : cutCost.fuel > 0 ? (
+              <>น้ำมันรถตัด ฿{fmt(cutCost.fuel)} · ใส่ตันเพื่อคำนวณ บาท/ตัน</>
+            ) : (
+              <>ยังไม่มีค่าน้ำมันรถตัดของวันที่นี้ (บันทึกที่หน้าค่าใช้จ่าย หมวดค่าน้ำมัน → รถตัด)</>
+            )}
+          </p>
+        )}
+      </fieldset>
+
+      <Field label="สถานะ" htmlFor="act-status" required hint={statusTouched ? undefined : "ระบบเลือกให้อัตโนมัติจาก % และวันที่ เปลี่ยนเองได้"}>
+        <select
+          id="act-status"
+          value={status}
+          onChange={(e) => {
+            setStatusTouched(true);
+            update({ status: e.target.value });
+          }}
+          className={inputClass}
+        >
+          {ACTIVITY_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+      </Field>
 
       <div className="space-y-2">
         <p className="text-sm font-medium text-slate-700">รูปถ่ายหน้างาน</p>
@@ -243,7 +481,7 @@ export function ActivityForm({
                   type="button"
                   onClick={() => {
                     setPhoto(null);
-                    setValues((v) => ({ ...v, photo_url: null }));
+                    update({ photo_url: null });
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-rose-700 hover:bg-rose-50"
                 >
@@ -271,10 +509,38 @@ export function ActivityForm({
         <Button type="button" variant="secondary" onClick={onCancel} disabled={pending}>
           ยกเลิก
         </Button>
-        <Button type="submit" pending={pending} disabled={compressing}>
+        <Button type="submit" pending={pending} disabled={compressing || values.plots.length === 0}>
           {phase === "uploading" ? "กำลังอัปโหลดรูป…" : phase === "saving" ? "กำลังบันทึก…" : "บันทึกกิจกรรม"}
         </Button>
       </FormActions>
     </form>
+  );
+}
+
+function SmallNum({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="block text-xs text-slate-600">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="text"
+        inputMode="decimal"
+        value={value}
+        onChange={(e) => onChange(e.target.value.replace(/[^\d.,]/g, ""))}
+        className={`${inputClass} py-2 tabular-nums`}
+        placeholder="0"
+      />
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-emerald-800/80">{label}</dt>
+      <dd className="font-semibold text-emerald-950 tabular-nums">{value}</dd>
+    </div>
   );
 }

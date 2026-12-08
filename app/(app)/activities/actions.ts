@@ -6,28 +6,52 @@ import { createClient } from "@/lib/supabase/server";
 import { ACTIVITY_STATUSES } from "@/lib/constants";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 
-export interface ActivityInput {
-  id?: string;
-  plant_id: string;
+/** One sub-plot inside an activity (step 20: an activity can cover many plots) */
+export interface ActivityPlotInput {
   sub_plot_id: string;
+  /** ไร่ตามแผน / ไร่ที่ทำจริง — when set (and the plot has an area) the % is computed from them */
+  plan_rai: number | null;
+  actual_rai: number | null;
+  /** Used when the plot has no area */
+  plan_percent: number;
+  actual_percent: number;
+  /** ตันที่ตัดได้ (harvest) */
+  tons: number | null;
+}
+
+export interface ActivityInput {
+  /** Set when editing an activity saved since step 20 */
+  group_id: string | null;
+  /** Set when editing an older single-plot activity */
+  legacy_id: string | null;
+  plant_id: string;
   stage_index: number;
   task_name: string;
   plan_date: string | null;
   actual_date: string | null;
-  plan_percent: number;
-  actual_percent: number;
   status: string;
   photo_url: string | null;
+  plots: ActivityPlotInput[];
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const NEEDS_SQL = "ยังไม่ได้รัน SQL ขั้นที่ 20 (step20-multi-plot-cut.sql) ใน Supabase จึงยังเลือกหลายแปลง/ใส่ตัน/ใส่ไร่ไม่ได้";
+
+const okNum = (x: number | null) => x === null || (Number.isFinite(x) && x >= 0);
 
 function validate(input: ActivityInput): string | null {
-  if (!input.plant_id || !input.sub_plot_id) return "กรุณาเลือก Plant และแปลงย่อย";
+  if (!input.plant_id) return "กรุณาเลือก Plant";
+  if (!input.plots.length) return "กรุณาเลือกแปลงย่อยอย่างน้อย 1 แปลง";
+  if (new Set(input.plots.map((p) => p.sub_plot_id)).size !== input.plots.length) return "เลือกแปลงซ้ำกัน";
   if (!Number.isInteger(input.stage_index) || input.stage_index < 0 || input.stage_index > 4) return "กรุณาเลือกขั้นตอน";
   if (!input.task_name.trim()) return "กรุณากรอกชื่อกิจกรรม";
-  for (const p of [input.plan_percent, input.actual_percent]) {
-    if (!Number.isFinite(p) || p < 0 || p > 100) return "เปอร์เซ็นต์ต้องอยู่ระหว่าง 0–100";
+  for (const p of input.plots) {
+    if (!p.sub_plot_id) return "กรุณาเลือกแปลงย่อย";
+    for (const pct of [p.plan_percent, p.actual_percent]) {
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) return "เปอร์เซ็นต์ต้องอยู่ระหว่าง 0–100";
+    }
+    if (!okNum(p.plan_rai) || !okNum(p.actual_rai)) return "จำนวนไร่ต้องเป็นตัวเลขไม่ติดลบ";
+    if (!okNum(p.tons)) return "จำนวนตันต้องเป็นตัวเลขไม่ติดลบ";
   }
   for (const d of [input.plan_date, input.actual_date]) {
     if (d && !DATE_RE.test(d)) return "รูปแบบวันที่ไม่ถูกต้อง";
@@ -39,52 +63,76 @@ function validate(input: ActivityInput): string | null {
 function refresh() {
   revalidatePath("/activities");
   revalidatePath("/dashboard");
+  revalidatePath("/expenses");
+  revalidatePath("/deliveries");
 }
+
+const rpcMissing = (code?: string) => code === "PGRST202" || code === "42883";
 
 export async function saveActivity(input: ActivityInput): Promise<ActionResult> {
   const { userId } = await requireSession();
   const problem = validate(input);
   if (problem) return { ok: false, error: problem };
 
-  const row = {
+  const header = {
     plant_id: input.plant_id,
-    sub_plot_id: input.sub_plot_id,
     stage_index: input.stage_index,
-    stage_name: "",
     task_name: input.task_name.trim(),
     plan_date: input.plan_date || null,
     actual_date: input.actual_date || null,
-    plan_percent: input.plan_percent,
-    actual_percent: input.actual_percent,
     status: input.status,
     photo_url: input.photo_url || null,
   };
 
   const supabase = await createClient();
-  if (input.id) {
-    const { data, error } = await supabase.from("activities").update(row).eq("id", input.id).select("id");
-    if (error) return { ok: false, error: thaiDbError(error) };
+  const { error } = await supabase.rpc("save_activity_group", {
+    p_group: input.group_id,
+    p_legacy_id: input.legacy_id,
+    p_header: header,
+    p_plots: input.plots,
+  });
+  if (!error) {
+    refresh();
+    return { ok: true };
+  }
+  if (!rpcMissing(error.code)) return { ok: false, error: thaiDbError(error) };
+
+  // Before the step-20 SQL: a plain single-plot activity still saves the old way
+  const [plot] = input.plots;
+  if (input.plots.length > 1 || input.group_id || plot.tons !== null || plot.actual_rai !== null || plot.plan_rai !== null) {
+    return { ok: false, error: NEEDS_SQL };
+  }
+  const row = {
+    ...header,
+    sub_plot_id: plot.sub_plot_id,
+    stage_name: "",
+    plan_percent: plot.plan_percent,
+    actual_percent: plot.actual_percent,
+  };
+  if (input.legacy_id) {
+    const { data, error: e } = await supabase.from("activities").update(row).eq("id", input.legacy_id).select("id");
+    if (e) return { ok: false, error: thaiDbError(e) };
     if (!data?.length) return { ok: false, error: NO_PERMISSION };
   } else {
-    const { error } = await supabase.from("activities").insert({ ...row, created_by: userId });
-    if (error) {
-      if (error.code === "42501") {
-        return { ok: false, error: "คุณบันทึกกิจกรรมได้เฉพาะ Plant ที่ได้รับมอบหมายเท่านั้น" };
-      }
-      return { ok: false, error: thaiDbError(error) };
+    const { error: e } = await supabase.from("activities").insert({ ...row, created_by: userId });
+    if (e) {
+      if (e.code === "42501") return { ok: false, error: "คุณบันทึกกิจกรรมได้เฉพาะ Plant ที่ได้รับมอบหมายเท่านั้น" };
+      return { ok: false, error: thaiDbError(e) };
     }
   }
-
   refresh();
   return { ok: true };
 }
 
-export async function deleteActivity(id: string): Promise<ActionResult> {
+/** Deletes the whole activity (every plot in it) */
+export async function deleteActivity(target: { groupId: string | null; legacyId: string | null }): Promise<ActionResult> {
   const { profile } = await requireSession();
   if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ลบกิจกรรมได้" };
 
   const supabase = await createClient();
-  const { data, error } = await supabase.from("activities").delete().eq("id", id).select("id");
+  const query = supabase.from("activities").delete();
+  const filtered = target.groupId ? query.eq("group_id", target.groupId) : query.eq("id", target.legacyId ?? "");
+  const { data, error } = await filtered.select("id");
   if (error) return { ok: false, error: thaiDbError(error) };
   if (!data?.length) return { ok: false, error: NO_PERMISSION };
 

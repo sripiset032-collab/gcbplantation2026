@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { STAGES } from "@/lib/constants";
 import { daysBetween, todayInBangkok } from "@/lib/format";
+import { loadCutCosts, type CutCostMap } from "@/lib/cut-cost";
 import type { Plant, Profile, SubPlotSummaryRow } from "@/lib/types";
 
 export interface StageProgress {
@@ -65,18 +66,59 @@ export interface ActivityItem {
   createdBy: string | null;
   creatorName: string | null;
   createdAt: string;
+  /** Step 20: rows saved together as one activity share a group id */
+  groupId: string | null;
+  tons: number | null;
+  planRai: number | null;
+  actualRai: number | null;
+  /** Area of the sub-plot (ไร่) */
+  areaRai: number;
+}
+
+/** One activity as the user sees it: one or more sub-plots saved together */
+export interface ActivityEntry {
+  key: string;
+  groupId: string | null;
+  /** id of a pre-step-20 single row (no group id yet) */
+  legacyId: string | null;
+  plantId: string;
+  plantName: string;
+  stageIndex: number;
+  stageName: string;
+  taskName: string;
+  planDate: string | null;
+  actualDate: string | null;
+  status: string;
+  photoUrl: string | null;
+  createdBy: string | null;
+  creatorName: string | null;
+  createdAt: string;
+  plots: ActivityItem[];
+  /** % across all plots, weighted by area (ไร่) */
+  planPercent: number;
+  actualPercent: number;
+  variancePercent: number;
+  varianceLabel: string;
+  totalArea: number;
+  /** Sum of ไร่ actually done (falls back to % × area) */
+  doneRai: number;
+  /** null when no plot has tons */
+  totalTons: number | null;
 }
 
 export interface FormOptions {
   plants: { id: string; name: string }[];
-  subPlots: { id: string; plantId: string; name: string }[];
+  subPlots: { id: string; plantId: string; name: string; areaRai: number }[];
 }
 
 export interface ActivitiesData {
   today: string;
   groups: PlantGroup[];
   activities: ActivityItem[];
+  entries: ActivityEntry[];
   form: FormOptions;
+  /** ค่าตัด บาท/ตัน by date (step 20) */
+  cutCosts: CutCostMap;
 }
 
 interface StageRow {
@@ -106,6 +148,70 @@ interface ActivityRow {
   variance_percent: number;
   variance_days: number | null;
   variance_label: string;
+  group_id?: string | null;
+  tons?: number | string | null;
+  plan_rai?: number | string | null;
+  actual_rai?: number | string | null;
+}
+
+const nullable = (v: unknown) => (v === null || v === undefined || v === "" ? null : n(v));
+
+/** Same wording as SQL progress_variance_label (percent part) */
+export function varianceLabelOf(percent: number): string {
+  const num = Math.round(Math.abs(percent) * 10) / 10;
+  if (percent > 0) return `เร็วกว่าแผน +${num}%`;
+  if (percent < 0) return `ช้ากว่าแผน -${num}%`;
+  return "ตรงตามแผน";
+}
+
+/** Weighted by area; plots without area count as 1 ไร่ so they still matter */
+function weighted(items: ActivityItem[], pick: (a: ActivityItem) => number): number {
+  const w = (a: ActivityItem) => (a.areaRai > 0 ? a.areaRai : 1);
+  const total = items.reduce((s, a) => s + w(a), 0);
+  return total > 0 ? Math.round((items.reduce((s, a) => s + pick(a) * w(a), 0) / total) * 100) / 100 : 0;
+}
+
+export function groupActivities(items: ActivityItem[]): ActivityEntry[] {
+  const byKey = new Map<string, ActivityItem[]>();
+  for (const a of items) {
+    const key = a.groupId ?? a.id;
+    const list = byKey.get(key);
+    if (list) list.push(a);
+    else byKey.set(key, [a]);
+  }
+  return [...byKey.entries()].map(([key, plots]) => {
+    plots.sort((x, y) => x.subPlotName.localeCompare(y.subPlotName, "th"));
+    const first = plots[0];
+    const planPercent = weighted(plots, (a) => a.planPercent);
+    const actualPercent = weighted(plots, (a) => a.actualPercent);
+    const withTons = plots.filter((a) => a.tons !== null);
+    const variancePercent = Math.round((actualPercent - planPercent) * 100) / 100;
+    return {
+      key,
+      groupId: first.groupId,
+      legacyId: first.groupId ? null : first.id,
+      plantId: first.plantId,
+      plantName: first.plantName,
+      stageIndex: first.stageIndex,
+      stageName: first.stageName,
+      taskName: first.taskName,
+      planDate: first.planDate,
+      actualDate: first.actualDate,
+      status: first.status,
+      photoUrl: first.photoUrl,
+      createdBy: first.createdBy,
+      creatorName: first.creatorName,
+      createdAt: plots.reduce((m, a) => (a.createdAt < m ? a.createdAt : m), first.createdAt),
+      plots,
+      planPercent,
+      actualPercent,
+      variancePercent,
+      varianceLabel: plots.length === 1 ? first.varianceLabel : varianceLabelOf(variancePercent),
+      totalArea: plots.reduce((s, a) => s + a.areaRai, 0),
+      doneRai: plots.reduce((s, a) => s + (a.actualRai ?? (a.areaRai * a.actualPercent) / 100), 0),
+      totalTons: withTons.length ? withTons.reduce((s, a) => s + (a.tons ?? 0), 0) : null,
+    };
+  });
 }
 
 /** Normalizes a date column to 'YYYY-MM-DD'. */
@@ -140,18 +246,18 @@ export async function loadActivities(options: {
   const { plants, selectedPlant, profile } = options;
   const supabase = await createClient();
 
-  const [plantRes, subPlotRes, stageRes, activityRes, profileRes] = await Promise.all([
+  const [plantRes, subPlotRes, stageRes, activityRes, profileRes, cut] = await Promise.all([
     supabase.from("v_plant_summary").select("plant_id, overhead_cost"),
     supabase.from("v_sub_plot_summary").select("*").order("name"),
     supabase.from("v_stage_progress").select("sub_plot_id, stage_index, stage_name, actual_percent, plan_percent, activity_count"),
     supabase
       .from("v_activity_variance")
-      .select(
-        "id, plant_id, sub_plot_id, stage_index, stage_name, task_name, plan_date, actual_date, plan_percent, actual_percent, status, photo_url, created_by, created_at, variance_percent, variance_days, variance_label",
-      )
+      // "*" so this still works before the step-20 SQL adds group_id / tons / rai
+      .select("*")
       .order("created_at", { ascending: false })
-      .limit(500),
+      .limit(1000),
     supabase.from("profiles").select("id, full_name"),
+    loadCutCosts(supabase),
   ]);
 
   const firstError = plantRes.error ?? subPlotRes.error ?? stageRes.error ?? activityRes.error ?? profileRes.error;
@@ -234,6 +340,11 @@ export async function loadActivities(options: {
       createdBy: a.created_by,
       creatorName: a.created_by ? (names.get(a.created_by) ?? null) : null,
       createdAt: a.created_at,
+      groupId: a.group_id ?? null,
+      tons: nullable(a.tons),
+      planRai: nullable(a.plan_rai),
+      actualRai: nullable(a.actual_rai),
+      areaRai: n(subPlotById.get(a.sub_plot_id)?.area_rai),
     }));
 
   // Staff tied to one plant can only log activities there (matches RLS)
@@ -246,8 +357,9 @@ export async function loadActivities(options: {
     plants: writablePlants.map((p) => ({ id: p.id, name: p.name })),
     subPlots: subPlotRows
       .filter((s) => writablePlants.some((p) => p.id === s.plant_id))
-      .map((s) => ({ id: s.sub_plot_id, plantId: s.plant_id, name: s.name })),
+      .map((s) => ({ id: s.sub_plot_id, plantId: s.plant_id, name: s.name, areaRai: n(s.area_rai) })),
   };
 
-  return { today, groups, activities, form };
+  const entries = groupActivities(activities).sort((x, y) => (x.createdAt < y.createdAt ? 1 : -1));
+  return { today, groups, activities, entries, form, cutCosts: cut.days };
 }

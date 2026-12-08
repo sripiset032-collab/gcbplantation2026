@@ -8,6 +8,7 @@ import { STAGES } from "@/lib/constants";
 import { compressImage, formatFileSize } from "@/lib/image-compression";
 import { uploadEvidence } from "@/lib/storage";
 import type { ExpenseFormOptions } from "@/lib/expenses";
+import { formatThaiShortDate } from "@/lib/format";
 import { FUEL_TYPES, isFuelCategory, round2 } from "@/lib/fuel";
 
 export const OVERHEAD = "__overhead";
@@ -57,6 +58,16 @@ export function ExpenseForm({
   const fuelPrice = parseMoney(fuelPriceText);
   const allocated = round2(machines.reduce((s, m) => s + parseMoney(allocText[m] ?? ""), 0));
   const remaining = round2(totalAmount - allocated);
+
+  // ค่าตัด บาท/ตัน (ขั้นที่ 20): น้ำมันรถตัดทั้งวัน (รวมรายการนี้) ÷ ตันที่ตัดทุกแปลงในวันนั้น
+  const cutterHere = round2(options.cutters.reduce((s, m) => s + parseMoney(allocText[m] ?? ""), 0));
+  const cutterBefore =
+    initial.id && initial.expense_date === values.expense_date
+      ? (initial.fuel_allocation ?? []).filter((a) => options.cutters.includes(a.machine)).reduce((s, a) => s + a.amount, 0)
+      : 0;
+  const cutDay = options.cutCosts[values.expense_date];
+  const cutFuelDay = round2(Math.max(0, (cutDay?.fuel ?? 0) - cutterBefore) + cutterHere);
+  const cutTonsDay = cutDay?.tons ?? 0;
   const overAllocated = remaining < 0;
 
   useEffect(
@@ -354,6 +365,23 @@ export function ExpenseForm({
             )}
             {!overAllocated && remaining > 0 && allocated > 0 && (
               <p className="text-xs text-slate-500">ยอดที่ยังไม่ได้แบ่ง จะนับเป็นค่าน้ำมันที่ไม่ระบุเครื่อง</p>
+            )}
+            {cutterHere > 0 && (
+              <div aria-live="polite" className="rounded-lg border border-amber-300 bg-white px-3 py-2.5 text-sm">
+                <p className="text-xs text-slate-500">ค่าตัด บาท/ตัน ของวันที่ {values.expense_date ? formatThaiShortDate(values.expense_date) : "–"}</p>
+                {cutTonsDay > 0 ? (
+                  <p className="text-slate-800">
+                    <strong className="text-lg text-amber-800 tabular-nums">฿{formatMoney(cutFuelDay / cutTonsDay)}/ตัน</strong>
+                    <span className="block text-xs text-slate-500">
+                      น้ำมันรถตัดทั้งวัน {formatMoney(cutFuelDay)} บาท ÷ ตันที่ตัดได้ทุกแปลงวันนั้น {formatDecimal(cutTonsDay, 3)} ตัน
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-600">
+                    ยังไม่มีตันที่ตัดของวันนี้ ระบบจะคำนวณให้เองเมื่อบันทึกกิจกรรม “เก็บเกี่ยว” พร้อมจำนวนตันของวันเดียวกัน
+                  </p>
+                )}
+              </div>
             )}
           </div>
         </fieldset>

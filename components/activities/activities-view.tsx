@@ -3,16 +3,16 @@
 import { useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, ClipboardList, Plus, UserRound, Wallet } from "lucide-react";
-import { deleteActivity, type ActivityInput } from "@/app/(app)/activities/actions";
+import { deleteActivity } from "@/app/(app)/activities/actions";
 import { ActivityCard } from "@/components/activities/activity-card";
-import { ActivityForm } from "@/components/activities/activity-form";
+import { ActivityForm, newPlotDraft, type ActivityFormState } from "@/components/activities/activity-form";
 import { SubPlotCard } from "@/components/activities/sub-plot-card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button, inputClass } from "@/components/ui/form";
 import { Lightbox, type LightboxImage } from "@/components/ui/lightbox";
 import { Modal } from "@/components/ui/modal";
 import { ProgressLegend } from "@/components/ui/progress";
-import type { ActivitiesData, ActivityItem } from "@/lib/activities";
+import type { ActivitiesData, ActivityEntry } from "@/lib/activities";
 import { ACTIVITY_STATUSES, STAGES } from "@/lib/constants";
 import { formatBaht } from "@/lib/format";
 import type { Role } from "@/lib/types";
@@ -29,8 +29,8 @@ export function ActivitiesView({
   userId: string;
 }) {
   const router = useRouter();
-  const [formInitial, setFormInitial] = useState<ActivityInput | null>(null);
-  const [toDelete, setToDelete] = useState<ActivityItem | null>(null);
+  const [formInitial, setFormInitial] = useState<ActivityFormState | null>(null);
+  const [toDelete, setToDelete] = useState<ActivityEntry | null>(null);
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
   const [subPlotFilter, setSubPlotFilter] = useState("");
   const [stageFilter, setStageFilter] = useState("");
@@ -40,48 +40,61 @@ export function ActivitiesView({
   const canLog = data.form.plants.length > 0 && data.form.subPlots.length > 0;
   const closeLightbox = useCallback(() => setLightbox(null), []);
 
+  const areaOf = useMemo(
+    () => new Map(data.groups.flatMap((g) => g.subPlots.map((sp) => [sp.id, sp.areaRai] as const))),
+    [data.groups],
+  );
+
   function openNew(plantId = "", subPlotId = "") {
     const firstPlant = plantId || (data.form.plants.length === 1 ? data.form.plants[0].id : "");
     setFormInitial({
+      group_id: null,
+      legacy_id: null,
       plant_id: firstPlant,
-      sub_plot_id: subPlotId,
       stage_index: 0,
       task_name: "",
       plan_date: null,
       actual_date: data.today,
-      plan_percent: 0,
-      actual_percent: 0,
       status: "กำลังดำเนินการ",
       photo_url: null,
+      plots: subPlotId ? [{ sub_plot_id: subPlotId, ...newPlotDraft(areaOf.get(subPlotId) ?? 0, 0) }] : [],
     });
   }
 
-  function openEdit(a: ActivityItem) {
+  function openEdit(a: ActivityEntry) {
+    const text = (x: number | null) => (x === null ? "" : String(Math.round(x * 100) / 100));
     setFormInitial({
-      id: a.id,
+      group_id: a.groupId,
+      legacy_id: a.legacyId,
       plant_id: a.plantId,
-      sub_plot_id: a.subPlotId,
       stage_index: a.stageIndex,
       task_name: a.taskName,
       plan_date: a.planDate,
       actual_date: a.actualDate,
-      plan_percent: a.planPercent,
-      actual_percent: a.actualPercent,
       status: a.status,
       photo_url: a.photoUrl,
+      plots: a.plots.map((p) => ({
+        sub_plot_id: p.subPlotId,
+        // Older activities only have %: show them as ไร่ of the plot
+        planRai: text(p.planRai ?? (p.areaRai > 0 ? (p.areaRai * p.planPercent) / 100 : null)),
+        actualRai: text(p.actualRai ?? (p.areaRai > 0 ? (p.areaRai * p.actualPercent) / 100 : null)),
+        planPct: text(p.planPercent),
+        actualPct: text(p.actualPercent),
+        tons: text(p.tons),
+      })),
     });
   }
 
   const allSubPlots = data.groups.flatMap((g) => g.subPlots.map((s) => ({ id: s.id, label: data.groups.length > 1 ? `${g.code} · ${s.name}` : s.name })));
 
-  const filtered = data.activities.filter(
+  const filtered = data.entries.filter(
     (a) =>
-      (!subPlotFilter || a.subPlotId === subPlotFilter) &&
+      (!subPlotFilter || a.plots.some((p) => p.subPlotId === subPlotFilter)) &&
       (!stageFilter || a.stageIndex === Number(stageFilter)) &&
       (!statusFilter || a.status === statusFilter),
   );
 
-  const canEdit = (a: ActivityItem) =>
+  const canEdit = (a: ActivityEntry) =>
     role === "owner" || role === "admin" || (a.createdBy === userId && writablePlantIds.has(a.plantId));
 
   return (
@@ -177,10 +190,12 @@ export function ActivitiesView({
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {filtered.map((a) => (
               <ActivityCard
-                key={a.id}
+                key={a.key}
                 activity={a}
+                cutCost={a.totalTons !== null && a.actualDate ? (data.cutCosts[a.actualDate] ?? null) : null}
                 onOpenPhoto={() =>
-                  a.photoUrl && setLightbox({ url: a.photoUrl, caption: `${a.taskName} · ${a.subPlotName} · ${a.plantName}` })
+                  a.photoUrl &&
+                  setLightbox({ url: a.photoUrl, caption: `${a.taskName} · ${a.plots.map((p) => p.subPlotName).join(", ")} · ${a.plantName}` })
                 }
                 onEdit={canEdit(a) ? () => openEdit(a) : undefined}
                 onDelete={role === "owner" ? () => setToDelete(a) : undefined}
@@ -193,21 +208,22 @@ export function ActivitiesView({
       <Modal
         open={formInitial !== null}
         onClose={() => setFormInitial(null)}
-        title={formInitial?.id ? "แก้ไขกิจกรรม" : "บันทึกกิจกรรม"}
-        description="บันทึกแผนเทียบกับผลจริง พร้อมรูปถ่ายหน้างาน"
+        title={formInitial?.group_id || formInitial?.legacy_id ? "แก้ไขกิจกรรม" : "บันทึกกิจกรรม"}
+        description="เลือกได้หลายแปลง · % คิดจากจำนวนไร่ · ขั้นเก็บเกี่ยวใส่ตันของแต่ละแปลงได้"
         size="lg"
       >
         {formInitial && (
           <ActivityForm
-            key={formInitial.id ?? "new"}
+            key={formInitial.group_id ?? formInitial.legacy_id ?? "new"}
             initial={formInitial}
+            cutCosts={data.cutCosts}
             options={
-              formInitial.id && !writablePlantIds.has(formInitial.plant_id)
+              (formInitial.group_id || formInitial.legacy_id) && !writablePlantIds.has(formInitial.plant_id)
                 ? {
                     plants: [{ id: formInitial.plant_id, name: data.groups.find((g) => g.id === formInitial.plant_id)?.name ?? "" }],
                     subPlots: data.groups
                       .filter((g) => g.id === formInitial.plant_id)
-                      .flatMap((g) => g.subPlots.map((s) => ({ id: s.id, plantId: g.id, name: s.name }))),
+                      .flatMap((g) => g.subPlots.map((s) => ({ id: s.id, plantId: g.id, name: s.name, areaRai: s.areaRai }))),
                   }
                 : data.form
             }
@@ -227,11 +243,12 @@ export function ActivitiesView({
         message={
           toDelete && (
             <>
-              ต้องการลบกิจกรรม <strong>{toDelete.taskName}</strong> ({toDelete.subPlotName}) ใช่หรือไม่?
+              ต้องการลบกิจกรรม <strong>{toDelete.taskName}</strong> ({toDelete.plots.map((p) => p.subPlotName).join(", ")}) ใช่หรือไม่?
+              {toDelete.plots.length > 1 && <> ทั้ง {toDelete.plots.length} แปลงจะถูกลบพร้อมกัน</>}
             </>
           )
         }
-        onConfirm={() => deleteActivity(toDelete?.id ?? "")}
+        onConfirm={() => deleteActivity({ groupId: toDelete?.groupId ?? null, legacyId: toDelete?.legacyId ?? null })}
         onDone={() => router.refresh()}
       />
 

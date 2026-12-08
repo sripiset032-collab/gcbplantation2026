@@ -22,6 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button, inputClass } from "@/components/ui/form";
 import { Lightbox, type LightboxImage } from "@/components/ui/lightbox";
 import { Modal } from "@/components/ui/modal";
+import type { CutCostMap } from "@/lib/cut-cost";
 import type { ExpenseItem, ExpensesData } from "@/lib/expenses";
 import { formatBaht, formatBahtExact, formatNumber, formatThaiShortDate } from "@/lib/format";
 import type { Role } from "@/lib/types";
@@ -159,6 +160,8 @@ export function ExpensesView({
           subPlots: [],
           categories: data.form.categories,
           fuelMachines: data.form.fuelMachines,
+          cutters: data.form.cutters,
+          cutCosts: data.form.cutCosts,
         }
       : data.form;
 
@@ -279,7 +282,7 @@ export function ExpensesView({
                       <td className="px-3 py-3">
                         <p className="font-medium text-slate-900">{e.category}</p>
                         {e.description && <p className="text-xs text-slate-500">{e.description}</p>}
-                        <FuelDetails e={e} />
+                        <FuelDetails e={e} cutters={data.form.cutters} cutCosts={data.form.cutCosts} />
                         <p className="mt-0.5 text-[11px] text-slate-400">
                           {e.stageName ? `${e.stageName} · ` : ""}โดย {e.deliveryId ? "ระบบ (จากการขาย)" : (e.creatorName ?? "ไม่ระบุ")}
                         </p>
@@ -327,7 +330,7 @@ export function ExpensesView({
                       <p className="font-semibold tabular-nums whitespace-nowrap text-slate-900">{formatBahtExact(e.amount)}</p>
                     </div>
                     {e.description && <p className="text-sm text-slate-600">{e.description}</p>}
-                    <FuelDetails e={e} />
+                    <FuelDetails e={e} cutters={data.form.cutters} cutCosts={data.form.cutCosts} />
                     <p className="text-xs text-slate-500">
                       {formatThaiShortDate(e.expenseDate)} · {e.subPlotName ?? "ส่วนกลาง Plant"} · {e.plantCode}
                       {e.stageName ? ` · ${e.stageName}` : ""}
@@ -565,9 +568,11 @@ function formatDecimal(n: number, digits: number): string {
   return n.toLocaleString("th-TH", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
-function FuelDetails({ e }: { e: ExpenseItem }) {
+function FuelDetails({ e, cutters, cutCosts }: { e: ExpenseItem; cutters: string[]; cutCosts: CutCostMap }) {
   if (!e.fuelType && e.fuelAllocation.length === 0) return null;
   const liters = e.fuelPricePerLiter ? e.amount / e.fuelPricePerLiter : null;
+  const cutterFuel = e.fuelAllocation.filter((a) => cutters.includes(a.machine)).reduce((s, a) => s + a.amount, 0);
+  const day = cutterFuel > 0 ? cutCosts[e.expenseDate] : undefined;
   return (
     <div className="mt-1 space-y-1">
       <p className="text-xs text-amber-800">
@@ -587,6 +592,18 @@ function FuelDetails({ e }: { e: ExpenseItem }) {
             </li>
           ))}
         </ul>
+      )}
+      {cutterFuel > 0 && (
+        <p className="inline-block rounded-md bg-amber-50 px-2 py-0.5 text-[11px] text-amber-900 ring-1 ring-amber-200">
+          {day?.perTon != null ? (
+            <>
+              ค่าตัดวันนั้น <strong>{formatBahtExact(day.perTon)}/ตัน</strong> (น้ำมันรถตัดทั้งวัน {formatBahtExact(day.fuel)} ÷{" "}
+              {formatDecimal(day.tons, 3)} ตัน)
+            </>
+          ) : (
+            <>ค่าตัด บาท/ตัน: ยังไม่มีตันที่ตัดในวันนี้ (บันทึกกิจกรรมเก็บเกี่ยวพร้อมตัน)</>
+          )}
+        </p>
       )}
     </div>
   );

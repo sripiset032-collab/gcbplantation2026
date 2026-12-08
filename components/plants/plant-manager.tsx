@@ -35,6 +35,8 @@ export interface ManagedPlant {
   source: string | null;
   /** missing until the step-16 SQL is run */
   grass_cost_per_ton?: number | string | null;
+  /** missing until the step-20 SQL is run */
+  grass_cost_scg_per_ton?: number | string | null;
   sub_plots: ManagedSubPlot[];
 }
 
@@ -104,6 +106,9 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
                 {plant.grass_cost_per_ton !== undefined && plant.grass_cost_per_ton !== null && (
                   <span className="inline-flex items-center gap-1">
                     <Sprout className="size-3.5" aria-hidden /> ค่าหญ้า ฿{Number(plant.grass_cost_per_ton).toLocaleString("th-TH")}/ตัน
+                    {plant.grass_cost_scg_per_ton !== undefined && plant.grass_cost_scg_per_ton !== null && (
+                      <> (วิสาหกิจ) · SCG ตัด ฿{Number(plant.grass_cost_scg_per_ton).toLocaleString("th-TH")}/ตัน</>
+                    )}
                   </span>
                 )}
                 {plant.manager_name && (
@@ -232,6 +237,12 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
                       dialog.plant.grass_cost_per_ton === undefined || dialog.plant.grass_cost_per_ton === null
                         ? ""
                         : String(Number(dialog.plant.grass_cost_per_ton)),
+                    grass_cost_scg_per_ton:
+                      dialog.plant.grass_cost_scg_per_ton === undefined
+                        ? null
+                        : dialog.plant.grass_cost_scg_per_ton === null
+                          ? ""
+                          : String(Number(dialog.plant.grass_cost_scg_per_ton)),
                   }
                 : undefined
             }

@@ -72,6 +72,21 @@ export async function setFuelMachineActive(id: string, active: boolean): Promise
   return { ok: true };
 }
 
+/** Step 20: mark which machines are the cutting truck (fuel ÷ tons cut = ค่าตัด บาท/ตัน) */
+export async function setFuelMachineCutter(id: string, isCutter: boolean): Promise<ActionResult> {
+  const supabase = await editor();
+  if (!supabase) return { ok: false, error: NO_PERMISSION };
+  const { data, error } = await supabase.from("fuel_machines").update({ is_cutter: isCutter }).eq("id", id).select("id");
+  if (error) {
+    if (error.code === "42703" || error.code === "PGRST204") return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 20 (step20-multi-plot-cut.sql) ใน Supabase" };
+    return { ok: false, error: machineError(error) };
+  }
+  if (!data?.length) return { ok: false, error: NO_PERMISSION };
+  refresh();
+  revalidatePath("/activities");
+  return { ok: true };
+}
+
 export async function deleteFuelMachine(id: string): Promise<ActionResult> {
   const supabase = await editor();
   if (!supabase) return { ok: false, error: NO_PERMISSION };

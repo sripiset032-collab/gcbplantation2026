@@ -2,12 +2,13 @@
 
 import { useState, useTransition, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Eye, EyeOff, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Eye, EyeOff, Pencil, Plus, Tractor, Trash2, X } from "lucide-react";
 import {
   addFuelMachine,
   deleteFuelMachine,
   renameFuelMachine,
   setFuelMachineActive,
+  setFuelMachineCutter,
 } from "@/app/(app)/settings/fuel-machine-actions";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -62,7 +63,7 @@ export function FuelMachineManager({
   }
 
   return (
-    <Card title="เครื่องจักรที่เติมน้ำมัน" description="รายชื่อที่ให้แบ่งยอดเงิน เมื่อบันทึกค่าใช้จ่ายหมวดค่าน้ำมัน">
+    <Card title="เครื่องจักรที่เติมน้ำมัน" description="รายชื่อที่ให้แบ่งยอดเงิน เมื่อบันทึกค่าใช้จ่ายหมวดค่าน้ำมัน · กดรูปรถแทรกเตอร์เพื่อเลือกว่าเครื่องไหนคือรถตัด (ใช้คิดค่าตัด บาท/ตัน)">
       <div className="space-y-4">
         {!managed && (
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
@@ -126,6 +127,7 @@ export function FuelMachineManager({
                       {m.name}
                     </p>
                     {!m.active && <p className="text-xs text-slate-500">ซ่อนอยู่ (ไม่แสดงในฟอร์ม)</p>}
+                    {m.isCutter && <p className="text-xs text-amber-700">นับเป็นรถตัด · ใช้คิดค่าตัด บาท/ตัน</p>}
                   </div>
                   {editable && m.id && (
                     <div className="flex shrink-0 items-center">
@@ -137,6 +139,22 @@ export function FuelMachineManager({
                         aria-label={`แก้ชื่อ ${m.name}`}
                       >
                         <Pencil className="size-4" aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        className={`${iconBtn} ${m.isCutter ? "text-amber-700" : ""}`}
+                        disabled={pending}
+                        onClick={() =>
+                          run(
+                            () => setFuelMachineCutter(m.id!, !m.isCutter),
+                            m.isCutter ? `"${m.name}" ไม่นับเป็นรถตัดแล้ว` : `"${m.name}" นับเป็นรถตัดแล้ว`,
+                          )
+                        }
+                        aria-pressed={m.isCutter}
+                        aria-label={m.isCutter ? `เลิกนับ ${m.name} เป็นรถตัด` : `นับ ${m.name} เป็นรถตัด`}
+                        title={m.isCutter ? "เลิกนับเป็นรถตัด" : "นับเป็นรถตัด (ใช้คิดค่าตัด บาท/ตัน)"}
+                      >
+                        <Tractor className="size-4" aria-hidden />
                       </button>
                       <button
                         type="button"

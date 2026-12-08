@@ -125,6 +125,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         customer_id: null,
         customer_name: "",
         product: PRODUCTS[0],
+        cut_by: null,
         truck_plate: "",
         net_weight_tons: 0,
         price_per_ton: 0,
@@ -154,6 +155,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         customer_id: d.customerId,
         customer_name: d.customerName,
         product: d.product,
+        cut_by: d.cutBy,
         truck_plate: d.truckPlate,
         net_weight_tons: d.netWeightTons,
         price_per_ton: d.pricePerTon,
@@ -284,6 +286,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                       <td className="px-3 py-3">
                         <p className="text-slate-900">{d.customerName}</p>
                         <ProductChip product={d.product} />
+                        <CutByChip cutBy={d.cutBy} />
                         {d.truckPlate && (
                           <p className="inline-flex items-center gap-1 text-xs text-slate-500">
                             <Truck className="size-3.5" aria-hidden /> {d.truckPlate}
@@ -342,7 +345,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                     <p className="font-semibold tabular-nums whitespace-nowrap text-slate-900">{formatBahtExact(d.totalAmount)}</p>
                   </div>
                   <p className="text-xs text-slate-500">
-                    <ProductChip product={d.product} /> {tons.format(d.netWeightTons)} ตัน × {formatBahtExact(d.pricePerTon)} · {d.subPlotName} ({d.plantCode})
+                    <ProductChip product={d.product} /> <CutByChip cutBy={d.cutBy} /> {tons.format(d.netWeightTons)} ตัน × {formatBahtExact(d.pricePerTon)} · {d.subPlotName} ({d.plantCode})
                     {d.truckPlate ? ` · ${d.truckPlate}` : ""}
                   </p>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -396,6 +399,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
             customers={data.customers}
             customerList={data.customerList}
             paymentTermsDays={data.paymentTermsDays}
+            cutCosts={data.cutCosts}
             onCancel={() => setDialog(null)}
             onSaved={(id, dnNumber) => {
               setDialog({ kind: "saved", id, dnNumber, isNew: !formInitial.id });
@@ -526,6 +530,15 @@ const PRODUCT_TONE: Record<string, string> = {
   หญ้าแห้ง: "bg-amber-50 text-amber-800 ring-amber-200",
   หญ้าหมัก: "bg-teal-50 text-teal-800 ring-teal-200",
 };
+
+function CutByChip({ cutBy }: { cutBy: string | null }) {
+  if (!cutBy) return null;
+  return (
+    <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200 ring-inset">
+      ตัดโดย{cutBy === "SCG" ? " SCG" : "วิสาหกิจ"}
+    </span>
+  );
+}
 
 function ProductChip({ product }: { product: string }) {
   return (

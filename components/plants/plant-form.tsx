@@ -14,7 +14,7 @@ export function PlantForm({
   onCancel: () => void;
 }) {
   const [values, setValues] = useState<PlantInput>(
-    initial ?? { code: "", name: "", location: "", manager_name: "", dn_label: "", source: "", grass_cost_per_ton: "" },
+    initial ?? { code: "", name: "", location: "", manager_name: "", dn_label: "", source: "", grass_cost_per_ton: "", grass_cost_scg_per_ton: "" },
   );
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -61,20 +61,38 @@ export function PlantForm({
       </fieldset>
       <fieldset className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
         <legend className="px-1 text-sm font-semibold text-slate-800">ต้นทุนภายใน (ลูกค้าไม่เห็น)</legend>
-        <Field
-          label="ค่าหญ้า (บาท/ตัน)"
-          htmlFor="plant-grass-cost"
-          hint="ทุกการขายจาก Plant นี้ ระบบจะลงค่าใช้จ่ายหมวด &quot;ค่าหญ้า&quot; = ตัน × อัตรานี้ ให้อัตโนมัติ (0 = ไม่ลง)"
-        >
-          <input
-            id="plant-grass-cost"
-            inputMode="decimal"
-            value={values.grass_cost_per_ton}
-            onChange={set("grass_cost_per_ton")}
-            className={inputClass}
-            placeholder="เช่น 230"
-          />
-        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            label="ค่าหญ้า (บาท/ตัน)"
+            htmlFor="plant-grass-cost"
+            hint="ทุกการขายจาก Plant นี้ ระบบจะลงค่าใช้จ่ายหมวด &quot;ค่าหญ้า&quot; = ตัน × อัตรานี้ ให้อัตโนมัติ (0 = ไม่ลง) · ถ้ามีช่อง SCG ด้านขวา อัตรานี้คือกรณีตัดโดยกลุ่มวิสาหกิจ"
+          >
+            <input
+              id="plant-grass-cost"
+              inputMode="decimal"
+              value={values.grass_cost_per_ton}
+              onChange={set("grass_cost_per_ton")}
+              className={inputClass}
+              placeholder="เช่น 230"
+            />
+          </Field>
+          {values.grass_cost_scg_per_ton !== null && (
+            <Field
+              label="ค่าหญ้า กรณีตัดโดย SCG (บาท/ตัน)"
+              htmlFor="plant-grass-cost-scg"
+              hint="ใส่ตัวเลขแล้ว หน้าขายจะให้เลือกผู้ตัด: กลุ่มวิสาหกิจ หรือ SCG (ว่างไว้ = ไม่มีทางเลือก)"
+            >
+              <input
+                id="plant-grass-cost-scg"
+                inputMode="decimal"
+                value={values.grass_cost_scg_per_ton}
+                onChange={set("grass_cost_scg_per_ton")}
+                className={inputClass}
+                placeholder="เช่น 200"
+              />
+            </Field>
+          )}
+        </div>
       </fieldset>
       <FormError message={error} />
       <FormActions>

@@ -15,6 +15,8 @@ export interface PlantInput {
   source: string;
   /** ค่าหญ้า (บาท/ตัน), "" = not set (step-16 SQL not run yet) */
   grass_cost_per_ton: string;
+  /** ค่าหญ้าเมื่อตัดโดย SCG (step 20). "" = ไม่มีทางเลือก SCG · null = column not there yet (don't send) */
+  grass_cost_scg_per_ton: string | null;
 }
 
 export interface SubPlotInput {
@@ -62,14 +64,26 @@ export async function savePlant(input: PlantInput): Promise<ActionResult> {
     if (!validNumber(rate) || rate > 100_000) return { ok: false, error: "ค่าหญ้าต่อตันต้องเป็นตัวเลข 0 ขึ้นไป" };
     row.grass_cost_per_ton = Math.round(rate * 100) / 100;
   }
+  if (input.grass_cost_scg_per_ton !== null) {
+    const scgText = input.grass_cost_scg_per_ton.trim().replace(/,/g, "");
+    if (scgText) {
+      const rate = Number(scgText);
+      if (!validNumber(rate) || rate > 100_000) return { ok: false, error: "ค่าหญ้ากรณีตัดโดย SCG ต้องเป็นตัวเลข 0 ขึ้นไป" };
+      row.grass_cost_scg_per_ton = Math.round(rate * 100) / 100;
+    } else if (input.id) {
+      row.grass_cost_scg_per_ton = null;
+    }
+  }
 
   const supabase = await createClient();
   if (input.id) {
     const { data, error } = await supabase.from("plants").update(row).eq("id", input.id).select("id");
+    if (error && /grass_cost_scg/.test(error.message ?? "")) return { ok: false, error: "กรุณารัน SQL ขั้นที่ 20 (step20-multi-plot-cut.sql) ใน Supabase ก่อน" };
     if (error) return { ok: false, error: thaiDbError(error) };
     if (!data?.length) return { ok: false, error: NO_PERMISSION };
   } else {
     const { error } = await supabase.from("plants").insert(row);
+    if (error && /grass_cost_scg/.test(error.message ?? "")) return { ok: false, error: "กรุณารัน SQL ขั้นที่ 20 (step20-multi-plot-cut.sql) ใน Supabase ก่อน" };
     if (error) return { ok: false, error: thaiDbError(error) };
   }
 
