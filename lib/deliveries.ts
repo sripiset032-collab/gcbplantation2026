@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { loadCustomers, type Customer } from "@/lib/customers";
 import { loadDocumentSettings } from "@/lib/document-settings";
 import { todayInBangkok } from "@/lib/format";
+import { loadCutCosts, type CutCostMap } from "@/lib/cut-cost";
 import type { Plant, Profile } from "@/lib/types";
 
 export interface DeliveryItem {
@@ -17,6 +18,8 @@ export interface DeliveryItem {
   customerCode: string | null;
   customerName: string;
   product: string;
+  /** ผู้ตัดหญ้า (step 20): 'วิสาหกิจ' | 'SCG' | null */
+  cutBy: string | null;
   truckPlate: string;
   netWeightTons: number;
   pricePerTon: number;
@@ -42,9 +45,12 @@ export interface DeliveriesData {
   today: string;
   deliveries: DeliveryItem[];
   form: {
-    plants: { id: string; name: string }[];
+    /** grassRate / scgRate: ค่าหญ้า บาท/ตัน (scgRate set = ask who cut) */
+    plants: { id: string; name: string; grassRate?: number | null; scgRate?: number | null }[];
     subPlots: { id: string; plantId: string; name: string }[];
   };
+  /** ค่าตัด บาท/ตัน by date, from the cutting truck's fuel (step 20) */
+  cutCosts: CutCostMap;
   /** Known customers with their most recent price/ton, for autofill */
   customers: { name: string; product: string; lastPrice: number }[];
   filterSubPlots: { id: string; label: string }[];
@@ -64,6 +70,7 @@ interface DeliveryRow {
   customer_id?: string | null;
   customer_name: string;
   product: string | null;
+  cut_by?: string | null;
   truck_plate: string;
   net_weight_tons: number | string;
   price_per_ton: number | string;
@@ -103,12 +110,13 @@ export async function loadDeliveries(options: {
     .limit(LIMIT);
   if (selectedPlant) query = query.eq("plant_id", selectedPlant.id);
 
-  const [deliveryRes, subPlotRes, profileRes, docSettings, customerList] = await Promise.all([
+  const [deliveryRes, subPlotRes, profileRes, docSettings, customerList, cut] = await Promise.all([
     query,
     supabase.from("sub_plots").select("id, plant_id, name").order("name"),
     supabase.from("profiles").select("id, full_name"),
     loadDocumentSettings(supabase),
     loadCustomers(supabase),
+    loadCutCosts(supabase),
   ]);
   const customerById = new Map(customerList.map((c) => [c.id, c]));
   const firstError = deliveryRes.error ?? subPlotRes.error ?? profileRes.error;
@@ -133,6 +141,7 @@ export async function loadDeliveries(options: {
     customerCode: d.customer_id ? (customerById.get(d.customer_id)?.code ?? null) : null,
     customerName: d.customer_name,
     product: d.product ?? "หญ้าสดสับ",
+    cutBy: d.cut_by ?? null,
     truckPlate: d.truck_plate,
     netWeightTons: num(d.net_weight_tons),
     pricePerTon: num(d.price_per_ton),
@@ -171,7 +180,11 @@ export async function loadDeliveries(options: {
     today: todayInBangkok(),
     deliveries,
     form: {
-      plants: writablePlants.map((p) => ({ id: p.id, name: p.name })),
+      plants: writablePlants.map((p) => {
+        const extra = p as Plant & { grass_cost_per_ton?: unknown; grass_cost_scg_per_ton?: unknown };
+        const rate = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
+        return { id: p.id, name: p.name, grassRate: rate(extra.grass_cost_per_ton), scgRate: rate(extra.grass_cost_scg_per_ton) };
+      }),
       subPlots: subPlots
         .filter((s) => writablePlants.some((p) => p.id === s.plant_id))
         .map((s) => ({ id: s.id, plantId: s.plant_id, name: s.name })),
@@ -182,6 +195,7 @@ export async function loadDeliveries(options: {
       .map((s) => ({ id: s.id, label: multiPlant ? `${plantById.get(s.plant_id)?.code ?? ""} · ${s.name}` : s.name })),
     truncated: rows.length >= LIMIT,
     paymentTermsDays: docSettings.payment_terms_days,
+    cutCosts: cut.days,
     customerList,
   };
 }

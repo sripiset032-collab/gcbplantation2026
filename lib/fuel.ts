@@ -7,6 +7,9 @@ export type FuelType = (typeof FUEL_TYPES)[number];
 /** Machines used before the step-19 SQL creates public.fuel_machines */
 export const DEFAULT_FUEL_MACHINES = ["แทรคเตอร์พี่จ๋า", "เครื่องตัดหญ้า", "ปั๊มน้ำห้วยแร่", "รถตัด"];
 
+/** Machine counted as the cutting truck before the step-20 SQL adds fuel_machines.is_cutter */
+export const DEFAULT_CUTTER = "รถตัด";
+
 export interface FuelAllocation {
   machine: string;
   amount: number;
@@ -18,6 +21,8 @@ export interface FuelMachine {
   name: string;
   sortOrder: number;
   active: boolean;
+  /** Fuel for this machine counts toward the cutting cost (บาท/ตัน) — step 20 */
+  isCutter: boolean;
 }
 
 export interface FuelMachineList {
@@ -48,9 +53,13 @@ export function parseAllocation(raw: unknown): FuelAllocation[] {
 }
 
 export async function loadFuelMachines(supabase: SupabaseClient): Promise<FuelMachineList> {
-  const { data, error } = await supabase.from("fuel_machines").select("id, name, sort_order, active").order("sort_order").order("name");
+  // select("*") so the list still loads before the step-20 SQL adds is_cutter
+  const { data, error } = await supabase.from("fuel_machines").select("*").order("sort_order").order("name");
   if (error || !data) {
-    return { managed: false, machines: DEFAULT_FUEL_MACHINES.map((name, i) => ({ id: null, name, sortOrder: i + 1, active: true })) };
+    return {
+      managed: false,
+      machines: DEFAULT_FUEL_MACHINES.map((name, i) => ({ id: null, name, sortOrder: i + 1, active: true, isCutter: name === DEFAULT_CUTTER })),
+    };
   }
   return {
     managed: true,
@@ -59,6 +68,12 @@ export async function loadFuelMachines(supabase: SupabaseClient): Promise<FuelMa
       name: m.name as string,
       sortOrder: Number(m.sort_order) || 0,
       active: m.active !== false,
+      isCutter: typeof m.is_cutter === "boolean" ? m.is_cutter : m.name === DEFAULT_CUTTER,
     })),
   };
+}
+
+/** Names of machines whose fuel is the cutting truck's */
+export function cutterNames(list: FuelMachineList): string[] {
+  return list.machines.filter((m) => m.isCutter).map((m) => m.name);
 }

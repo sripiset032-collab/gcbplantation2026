@@ -127,6 +127,12 @@ function sum<T>(items: T[], pick: (item: T) => number): number {
   return items.reduce((acc, item) => acc + pick(item), 0);
 }
 
+function areaWeighted(rows: SubPlotSummaryRow[], pick: (r: SubPlotSummaryRow) => number): number {
+  const area = rows.reduce((acc, r) => acc + n(r.area_rai), 0);
+  if (area <= 0) return average(rows.map(pick));
+  return rows.reduce((acc, r) => acc + pick(r) * n(r.area_rai), 0) / area;
+}
+
 function average(values: number[]): number {
   return values.length ? sum(values, (v) => v) / values.length : 0;
 }
@@ -198,8 +204,9 @@ export async function loadDashboard(options: {
     totalBudget: sum(scopedPlants, (p) => n(p.total_budget)),
     deliveredTons,
     targetTons: sum(scopedPlants, (p) => n(p.target_tons)),
-    avgActualPercent: average(scopedSubPlots.map((s) => n(s.overall_actual_percent))),
-    avgPlanPercent: average(scopedSubPlots.map((s) => n(s.overall_plan_percent))),
+    // Step 20: weighted by area (ไร่) so big plots count more
+    avgActualPercent: areaWeighted(scopedSubPlots, (s) => n(s.overall_actual_percent)),
+    avgPlanPercent: areaWeighted(scopedSubPlots, (s) => n(s.overall_plan_percent)),
     netProfit: profit(actualRevenue, totalCost),
     profitMargin: showProfit && actualRevenue > 0 ? ((actualRevenue - totalCost) / actualRevenue) * 100 : null,
     costPerTon: showProfit && deliveredTons > 0 ? totalCost / deliveredTons : null,
