@@ -1,6 +1,8 @@
 import { cache } from "react";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { USER_EMAIL_HEADER, USER_ID_HEADER } from "@/lib/supabase/session-headers";
 import type { Profile } from "@/lib/types";
 
 export interface Session {
@@ -15,16 +17,25 @@ export interface Session {
  */
 export const requireSession = cache(async (): Promise<Session> => {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
 
-  if (!user) redirect("/login");
+  // The middleware has already verified the session for this request and passes the user on.
+  const h = await headers();
+  let userId = h.get(USER_ID_HEADER);
+  let email = decodeURIComponent(h.get(USER_EMAIL_HEADER) ?? "");
+
+  if (!userId) {
+    // Fallback (e.g. a route the middleware skipped): verify with Supabase directly.
+    const { data } = await supabase.auth.getClaims();
+    userId = typeof data?.claims?.sub === "string" ? data.claims.sub : null;
+    email = typeof data?.claims?.email === "string" ? data.claims.email : "";
+  }
+
+  if (!userId) redirect("/login");
 
   const { data: profile, error } = await supabase
     .from("profiles")
     .select("id, full_name, role, assigned_plant_id")
-    .eq("id", user.id)
+    .eq("id", userId)
     .single<Profile>();
 
   if (error || !profile) {
@@ -33,7 +44,7 @@ export const requireSession = cache(async (): Promise<Session> => {
     );
   }
 
-  return { userId: user.id, email: user.email ?? "", profile };
+  return { userId, email, profile };
 });
 
 export function canSeeProfit(profile: Profile): boolean {

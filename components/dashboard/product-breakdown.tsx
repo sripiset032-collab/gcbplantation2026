@@ -8,7 +8,8 @@ const BAR: Record<string, string> = { หญ้าสดสับ: "bg-lime-500"
 /** Tons and revenue delivered per product (หญ้าสดสับ / หญ้าแห้ง / หญ้าหมัก). */
 export async function ProductBreakdown({ plantId }: { plantId: string | null }) {
   const supabase = await createClient();
-  let query = supabase.from("deliveries").select("*").limit(20000);
+  // Only the three columns this card needs (not every column of every delivery).
+  let query = supabase.from("deliveries").select("product, net_weight_tons, total_amount").limit(20000);
   if (plantId) query = query.eq("plant_id", plantId);
   const { data } = await query;
   const rows = (data ?? []) as { product?: string | null; net_weight_tons: number | string; total_amount: number | string }[];

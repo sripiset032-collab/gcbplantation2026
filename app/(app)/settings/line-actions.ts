@@ -8,6 +8,7 @@ import { appBaseUrl } from "@/lib/email";
 import { NO_PERMISSION, type ActionResult } from "@/lib/errors";
 import { lineConfig, pushLine } from "@/lib/line";
 import { createAdminClient, serviceKeyStatus } from "@/lib/supabase/admin";
+import { sendTaskDigest } from "@/lib/task-line";
 
 const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 13 (step13-line.sql) ใน Supabase";
 const NO_SERVICE_KEY = "ยังไม่ได้ตั้งค่า SUPABASE_SERVICE_ROLE_KEY ใน Vercel";
@@ -71,4 +72,28 @@ export async function sendLineTest(): Promise<ActionResult> {
     dnUrl: baseUrl.startsWith("https://") ? `${baseUrl}/deliveries` : null,
   });
   return pushLine(link.groupId, [{ type: "text", text: "🔔 ทดสอบการแจ้งเตือนจาก GCB Plantation" }, sample]);
+}
+
+/** Owner: turn the daily task summary (07:00) on or off. */
+export async function setTaskReminders(on: boolean): Promise<ActionResult> {
+  const { profile } = await requireSession();
+  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่เปิด/ปิดสรุปงานประจำวันได้" };
+  if (serviceKeyStatus() !== "ok") return { ok: false, error: NO_SERVICE_KEY };
+  const { data, error } = await createAdminClient()
+    .from("line_settings")
+    .update({ task_reminders: on, updated_at: new Date().toISOString() })
+    .eq("id", 1)
+    .select("id");
+  if (error || !data?.length) return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 17 (step17-crop-tasks.sql) ใน Supabase" };
+  revalidatePath("/settings");
+  return { ok: true };
+}
+
+/** Owner/Admin: send today's task summary to the group now. */
+export async function sendTaskDigestNow(): Promise<ActionResult> {
+  const { profile } = await requireSession();
+  if (profile.role === "staff") return { ok: false, error: NO_PERMISSION };
+  if (serviceKeyStatus() !== "ok") return { ok: false, error: NO_SERVICE_KEY };
+  const r = await sendTaskDigest(await appBaseUrl(), { force: true });
+  return r.ok ? { ok: true } : r;
 }

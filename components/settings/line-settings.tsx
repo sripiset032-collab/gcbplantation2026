@@ -2,8 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CircleAlert, CircleCheck, Copy, Link2Off, MessageCircle, RefreshCw, Send } from "lucide-react";
-import { createLineLinkCode, sendLineTest, unlinkLineGroup } from "@/app/(app)/settings/line-actions";
+import { CalendarCheck, CircleAlert, CircleCheck, Copy, Link2Off, MessageCircle, RefreshCw, Send } from "lucide-react";
+import { createLineLinkCode, sendLineTest, sendTaskDigestNow, setTaskReminders, unlinkLineGroup } from "@/app/(app)/settings/line-actions";
 import { Card } from "@/components/ui/card";
 import { Button, FormError } from "@/components/ui/form";
 
@@ -18,6 +18,9 @@ export interface LineSettingsProps {
   linkedAt: string | null;
   webhookUrl: string;
   webhookIsHttps: boolean;
+  /** null = step-17 SQL not run yet */
+  taskReminders: boolean | null;
+  hasCronSecret: boolean;
 }
 
 const dateTime = new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" });
@@ -75,6 +78,21 @@ export function LineSettings(p: LineSettingsProps) {
       if (!r.ok) return setError(r.error);
       setNotice("ยกเลิกการเชื่อมกลุ่มแล้ว จะไม่แจ้งเตือนทาง LINE จนกว่าจะเชื่อมกลุ่มใหม่");
       router.refresh();
+    });
+
+  const toggleReminders = (on: boolean) =>
+    act(async () => {
+      const r = await setTaskReminders(on);
+      if (!r.ok) return setError(r.error);
+      setNotice(on ? "เปิดสรุปงานแปลงประจำวันแล้ว ระบบจะส่งทุกเช้าประมาณ 7 โมง" : "ปิดสรุปงานแปลงประจำวันแล้ว");
+      router.refresh();
+    });
+
+  const sendDigest = () =>
+    act(async () => {
+      const r = await sendTaskDigestNow();
+      if (!r.ok) return setError(r.error);
+      setNotice("ส่งสรุปงานแปลงวันนี้เข้ากลุ่ม LINE แล้ว");
     });
 
   async function copyWebhook() {
@@ -169,6 +187,50 @@ export function LineSettings(p: LineSettingsProps) {
           )}
         </div>
         {!p.canLink && !p.linked && <p className="text-xs text-slate-500">ให้ผู้บริหารเป็นผู้เชื่อมกลุ่ม LINE</p>}
+
+        <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <CalendarCheck className="size-4 text-emerald-700" aria-hidden /> สรุปงานแปลงประจำวัน
+              </p>
+              <p className="mt-0.5 text-xs text-slate-600">
+                ทุกเช้าประมาณ 7 โมง ส่งรายการงานที่ถึงกำหนดและเลยกำหนดจากปฏิทินงานแปลงเข้ากลุ่ม (วันที่ไม่มีงานค้างจะไม่ส่ง)
+              </p>
+            </div>
+            {p.taskReminders !== null && (
+              <label className={`inline-flex shrink-0 items-center gap-2 text-sm font-medium ${p.canLink ? "cursor-pointer" : "opacity-60"}`}>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="peer sr-only"
+                  checked={p.taskReminders}
+                  disabled={!p.canLink || pending}
+                  onChange={(e) => toggleReminders(e.target.checked)}
+                />
+                <span className="relative h-6 w-11 rounded-full bg-slate-300 transition after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-white after:shadow after:transition peer-checked:bg-emerald-600 peer-checked:after:translate-x-5 peer-focus-visible:outline-2 peer-focus-visible:outline-emerald-700" />
+                {p.taskReminders ? "เปิดอยู่" : "ปิดอยู่"}
+              </label>
+            )}
+          </div>
+          {p.taskReminders === null ? (
+            <p className="text-xs text-amber-700">ยังไม่ได้รัน SQL ขั้นที่ 17 (step17-crop-tasks.sql)</p>
+          ) : (
+            <>
+              {!p.hasCronSecret && (
+                <p className="flex items-start gap-1.5 text-xs text-amber-700">
+                  <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+                  ยังไม่ได้ตั้ง CRON_SECRET ใน Vercel จึงยังไม่ส่งอัตโนมัติตอนเช้า (กดส่งเองด้านล่างได้)
+                </p>
+              )}
+              {p.canTest && p.linked && p.hasToken && (
+                <Button type="button" variant="secondary" disabled={pending} onClick={sendDigest}>
+                  <Send className="size-4" aria-hidden /> ส่งสรุปงานวันนี้เข้ากลุ่มตอนนี้
+                </Button>
+              )}
+            </>
+          )}
+        </div>
       </div>
     </Card>
   );

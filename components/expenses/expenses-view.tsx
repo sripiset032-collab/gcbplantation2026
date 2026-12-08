@@ -112,6 +112,9 @@ export function ExpensesView({
       description: "",
       amount: 0,
       receipt_url: null,
+      fuel_type: null,
+      fuel_price_per_liter: null,
+      fuel_allocation: [],
     });
   }
 
@@ -126,6 +129,9 @@ export function ExpensesView({
       description: e.description,
       amount: e.amount,
       receipt_url: e.receiptUrl,
+      fuel_type: e.fuelType,
+      fuel_price_per_liter: e.fuelPricePerLiter,
+      fuel_allocation: e.fuelAllocation,
     });
   }
 
@@ -152,6 +158,7 @@ export function ExpensesView({
           plants: [{ id: formInitial.plant_id, name: data.expenses.find((x) => x.id === formInitial.id)?.plantName ?? "" }],
           subPlots: [],
           categories: data.form.categories,
+          fuelMachines: data.form.fuelMachines,
         }
       : data.form;
 
@@ -272,6 +279,7 @@ export function ExpensesView({
                       <td className="px-3 py-3">
                         <p className="font-medium text-slate-900">{e.category}</p>
                         {e.description && <p className="text-xs text-slate-500">{e.description}</p>}
+                        <FuelDetails e={e} />
                         <p className="mt-0.5 text-[11px] text-slate-400">
                           {e.stageName ? `${e.stageName} · ` : ""}โดย {e.deliveryId ? "ระบบ (จากการขาย)" : (e.creatorName ?? "ไม่ระบุ")}
                         </p>
@@ -319,6 +327,7 @@ export function ExpensesView({
                       <p className="font-semibold tabular-nums whitespace-nowrap text-slate-900">{formatBahtExact(e.amount)}</p>
                     </div>
                     {e.description && <p className="text-sm text-slate-600">{e.description}</p>}
+                    <FuelDetails e={e} />
                     <p className="text-xs text-slate-500">
                       {formatThaiShortDate(e.expenseDate)} · {e.subPlotName ?? "ส่วนกลาง Plant"} · {e.plantCode}
                       {e.stageName ? ` · ${e.stageName}` : ""}
@@ -547,6 +556,37 @@ function RowActions({
         <button type="button" onClick={onDelete} className="grid size-8 place-items-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label={`ลบ ${e.category} ${e.description}`}>
           <Trash2 className="size-4" />
         </button>
+      )}
+    </div>
+  );
+}
+
+function formatDecimal(n: number, digits: number): string {
+  return n.toLocaleString("th-TH", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+function FuelDetails({ e }: { e: ExpenseItem }) {
+  if (!e.fuelType && e.fuelAllocation.length === 0) return null;
+  const liters = e.fuelPricePerLiter ? e.amount / e.fuelPricePerLiter : null;
+  return (
+    <div className="mt-1 space-y-1">
+      <p className="text-xs text-amber-800">
+        {[
+          e.fuelType,
+          e.fuelPricePerLiter ? `${formatDecimal(e.fuelPricePerLiter, 2)} บ./ลิตร` : null,
+          liters ? `≈ ${formatDecimal(liters, 1)} ลิตร` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+      {e.fuelAllocation.length > 0 && (
+        <ul className="flex flex-wrap gap-1">
+          {e.fuelAllocation.map((a) => (
+            <li key={a.machine} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
+              {a.machine} {formatBahtExact(a.amount)}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

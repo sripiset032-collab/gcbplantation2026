@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { STAGES } from "@/lib/constants";
 import { loadExpenseCategories } from "@/lib/expense-categories";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
+import { FUEL_TYPES, allocationTotal, isFuelCategory, round2, type FuelAllocation } from "@/lib/fuel";
 
 export interface ExpenseInput {
   id?: string;
@@ -18,10 +19,24 @@ export interface ExpenseInput {
   description: string;
   amount: number;
   receipt_url: string | null;
+  /** Only for the fuel category (ค่าน้ำมัน) */
+  fuel_type?: string | null;
+  fuel_price_per_liter?: number | null;
+  fuel_allocation?: FuelAllocation[] | null;
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STAFF_LOCKED = "รายการนี้ถูกล็อกแล้ว (เกิน 24 ชั่วโมง หรือฝ่ายบัญชียืนยันบิลแล้ว) แก้ไขหรือลบไม่ได้";
+
+const FUEL_NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 19 (step19-fuel-details.sql) ใน Supabase จึงบันทึกรายละเอียดค่าน้ำมันไม่ได้";
+
+function fuelDbError(error: { code?: string; message: string }): string {
+  if (error.code === "23514" && error.message.includes("fuel_allocation")) {
+    return "ยอดที่แบ่งให้เครื่องจักรรวมกันเกินยอดค่าน้ำมัน กรุณาแก้ให้ไม่เกินยอดรวม";
+  }
+  if (error.code === "23514" && error.message.includes("fuel_type")) return "ชนิดน้ำมันไม่ถูกต้อง";
+  return thaiDbError(error);
+}
 
 function validate(input: ExpenseInput): string | null {
   if (!DATE_RE.test(input.expense_date)) return "กรุณาเลือกวันที่";
@@ -29,6 +44,18 @@ function validate(input: ExpenseInput): string | null {
   if (input.stage_name && !(STAGES as readonly string[]).includes(input.stage_name)) return "ขั้นตอนไม่ถูกต้อง";
   if (!Number.isFinite(input.amount) || input.amount <= 0) return "จำนวนเงินต้องมากกว่า 0";
   if (input.amount > 99_999_999) return "จำนวนเงินสูงเกินไป";
+  if (isFuelCategory(input.category)) {
+    if (!input.fuel_type || !(FUEL_TYPES as readonly string[]).includes(input.fuel_type)) return "กรุณาเลือกชนิดน้ำมัน";
+    const price = input.fuel_price_per_liter;
+    if (price == null || !Number.isFinite(price) || price <= 0) return "กรุณากรอกราคาน้ำมันต่อลิตร";
+    if (price > 1000) return "ราคาน้ำมันต่อลิตรสูงเกินไป";
+    for (const a of input.fuel_allocation ?? []) {
+      if (!a.machine?.trim()) return "ชื่อเครื่องจักรไม่ถูกต้อง";
+      if (!Number.isFinite(a.amount) || a.amount < 0) return `ยอดของ ${a.machine} ไม่ถูกต้อง`;
+    }
+    const used = allocationTotal(input.fuel_allocation);
+    if (used > round2(input.amount)) return "ยอดที่แบ่งให้เครื่องจักรรวมกันเกินยอดค่าน้ำมัน กรุณาแก้ให้ไม่เกินยอดรวม";
+  }
   return null;
 }
 
@@ -53,20 +80,42 @@ export async function saveExpense(input: ExpenseInput): Promise<ActionResult> {
     amount: Math.round(input.amount * 100) / 100,
     receipt_url: input.receipt_url || null,
   };
+  const fuel = isFuelCategory(input.category);
+  const fuelRow = {
+    fuel_type: fuel ? input.fuel_type : null,
+    fuel_price_per_liter: fuel ? round2(input.fuel_price_per_liter ?? 0) : null,
+    fuel_allocation: fuel
+      ? (input.fuel_allocation ?? [])
+          .filter((a) => a.amount > 0)
+          .map((a) => ({ machine: a.machine.trim(), amount: round2(a.amount) }))
+      : null,
+  };
 
   const supabase = await createClient();
   const { categories } = await loadExpenseCategories(supabase);
   if (!categories.some((c) => c.name === input.category)) return { ok: false, error: "กรุณาเลือกหมวดค่าใช้จ่าย" };
 
+  // Fuel columns come from the step-19 SQL. If they are missing, other categories still save.
+  const fullRow = { ...row, ...fuelRow };
+  const missingColumn = (e: { code?: string } | null) => e?.code === "PGRST204" || e?.code === "42703";
+
   if (input.id) {
-    const { data, error } = await supabase.from("expenses").update(row).eq("id", input.id).select("id");
-    if (error) return { ok: false, error: thaiDbError(error) };
+    let { data, error } = await supabase.from("expenses").update(fullRow).eq("id", input.id).select("id");
+    if (missingColumn(error)) {
+      if (fuel) return { ok: false, error: FUEL_NOT_READY };
+      ({ data, error } = await supabase.from("expenses").update(row).eq("id", input.id).select("id"));
+    }
+    if (error) return { ok: false, error: fuelDbError(error) };
     if (!data?.length) return { ok: false, error: profile.role === "staff" ? STAFF_LOCKED : NO_PERMISSION };
   } else {
-    const { error } = await supabase.from("expenses").insert({ ...row, created_by: userId });
+    let { error } = await supabase.from("expenses").insert({ ...fullRow, created_by: userId });
+    if (missingColumn(error)) {
+      if (fuel) return { ok: false, error: FUEL_NOT_READY };
+      ({ error } = await supabase.from("expenses").insert({ ...row, created_by: userId }));
+    }
     if (error) {
       if (error.code === "42501") return { ok: false, error: "คุณบันทึกค่าใช้จ่ายได้เฉพาะ Plant ที่ได้รับมอบหมายเท่านั้น" };
-      return { ok: false, error: thaiDbError(error) };
+      return { ok: false, error: fuelDbError(error) };
     }
   }
 

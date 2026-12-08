@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { CalendarDays, Sprout } from "lucide-react";
 import { canSeeProfit, requireSession } from "@/lib/auth";
@@ -7,7 +8,7 @@ import { getPlants, resolvePlant } from "@/lib/plants";
 import { Card } from "@/components/ui/card";
 import { KpiCards } from "@/components/dashboard/kpi-cards";
 import { PlantCards } from "@/components/dashboard/plant-cards";
-import { CostCategoryChart } from "@/components/dashboard/cost-category-chart";
+import { CostCategoryChartLazy as CostCategoryChart } from "@/components/dashboard/cost-category-chart-lazy";
 import { SubPlotChart } from "@/components/dashboard/sub-plot-chart";
 import { SubPlotTable } from "@/components/dashboard/sub-plot-table";
 import { ProductBreakdown } from "@/components/dashboard/product-breakdown";
@@ -78,7 +79,9 @@ export default async function DashboardPage({
       </div>
 
       <Card title="ส่งมอบแยกตามสินค้า" description="น้ำหนักและยอดขายของหญ้าสดสับ หญ้าแห้ง และหญ้าหมัก">
-        <ProductBreakdown plantId={selectedPlant?.id ?? null} />
+        <Suspense fallback={<div className="h-32 animate-pulse rounded-xl bg-slate-100" aria-busy="true" />}>
+          <ProductBreakdown plantId={selectedPlant?.id ?? null} />
+        </Suspense>
       </Card>
 
       <SubPlotTable groups={data.groups} grandTotal={data.grandTotal} showProfit={data.showProfit} />

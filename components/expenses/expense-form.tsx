@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition, type FormEvent } from "react";
-import { Camera, FileText, LoaderCircle, Trash2 } from "lucide-react";
+import { Camera, Fuel, FileText, LoaderCircle, Trash2 } from "lucide-react";
 import { saveExpense, type ExpenseInput } from "@/app/(app)/expenses/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
 import { STAGES } from "@/lib/constants";
 import { compressImage, formatFileSize } from "@/lib/image-compression";
 import { uploadEvidence } from "@/lib/storage";
 import type { ExpenseFormOptions } from "@/lib/expenses";
+import { FUEL_TYPES, isFuelCategory, round2 } from "@/lib/fuel";
 
 export const OVERHEAD = "__overhead";
 
@@ -31,6 +32,10 @@ export function ExpenseForm({
   const [values, setValues] = useState<ExpenseInput>(initial);
   const [subPlotChoice, setSubPlotChoice] = useState(initial.id ? (initial.sub_plot_id ?? OVERHEAD) : (initial.sub_plot_id ?? ""));
   const [amountText, setAmountText] = useState(initial.amount ? String(initial.amount) : "");
+  const [fuelPriceText, setFuelPriceText] = useState(initial.fuel_price_per_liter ? String(initial.fuel_price_per_liter) : "");
+  const [allocText, setAllocText] = useState<Record<string, string>>(() =>
+    Object.fromEntries((initial.fuel_allocation ?? []).map((a) => [a.machine, String(a.amount)])),
+  );
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [compressing, setCompressing] = useState(false);
   const [phase, setPhase] = useState<"idle" | "uploading" | "saving">("idle");
@@ -41,6 +46,18 @@ export function ExpenseForm({
     () => options.subPlots.filter((s) => s.plantId === values.plant_id),
     [options.subPlots, values.plant_id],
   );
+
+  const isFuel = isFuelCategory(values.category);
+  // Active machines, plus any machine already used in this record that has since been hidden
+  const machines = useMemo(() => {
+    const extra = (initial.fuel_allocation ?? []).map((a) => a.machine).filter((m) => !options.fuelMachines.includes(m));
+    return [...options.fuelMachines, ...extra];
+  }, [options.fuelMachines, initial.fuel_allocation]);
+  const totalAmount = parseMoney(amountText);
+  const fuelPrice = parseMoney(fuelPriceText);
+  const allocated = round2(machines.reduce((s, m) => s + parseMoney(allocText[m] ?? ""), 0));
+  const remaining = round2(totalAmount - allocated);
+  const overAllocated = remaining < 0;
 
   useEffect(
     () => () => {
@@ -73,6 +90,23 @@ export function ExpenseForm({
       return;
     }
     const amount = Number(amountText.replace(/,/g, ""));
+    if (isFuel) {
+      if (!values.fuel_type) {
+        setError("กรุณาเลือกชนิดน้ำมัน");
+        return;
+      }
+      if (!(fuelPrice > 0)) {
+        setError("กรุณากรอกราคาน้ำมันต่อลิตร");
+        return;
+      }
+      if (overAllocated) {
+        setError(`ยอดที่แบ่งให้เครื่องจักรเกินยอดค่าน้ำมันอยู่ ${formatMoney(-remaining)} บาท กรุณาแก้ให้ไม่เกินยอดรวม`);
+        return;
+      }
+    }
+    const fuelAllocation = machines
+      .map((m) => ({ machine: m, amount: round2(parseMoney(allocText[m] ?? "")) }))
+      .filter((a) => a.amount > 0);
     startTransition(async () => {
       let receiptUrl = values.receipt_url;
       if (receipt) {
@@ -91,6 +125,9 @@ export function ExpenseForm({
         sub_plot_id: subPlotChoice === OVERHEAD ? null : subPlotChoice,
         amount,
         receipt_url: receiptUrl,
+        fuel_type: isFuel ? values.fuel_type : null,
+        fuel_price_per_liter: isFuel ? fuelPrice : null,
+        fuel_allocation: isFuel ? fuelAllocation : null,
       });
       setPhase("idle");
       if (result.ok) onDone();
@@ -206,6 +243,122 @@ export function ExpenseForm({
         </Field>
       </div>
 
+      {isFuel && (
+        <fieldset className="space-y-4 rounded-xl border border-amber-200 bg-amber-50/50 p-4">
+          <legend className="flex items-center gap-1.5 px-1 text-sm font-semibold text-amber-900">
+            <Fuel className="size-4" aria-hidden /> รายละเอียดค่าน้ำมัน
+          </legend>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <p className="block text-sm font-medium text-slate-700" id="fuel-type-label">
+                ชนิดน้ำมัน<span className="ml-0.5 text-rose-600">*</span>
+              </p>
+              <div role="radiogroup" aria-labelledby="fuel-type-label" className="grid grid-cols-2 gap-2">
+                {FUEL_TYPES.map((t) => {
+                  const on = values.fuel_type === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => setValues((v) => ({ ...v, fuel_type: t }))}
+                      className={
+                        on
+                          ? "rounded-lg border-2 border-emerald-600 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800"
+                          : "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                      }
+                    >
+                      {t}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <Field
+              label="ราคาน้ำมัน (บาท/ลิตร)"
+              htmlFor="fuel-price"
+              required
+              hint={fuelPrice > 0 && totalAmount > 0 ? `≈ ${formatDecimal(totalAmount / fuelPrice, 1)} ลิตร จากยอด ${formatMoney(totalAmount)} บาท` : undefined}
+            >
+              <input
+                id="fuel-price"
+                inputMode="decimal"
+                pattern="[0-9,]*\.?[0-9]{0,2}"
+                value={fuelPriceText}
+                onChange={(e) => setFuelPriceText(e.target.value)}
+                className={`${inputClass} text-right tabular-nums`}
+                placeholder="เช่น 32.94"
+              />
+            </Field>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-slate-700">น้ำมันนี้ใช้เติมเครื่องจักรอะไร (ใส่จำนวนเงินของแต่ละเครื่อง)</p>
+            <ul className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200 bg-white">
+              {machines.map((m, i) => {
+                const val = parseMoney(allocText[m] ?? "");
+                return (
+                  <li key={m} className="flex items-center gap-2 px-3 py-2">
+                    <label htmlFor={`fuel-m-${i}`} className="min-w-0 flex-1 text-sm text-slate-800">
+                      {m}
+                      {val > 0 && fuelPrice > 0 && (
+                        <span className="block text-xs text-slate-500">≈ {formatDecimal(val / fuelPrice, 1)} ลิตร</span>
+                      )}
+                    </label>
+                    {remaining > 0 && !val && (
+                      <button
+                        type="button"
+                        onClick={() => setAllocText((a) => ({ ...a, [m]: String(remaining) }))}
+                        className="shrink-0 rounded-md px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-50"
+                      >
+                        ใส่ยอดที่เหลือ
+                      </button>
+                    )}
+                    <input
+                      id={`fuel-m-${i}`}
+                      inputMode="decimal"
+                      pattern="[0-9,]*\.?[0-9]{0,2}"
+                      value={allocText[m] ?? ""}
+                      onChange={(e) => setAllocText((a) => ({ ...a, [m]: e.target.value }))}
+                      className={`${inputClass} w-32 shrink-0 text-right tabular-nums sm:w-40`}
+                      placeholder="0.00"
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+
+            <dl
+              aria-live="polite"
+              className={`grid grid-cols-3 gap-2 rounded-lg px-3 py-2.5 text-sm ${overAllocated ? "bg-rose-600 text-white" : "bg-slate-900 text-white"}`}
+            >
+              <div>
+                <dt className="text-xs opacity-75">ยอดค่าน้ำมัน</dt>
+                <dd className="font-semibold tabular-nums">{formatMoney(totalAmount)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs opacity-75">แบ่งให้เครื่องจักรแล้ว</dt>
+                <dd className="font-semibold tabular-nums">{formatMoney(allocated)}</dd>
+              </div>
+              <div className="text-right">
+                <dt className="text-xs opacity-75">{overAllocated ? "เกินยอด" : "คงเหลือ"}</dt>
+                <dd className="font-semibold tabular-nums">{formatMoney(Math.abs(remaining))}</dd>
+              </div>
+            </dl>
+            {overAllocated && (
+              <p role="alert" className="text-sm font-medium text-rose-700">
+                ผลรวมเกินยอดค่าน้ำมันที่กรอกไว้ด้านบน {formatMoney(-remaining)} บาท ต้องแก้ให้ไม่เกินก่อนบันทึก
+              </p>
+            )}
+            {!overAllocated && remaining > 0 && allocated > 0 && (
+              <p className="text-xs text-slate-500">ยอดที่ยังไม่ได้แบ่ง จะนับเป็นค่าน้ำมันที่ไม่ระบุเครื่อง</p>
+            )}
+          </div>
+        </fieldset>
+      )}
+
       <Field label="รายละเอียด" htmlFor="exp-desc">
         <input
           id="exp-desc"
@@ -272,10 +425,23 @@ export function ExpenseForm({
         <Button type="button" variant="secondary" onClick={onCancel} disabled={pending}>
           ยกเลิก
         </Button>
-        <Button type="submit" pending={pending} disabled={compressing}>
+        <Button type="submit" pending={pending} disabled={compressing || (isFuel && overAllocated)}>
           {phase === "uploading" ? "กำลังอัปโหลดใบเสร็จ…" : phase === "saving" ? "กำลังบันทึก…" : "บันทึกค่าใช้จ่าย"}
         </Button>
       </FormActions>
     </form>
   );
+}
+
+function parseMoney(text: string): number {
+  const n = Number(text.replace(/,/g, "").trim());
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function formatMoney(n: number): string {
+  return n.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function formatDecimal(n: number, digits: number): string {
+  return n.toLocaleString("th-TH", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }

@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import {
   Building2,
+  CalendarCheck,
   ClipboardList,
   LayoutDashboard,
   Receipt,
@@ -40,6 +41,14 @@ const TABS: Tab[] = [
     label: "ความคืบหน้าแปลง & กิจกรรม",
     shortLabel: "กิจกรรม",
     icon: ClipboardList,
+    roles: ["owner", "admin", "staff"],
+    available: true,
+  },
+  {
+    href: "/tasks",
+    label: "ปฏิทินงานแปลง",
+    shortLabel: "ปฏิทินงาน",
+    icon: CalendarCheck,
     roles: ["owner", "admin", "staff"],
     available: true,
   },

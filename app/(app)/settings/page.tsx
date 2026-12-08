@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { DocumentSettingsForm } from "@/components/settings/document-settings-form";
 import { ExpenseCategoryManager } from "@/components/settings/expense-category-manager";
+import { FuelMachineManager } from "@/components/settings/fuel-machine-manager";
+import { loadFuelMachines } from "@/lib/fuel";
 import { LineSettings } from "@/components/settings/line-settings";
 import { loadLineLink, type LineLink } from "@/lib/delivery-line";
 import { lineConfig } from "@/lib/line";
@@ -35,13 +37,14 @@ export default async function SettingsPage() {
   const cfg = emailConfig();
   const appUrlEnv = process.env.NEXT_PUBLIC_APP_URL?.trim() || null;
 
-  const [docSettings, categoryList, usageRes] = await Promise.all([
+  const [docSettings, categoryList, usageRes, machineList] = await Promise.all([
     loadDocumentSettings(supabase),
     loadExpenseCategories(supabase),
     supabase.from("v_expense_by_category").select("category, expense_count"),
+    loadFuelMachines(supabase),
   ]);
   const lineCfg = lineConfig();
-  const emptyLink: LineLink = { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false };
+  const emptyLink: LineLink = { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false, taskReminders: null };
   const lineLink = serviceKeyStatus() === "ok" ? await loadLineLink().catch(() => emptyLink) : emptyLink;
   const baseForWebhook = appUrlEnv?.replace(/\/+$/, "") ?? (await appBaseUrl());
   const used = new Map<string, number>();
@@ -80,10 +83,17 @@ export default async function SettingsPage() {
       linkedAt={lineLink.linkedAt}
       webhookUrl={`${baseForWebhook}/api/line/webhook`}
       webhookIsHttps={baseForWebhook.startsWith("https://")}
+      taskReminders={lineLink.taskReminders}
+      hasCronSecret={Boolean(process.env.CRON_SECRET?.trim())}
     />
     <ExpenseCategoryManager
       categories={categoryList.categories.map((c) => ({ ...c, used: used.get(c.name) ?? 0 }))}
       managed={categoryList.managed}
+      canEdit={profile.role === "owner" || profile.role === "admin"}
+    />
+    <FuelMachineManager
+      machines={machineList.machines}
+      managed={machineList.managed}
       canEdit={profile.role === "owner" || profile.role === "admin"}
     />
     <DocumentSettingsForm initial={docSettings} canEdit={profile.role === "owner"} />
