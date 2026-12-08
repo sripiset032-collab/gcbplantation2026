@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { activeCategoryNames, loadExpenseCategories } from "@/lib/expense-categories";
 import { todayInBangkok } from "@/lib/format";
+import { loadFuelMachines, parseAllocation, type FuelAllocation } from "@/lib/fuel";
 import type { Plant, Profile } from "@/lib/types";
 
 export interface ExpenseItem {
@@ -25,6 +26,10 @@ export interface ExpenseItem {
   createdAt: string;
   /** Set when this is the automatic ค่าหญ้า row of a sale (step 16) */
   deliveryId: string | null;
+  /** Fuel details (step 19), null for other categories */
+  fuelType: string | null;
+  fuelPricePerLiter: number | null;
+  fuelAllocation: FuelAllocation[];
 }
 
 export interface ExpenseFormOptions {
@@ -32,6 +37,8 @@ export interface ExpenseFormOptions {
   subPlots: { id: string; plantId: string; name: string }[];
   /** Active expense categories, in display order */
   categories: string[];
+  /** Active machines offered in the fuel allocation section */
+  fuelMachines: string[];
 }
 
 export interface ExpensesData {
@@ -64,6 +71,9 @@ interface ExpenseRow {
   created_by: string | null;
   created_at: string;
   delivery_id?: string | null;
+  fuel_type?: string | null;
+  fuel_price_per_liter?: number | string | null;
+  fuel_allocation?: unknown;
 }
 
 const LIMIT = 2000;
@@ -84,11 +94,12 @@ export async function loadExpenses(options: {
     .limit(LIMIT);
   if (selectedPlant) query = query.eq("plant_id", selectedPlant.id);
 
-  const [expenseRes, subPlotRes, profileRes, categoryList] = await Promise.all([
+  const [expenseRes, subPlotRes, profileRes, categoryList, machineList] = await Promise.all([
     query,
     supabase.from("sub_plots").select("id, plant_id, name").order("name"),
     supabase.from("profiles").select("id, full_name"),
     loadExpenseCategories(supabase),
+    loadFuelMachines(supabase),
   ]);
   const firstError = expenseRes.error ?? subPlotRes.error ?? profileRes.error;
   if (firstError) throw new Error(`โหลดข้อมูลค่าใช้จ่ายไม่สำเร็จ: ${firstError.message}`);
@@ -120,6 +131,9 @@ export async function loadExpenses(options: {
     creatorName: e.created_by ? (names.get(e.created_by) ?? null) : null,
     createdAt: e.created_at,
     deliveryId: e.delivery_id ?? null,
+    fuelType: e.fuel_type ?? null,
+    fuelPricePerLiter: e.fuel_price_per_liter == null ? null : Number(e.fuel_price_per_liter) || null,
+    fuelAllocation: parseAllocation(e.fuel_allocation),
   }));
 
   const writablePlants =
@@ -142,6 +156,7 @@ export async function loadExpenses(options: {
         .filter((s) => writablePlants.some((p) => p.id === s.plant_id))
         .map((s) => ({ id: s.id, plantId: s.plant_id, name: s.name })),
       categories: activeCategoryNames(categoryList.categories),
+      fuelMachines: machineList.machines.filter((m) => m.active).map((m) => m.name),
     },
     filterSubPlots,
     filterCategories: [

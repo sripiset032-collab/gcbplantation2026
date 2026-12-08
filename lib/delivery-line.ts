@@ -12,6 +12,8 @@ export interface LineLink {
   linkCodeExpiresAt: string | null;
   /** false = the step-13 SQL has not been run yet */
   ready: boolean;
+  /** Daily task summary on (step 17); null = step-17 SQL not run yet */
+  taskReminders: boolean | null;
 }
 
 /** Reads the linked LINE group with the service key. */
@@ -19,7 +21,7 @@ export async function loadLineLink(): Promise<LineLink> {
   const admin = createAdminClient();
   const { data, error } = await admin.from("line_settings").select("*").eq("id", 1).maybeSingle();
   if (error || !data)
-    return { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false };
+    return { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false, taskReminders: null };
   return {
     groupId: data.group_id ?? null,
     groupName: data.group_name ?? null,
@@ -27,6 +29,7 @@ export async function loadLineLink(): Promise<LineLink> {
     linkCode: data.link_code ?? null,
     linkCodeExpiresAt: data.link_code_expires_at ?? null,
     ready: true,
+    taskReminders: "task_reminders" in data ? Boolean(data.task_reminders) : null,
   };
 }
 
