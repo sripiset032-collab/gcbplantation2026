@@ -52,6 +52,30 @@ export function DeliveryForm({
   const [pending, startTransition] = useTransition();
 
   const subPlots = useMemo(() => form.subPlots.filter((s) => s.plantId === values.plant_id), [form.subPlots, values.plant_id]);
+  // Step 20b: one sale split over several plots (rows of plot + tons); empty = single plot
+  const [split, setSplit] = useState<{ sub_plot_id: string; tons: string }[]>(
+    initial.plots.length > 1 ? initial.plots.map((p) => ({ sub_plot_id: p.sub_plot_id, tons: String(p.tons) })) : [],
+  );
+  const splitSum = split.reduce((a, r) => a + (toNumber(r.tons) || 0), 0);
+  const splitDiff = Math.round(((toNumber(weightText) || 0) - splitSum) * 1000) / 1000;
+
+  function startSplit() {
+    setSplit([
+      { sub_plot_id: values.sub_plot_id, tons: weightText },
+      { sub_plot_id: "", tons: "" },
+    ]);
+  }
+  function updateSplit(i: number, patch: Partial<{ sub_plot_id: string; tons: string }>) {
+    setSplit((rows) => rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  }
+  function removeSplit(i: number) {
+    setSplit((rows) => {
+      const next = rows.filter((_, j) => j !== i);
+      if (next.length > 1) return next;
+      if (next[0]?.sub_plot_id) set({ sub_plot_id: next[0].sub_plot_id });
+      return [];
+    });
+  }
   const total = (toNumber(weightText) || 0) * (toNumber(priceText) || 0);
 
   // ค่าหญ้า (ภายใน): Plant ที่มีอัตรา SCG ให้เลือกผู้ตัด — ขั้นที่ 20
@@ -112,6 +136,16 @@ export function DeliveryForm({
       setError("จำนวนเงินที่โอนไม่ถูกต้อง");
       return;
     }
+    if (split.length > 1) {
+      if (split.some((r) => !r.sub_plot_id)) return setError("กรุณาเลือกแปลงให้ครบทุกแถว");
+      if (new Set(split.map((r) => r.sub_plot_id)).size !== split.length) return setError("เลือกแปลงซ้ำกัน");
+      if (split.some((r) => !((toNumber(r.tons) || 0) > 0))) return setError("ใส่ตันของแต่ละแปลง (มากกว่า 0)");
+      if (Math.abs(splitDiff) > 0.001) return setError(`ตันของแต่ละแปลงรวมกันต้องเท่ากับน้ำหนักสุทธิ (${splitDiff > 0 ? "ยังขาด" : "เกิน"} ${Math.abs(splitDiff).toLocaleString("th-TH", { maximumFractionDigits: 3 })} ตัน)`);
+    } else if (!values.sub_plot_id) {
+      return setError("กรุณาเลือกแปลงย่อย");
+    }
+    const plots = split.length > 1 ? split.map((r) => ({ sub_plot_id: r.sub_plot_id, tons: toNumber(r.tons) })) : [];
+    const mainPlot = plots.length ? [...plots].sort((a, b) => b.tons - a.tons)[0].sub_plot_id : values.sub_plot_id;
     startTransition(async () => {
       let ticketUrl = values.weighbridge_ticket_url;
       let photoUrl = values.delivery_photo_url;
@@ -132,6 +166,8 @@ export function DeliveryForm({
       const result = await saveDelivery({
         ...values,
         cut_by: cutBy,
+        plots,
+        sub_plot_id: mainPlot,
         net_weight_tons: toNumber(weightText),
         price_per_ton: toNumber(priceText),
         weighbridge_ticket_url: ticketUrl,
@@ -195,7 +231,10 @@ export function DeliveryForm({
           <input id="dl-plate" value={values.truck_plate} onChange={(e) => set({ truck_plate: e.target.value })} className={inputClass} placeholder="เช่น 80-1234 สระบุรี" />
         </Field>
         <Field label="Plant" htmlFor="dl-plant" required>
-          <select id="dl-plant" required value={values.plant_id} onChange={(e) => set({ plant_id: e.target.value, sub_plot_id: "" })} className={inputClass}>
+          <select id="dl-plant" required value={values.plant_id} onChange={(e) => {
+              set({ plant_id: e.target.value, sub_plot_id: "" });
+              setSplit([]);
+            }} className={inputClass}>
             <option value="" disabled>
               เลือก Plant
             </option>
@@ -206,18 +245,81 @@ export function DeliveryForm({
             ))}
           </select>
         </Field>
-        <Field label="แปลงย่อย" htmlFor="dl-subplot" required>
-          <select id="dl-subplot" required value={values.sub_plot_id} onChange={(e) => set({ sub_plot_id: e.target.value })} className={inputClass} disabled={!values.plant_id}>
-            <option value="" disabled>
-              {subPlots.length ? "เลือกแปลงย่อย" : "Plant นี้ยังไม่มีแปลงย่อย"}
-            </option>
-            {subPlots.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
+        {split.length === 0 ? (
+          <Field label="แปลงย่อย" htmlFor="dl-subplot" required>
+            <select id="dl-subplot" required value={values.sub_plot_id} onChange={(e) => set({ sub_plot_id: e.target.value })} className={inputClass} disabled={!values.plant_id}>
+              <option value="" disabled>
+                {subPlots.length ? "เลือกแปลงย่อย" : "Plant นี้ยังไม่มีแปลงย่อย"}
               </option>
+              {subPlots.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            {subPlots.length > 1 && (
+              <button type="button" onClick={startSplit} className="mt-1 text-xs font-medium text-emerald-700 hover:underline">
+                + หญ้ารถนี้มาจากหลายแปลง (แบ่งตัน)
+              </button>
+            )}
+          </Field>
+        ) : (
+          <fieldset className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 sm:col-span-2">
+            <legend className="px-1 text-sm font-medium text-slate-700">
+              แปลงย่อย (หลายแปลง)<span className="ml-0.5 text-rose-600">*</span>{" "}
+              <span className="font-normal text-slate-500">· ใช้ภายใน ใบส่งสินค้าลูกค้าไม่เห็นชื่อแปลง</span>
+            </legend>
+            {split.map((r, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <select
+                  aria-label={`แปลงที่ ${i + 1}`}
+                  value={r.sub_plot_id}
+                  onChange={(e) => updateSplit(i, { sub_plot_id: e.target.value })}
+                  className={`${inputClass} min-w-0 flex-1`}
+                >
+                  <option value="" disabled>
+                    เลือกแปลง
+                  </option>
+                  {subPlots.map((s) => (
+                    <option key={s.id} value={s.id} disabled={s.id !== r.sub_plot_id && split.some((x) => x.sub_plot_id === s.id)}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  aria-label={`ตันของแปลงที่ ${i + 1}`}
+                  inputMode="decimal"
+                  value={r.tons}
+                  onChange={(e) => updateSplit(i, { tons: e.target.value })}
+                  className={`${inputClass} w-24 shrink-0 text-right tabular-nums sm:w-32`}
+                  placeholder="ตัน"
+                />
+                <button
+                  type="button"
+                  onClick={() => removeSplit(i)}
+                  className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                  aria-label={`เอาแปลงที่ ${i + 1} ออก`}
+                >
+                  ×
+                </button>
+              </div>
             ))}
-          </select>
-        </Field>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setSplit((rows) => [...rows, { sub_plot_id: "", tons: splitDiff > 0 ? String(splitDiff) : "" }])}
+                className="font-medium text-emerald-700 hover:underline"
+                disabled={split.length >= subPlots.length}
+              >
+                + เพิ่มแปลง
+              </button>
+              <span className={`tabular-nums ${Math.abs(splitDiff) > 0.001 ? "font-medium text-rose-700" : "text-emerald-800"}`}>
+                รวม {splitSum.toLocaleString("th-TH", { maximumFractionDigits: 3 })} / น้ำหนักสุทธิ {(toNumber(weightText) || 0).toLocaleString("th-TH", { maximumFractionDigits: 3 })} ตัน
+                {Math.abs(splitDiff) > 0.001 && ` (${splitDiff > 0 ? "ขาด" : "เกิน"} ${Math.abs(splitDiff).toLocaleString("th-TH", { maximumFractionDigits: 3 })})`}
+              </span>
+            </div>
+          </fieldset>
+        )}
         <fieldset className="sm:col-span-2">
           <legend className="mb-1.5 block text-sm font-medium text-slate-700">
             สินค้า<span className="ml-0.5 text-rose-600">*</span>

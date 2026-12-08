@@ -13,7 +13,10 @@ export interface DeliveryItem {
   plantName: string;
   plantCode: string;
   subPlotId: string;
+  /** All plot names, e.g. "A1-1 (10 ตัน), A1-2 (5 ตัน)" when the sale is split */
   subPlotName: string;
+  /** Step 20b: tons per plot (one entry when not split) */
+  plots: { subPlotId: string; name: string; tons: number }[];
   customerId: string | null;
   customerCode: string | null;
   customerName: string;
@@ -110,13 +113,14 @@ export async function loadDeliveries(options: {
     .limit(LIMIT);
   if (selectedPlant) query = query.eq("plant_id", selectedPlant.id);
 
-  const [deliveryRes, subPlotRes, profileRes, docSettings, customerList, cut] = await Promise.all([
+  const [deliveryRes, subPlotRes, profileRes, docSettings, customerList, cut, splitRes] = await Promise.all([
     query,
     supabase.from("sub_plots").select("id, plant_id, name").order("name"),
     supabase.from("profiles").select("id, full_name"),
     loadDocumentSettings(supabase),
     loadCustomers(supabase),
     loadCutCosts(supabase),
+    supabase.from("delivery_plots").select("delivery_id, sub_plot_id, tons"),
   ]);
   const customerById = new Map(customerList.map((c) => [c.id, c]));
   const firstError = deliveryRes.error ?? subPlotRes.error ?? profileRes.error;
@@ -127,6 +131,14 @@ export async function loadDeliveries(options: {
   const subPlotById = new Map(subPlots.map((s) => [s.id, s]));
   const names = new Map((profileRes.data ?? []).map((p) => [p.id as string, (p.full_name as string) || null]));
   const rows = (deliveryRes.data ?? []) as DeliveryRow[];
+  // Missing table (SQL 20b not run yet) = no splits
+  const splits = new Map<string, { subPlotId: string; name: string; tons: number }[]>();
+  for (const x of (splitRes.error ? [] : (splitRes.data ?? [])) as { delivery_id: string; sub_plot_id: string; tons: number | string }[]) {
+    const list = splits.get(x.delivery_id) ?? [];
+    list.push({ subPlotId: x.sub_plot_id, name: subPlotById.get(x.sub_plot_id)?.name ?? "", tons: num(x.tons) });
+    splits.set(x.delivery_id, list);
+  }
+  const tonFmt = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 3 });
 
   const deliveries: DeliveryItem[] = rows.map((d) => ({
     id: d.id,
@@ -136,7 +148,15 @@ export async function loadDeliveries(options: {
     plantName: plantById.get(d.plant_id)?.name ?? "",
     plantCode: plantById.get(d.plant_id)?.code ?? "",
     subPlotId: d.sub_plot_id,
-    subPlotName: subPlotById.get(d.sub_plot_id)?.name ?? "",
+    plots: splits.get(d.id)?.sort((a, b) => b.tons - a.tons) ?? [
+      { subPlotId: d.sub_plot_id, name: subPlotById.get(d.sub_plot_id)?.name ?? "", tons: num(d.net_weight_tons) },
+    ],
+    subPlotName: splits.has(d.id)
+      ? splits
+          .get(d.id)!
+          .map((x) => `${x.name} (${tonFmt.format(x.tons)} ตัน)`)
+          .join(", ")
+      : (subPlotById.get(d.sub_plot_id)?.name ?? ""),
     customerId: d.customer_id ?? null,
     customerCode: d.customer_id ? (customerById.get(d.customer_id)?.code ?? null) : null,
     customerName: d.customer_name,

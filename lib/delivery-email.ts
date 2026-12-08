@@ -54,6 +54,8 @@ export async function notifyNewDelivery(id: string, baseUrl: string): Promise<No
     admin.from("sub_plots").select("name, crop_type").eq("id", d.sub_plot_id).maybeSingle<{ name: string; crop_type: string }>(),
     d.created_by ? admin.from("profiles").select("full_name").eq("id", d.created_by).maybeSingle<{ full_name: string }>() : Promise.resolve({ data: null }),
   ]);
+  // Step 20b: sale split over several plots — accounting sees each plot (never on the customer's DN)
+  const plots = await loadDeliveryPlots(admin, String(d.id), d.sub_plot_id as string, sub.data?.name ?? "-", Number(d.net_weight_tons));
   const customer = d.customer_id
     ? (await admin.from("customers").select("code, phone").eq("id", d.customer_id).maybeSingle<{ code: string; phone: string | null }>()).data
     : null;
@@ -86,7 +88,8 @@ ${big("วันที่ส่ง", escapeHtml(shortDate))}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
 ${row("เลขที่ใบส่งสินค้า", escapeHtml(String(d.dn_number)))}
 ${row("ทะเบียนรถ", escapeHtml(String(d.truck_plate || "-")))}
-${row("ต้นทาง", escapeHtml(`${plant.data ? `${plant.data.name} (${plant.data.code})` : "-"} · ${sub.data?.name ?? "-"}`))}
+${row("ต้นทาง", escapeHtml(plant.data ? `${plant.data.name} (${plant.data.code})` : "-"))}
+${row(plots.length > 1 ? `แปลง (${plots.length} แปลง)` : "แปลง", plots.map((p) => `${escapeHtml(p.name)} · <strong>${tons.format(p.tons)} ตัน</strong>`).join("<br>"))}
 ${row("ในใบส่งของ", escapeHtml(`${plant.data?.dn_label || plant.data?.name || "-"} · Source: ${plant.data?.source || "-"}`))}
 ${row("สถานะ PO", `<span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:600;${STATUS_COLOR[status] ?? ""}">${escapeHtml(status)}</span>`)}
 ${row("เลขที่ PO", escapeHtml(String(d.po_number || "-")))}
@@ -105,9 +108,27 @@ ${status === "รอหลักฐาน PO" ? '<p style="margin:16px 0 0;font-
     cc,
     subject: `[GCB] ${d.customer_name}${phone ? ` · โทร ${phone}` : ""} · ${weight} ตัน · ฿${total} · ${shortDate}`,
     html: emailLayout(`ส่งมอบ ${d.dn_number}`, body),
-    text: `ชื่อลูกค้า: ${d.customer_name}\nเบอร์โทร: ${phone || "-"}\nจำนวน: ${weight} ตัน (${product})\nจำนวนเงิน: ฿${total}\nวันที่ส่ง: ${shortDate}\nเลขที่: ${d.dn_number} · สถานะ PO: ${status}\nอัปเดต PO: ${link(`/deliveries?po=${d.id}`)}`,
+    text: `ชื่อลูกค้า: ${d.customer_name}\nเบอร์โทร: ${phone || "-"}\nจำนวน: ${weight} ตัน (${product})\nจำนวนเงิน: ฿${total}\nวันที่ส่ง: ${shortDate}\nแปลง: ${plots.map((p) => `${p.name} ${tons.format(p.tons)} ตัน`).join(", ")}\nเลขที่: ${d.dn_number} · สถานะ PO: ${status}\nอัปเดต PO: ${link(`/deliveries?po=${d.id}`)}`,
   });
 
   if (!result.ok) await admin.from("deliveries").update({ admin_notified_at: null }).eq("id", id);
   return result;
+}
+
+/** Plots of a sale with tons; a single entry when the sale is not split (or before SQL 20b). */
+export async function loadDeliveryPlots(
+  admin: ReturnType<typeof createAdminClient>,
+  deliveryId: string,
+  subPlotId: string,
+  subPlotName: string,
+  netTons: number,
+): Promise<{ name: string; tons: number }[]> {
+  const { data, error } = await admin.from("delivery_plots").select("sub_plot_id, tons").eq("delivery_id", deliveryId);
+  const rows = (error ? [] : (data ?? [])) as { sub_plot_id: string; tons: number | string }[];
+  if (rows.length < 2) return [{ name: subPlotName, tons: netTons }];
+  const { data: subs } = await admin.from("sub_plots").select("id, name").in("id", rows.map((r) => r.sub_plot_id));
+  const nameOf = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
+  return rows
+    .map((r) => ({ name: nameOf.get(r.sub_plot_id) ?? "-", tons: Number(r.tons) || 0 }))
+    .sort((a, b) => b.tons - a.tons);
 }

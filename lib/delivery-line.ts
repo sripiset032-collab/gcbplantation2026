@@ -1,3 +1,4 @@
+import { loadDeliveryPlots } from "@/lib/delivery-email";
 import { flexRow, lineConfig, pushLine, type LineMessage, type LineResult } from "@/lib/line";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -146,7 +147,10 @@ export async function notifyDeliveryLine(id: string, baseUrl: string): Promise<L
       : Promise.resolve({ data: null }),
   ]);
 
-  const origin = [plant.data?.source || plant.data?.name, sub.data?.name].filter(Boolean).join(" · ");
+  const plots = await loadDeliveryPlots(admin, String(d.id), d.sub_plot_id as string, sub.data?.name ?? "", Number(d.net_weight_tons));
+  const tonFmt = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 3 });
+  const plotText = plots.length > 1 ? plots.map((p) => `${p.name} ${tonFmt.format(p.tons)} ตัน`).join(", ") : plots[0]?.name;
+  const origin = [plant.data?.source || plant.data?.name, plotText].filter(Boolean).join(" · ");
   const message = deliveryLineMessage({
     dnNumber: String(d.dn_number),
     customerName: String(d.customer_name),

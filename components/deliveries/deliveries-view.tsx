@@ -50,7 +50,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
     return data.deliveries.filter(
       (d) =>
         (!status || d.poStatus === status) &&
-        (!subPlot || d.subPlotId === subPlot) &&
+        (!subPlot || d.plots.some((x) => x.subPlotId === subPlot)) &&
         (!product || d.product === product) &&
         (!from || d.deliveryDate >= from) &&
         (!to || d.deliveryDate <= to) &&
@@ -126,6 +126,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         customer_name: "",
         product: PRODUCTS[0],
         cut_by: null,
+        plots: [],
         truck_plate: "",
         net_weight_tons: 0,
         price_per_ton: 0,
@@ -156,6 +157,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         customer_name: d.customerName,
         product: d.product,
         cut_by: d.cutBy,
+        plots: d.plots.length > 1 ? d.plots.map((x) => ({ sub_plot_id: x.subPlotId, tons: x.tons })) : [],
         truck_plate: d.truckPlate,
         net_weight_tons: d.netWeightTons,
         price_per_ton: d.pricePerTon,

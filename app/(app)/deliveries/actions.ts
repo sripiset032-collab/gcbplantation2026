@@ -14,6 +14,8 @@ export interface DeliveryInput {
   customer_id: string | null;
   customer_name: string;
   product: string;
+  /** Step 20b: tons per sub-plot when one sale comes from several plots (empty/1 = sub_plot_id only) */
+  plots: { sub_plot_id: string; tons: number }[];
   /** ผู้ตัดหญ้า: 'วิสาหกิจ' | 'SCG' — only for plants with an SCG grass rate (step 20) */
   cut_by: string | null;
   truck_plate: string;
@@ -64,6 +66,17 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
   if (!Number.isFinite(input.net_weight_tons) || input.net_weight_tons <= 0) return { ok: false, error: "น้ำหนักสุทธิต้องมากกว่า 0" };
   if (!Number.isFinite(input.price_per_ton) || input.price_per_ton < 0) return { ok: false, error: "ราคาต่อตันต้องเป็น 0 หรือมากกว่า" };
   if (input.cut_by !== null && !CUT_BY.includes(input.cut_by)) return { ok: false, error: "กรุณาเลือกผู้ตัดหญ้า" };
+  const split = input.plots.length > 1;
+  if (split) {
+    if (input.plots.some((p) => !p.sub_plot_id)) return { ok: false, error: "กรุณาเลือกแปลงให้ครบทุกแถว" };
+    if (new Set(input.plots.map((p) => p.sub_plot_id)).size !== input.plots.length) return { ok: false, error: "เลือกแปลงซ้ำกัน" };
+    if (input.plots.some((p) => !Number.isFinite(p.tons) || p.tons <= 0)) return { ok: false, error: "ตันของแต่ละแปลงต้องมากกว่า 0" };
+    const sum = input.plots.reduce((a, p) => a + p.tons, 0);
+    if (Math.abs(sum - input.net_weight_tons) > 0.001)
+      return { ok: false, error: `ตันของแต่ละแปลงรวมกันได้ ${sum.toFixed(3)} ตัน ต้องเท่ากับน้ำหนักสุทธิ ${input.net_weight_tons.toFixed(3)} ตัน` };
+    // main plot of the sale = the one with the most tons
+    input.sub_plot_id = [...input.plots].sort((a, b) => b.tons - a.tons)[0].sub_plot_id;
+  }
 
   const row = {
     delivery_date: input.delivery_date,
@@ -106,7 +119,9 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
       return { ok: false, error: "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 8 และ 9 ใน Supabase ก่อน" };
     if (error) return { ok: false, error: thaiDbError(error) };
     if (!data?.length) return { ok: false, error: NO_PERMISSION };
+    const plotError = await savePlots(supabase, data[0].id as string, input.plots, true);
     refresh();
+    if (plotError) return { ok: false, error: plotError };
     return { ok: true, id: data[0].id as string, dnNumber: data[0].dn_number as string };
   }
 
@@ -123,8 +138,30 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
     return { ok: false, error: error ? thaiDbError(error) : "บันทึกไม่สำเร็จ" };
   }
 
+  const plotError = await savePlots(supabase, data.id as string, input.plots, false);
   refresh();
+  if (plotError) return { ok: false, error: `บันทึกการขาย ${data.dn_number} แล้ว แต่${plotError}` };
   return { ok: true, id: data.id as string, dnNumber: data.dn_number as string };
+}
+
+/** Step 20b: store (or clear) the tons-per-plot split; also re-posts the ค่าหญ้า rows per plot */
+async function savePlots(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  id: string,
+  plots: DeliveryInput["plots"],
+  editing: boolean,
+): Promise<string | null> {
+  const split = plots.length > 1;
+  if (!split && !editing) return null;
+  const { error } = await supabase.rpc("set_delivery_plots", {
+    p_delivery: id,
+    p_plots: split ? plots.map((p) => ({ sub_plot_id: p.sub_plot_id, tons: Math.round(p.tons * 1000) / 1000 })) : [],
+  });
+  if (!error) return null;
+  if (error.code === "PGRST202" || error.code === "42883") {
+    return split ? "ยังแบ่งหลายแปลงไม่ได้ กรุณารัน SQL ขั้นที่ 20b (step20b-delivery-plots.sql) ใน Supabase ก่อน" : null;
+  }
+  return thaiDbError(error);
 }
 
 export async function updatePo(input: PoUpdateInput): Promise<ActionResult> {
