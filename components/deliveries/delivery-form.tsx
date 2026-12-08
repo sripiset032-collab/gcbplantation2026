@@ -84,7 +84,14 @@ export function DeliveryForm({
   const hasCutChoice = scgRate !== null;
   const cutBy = hasCutChoice ? (values.cut_by ?? "วิสาหกิจ") : null;
   const grassRate = cutBy === "SCG" ? scgRate : (plantInfo?.grassRate ?? null);
-  const cutDay = cutCosts?.[values.delivery_date];
+  // ค่าตัดของวันที่ส่ง: น้ำมันรถตัดวันนั้น ÷ ตันที่ส่งลูกค้าทั้งวัน (รวมใบนี้)
+  const cutDay = useMemo(() => {
+    const day = cutCosts?.[values.delivery_date];
+    const before = day?.tonSource === "delivery" ? day.tons - (initial.id && initial.delivery_date === values.delivery_date ? initial.net_weight_tons : 0) : 0;
+    const tons = Math.max(0, before) + (toNumber(weightText) || 0);
+    const fuel = day?.fuel ?? 0;
+    return { fuel, tons, perTon: fuel > 0 && tons > 0 ? Math.round((fuel / tons) * 100) / 100 : null };
+  }, [cutCosts, values.delivery_date, initial, weightText]);
   const set = (patch: Partial<DeliveryInput>) => setValues((v) => ({ ...v, ...patch }));
   const busy = (b: boolean) => setBusyFiles((n) => n + (b ? 1 : -1));
   const selected = list.find((c) => c.id === values.customer_id) ?? null;
@@ -372,12 +379,12 @@ export function DeliveryForm({
                   {formatBahtExact(cutDay.perTon)}/ตัน
                 </strong>
               ) : (
-                "ยังไม่มีข้อมูล (ต้องมีค่าน้ำมันรถตัด + ตันที่ตัดของวันเดียวกัน)"
+                "ยังไม่มีค่าน้ำมันรถตัดของวันนี้"
               )}
               {cutDay?.perTon != null && (
                 <span className="text-slate-500">
                   {" "}
-                  (น้ำมัน {formatBahtExact(cutDay.fuel)} ÷ {cutDay.tons.toLocaleString("th-TH", { maximumFractionDigits: 3 })} ตัน)
+                  (น้ำมัน {formatBahtExact(cutDay.fuel)} ÷ ตันที่ส่งทั้งวัน {cutDay.tons.toLocaleString("th-TH", { maximumFractionDigits: 3 })} ตัน)
                 </span>
               )}
             </p>

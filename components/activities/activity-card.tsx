@@ -86,7 +86,7 @@ export function ActivityCard({
               <p className="inline-flex items-center gap-1 text-amber-800/80">
                 <Fuel className="size-3" aria-hidden /> ค่าตัดวันนั้น
               </p>
-              <p className="font-semibold text-amber-950 tabular-nums" title={cutCost ? `น้ำมันรถตัด ฿${fmt(cutCost.fuel)} ÷ ${fmt(cutCost.tons, 3)} ตัน` : undefined}>
+              <p className="font-semibold text-amber-950 tabular-nums" title={cutCost ? `น้ำมันรถตัด ฿${fmt(cutCost.fuel)} ÷ ${fmt(cutCost.tons, 3)} ตัน (${cutCost.tonSource === "delivery" ? "ตันที่ส่งลูกค้าทั้งวัน" : "ตันเก็บเกี่ยววันนั้น"})` : undefined}>
                 {cutCost?.perTon != null ? `฿${fmt(cutCost.perTon)}/ตัน` : "ยังไม่มีน้ำมันรถตัด"}
               </p>
             </div>

@@ -158,8 +158,10 @@ export function ActivityForm({
     const day = cutCosts[values.actual_date];
     const initialTons =
       initial.actual_date === values.actual_date ? initial.plots.reduce((s, p) => s + (num(p.tons) ?? 0), 0) : 0;
-    const dayTons = Math.max(0, (day?.tons ?? 0) - initialTons) + totals.tons;
-    return { fuel: day?.fuel ?? 0, tons: dayTons, perTon: cutCostOf(day?.fuel ?? 0, dayTons) };
+    // ตันที่ส่งลูกค้าวันนั้นมาก่อน · ถ้าไม่มีการส่ง ใช้ตันเก็บเกี่ยวของวันนั้น (รวมกิจกรรมนี้)
+    const fromDelivery = day?.tonSource === "delivery";
+    const dayTons = fromDelivery ? day.tons : Math.max(0, (day?.tons ?? 0) - initialTons) + totals.tons;
+    return { fuel: day?.fuel ?? 0, tons: dayTons, fromDelivery, perTon: cutCostOf(day?.fuel ?? 0, dayTons) };
   }, [isHarvest, values.actual_date, cutCosts, initial, totals.tons]);
 
   useEffect(() => () => {
@@ -431,7 +433,8 @@ export function ActivityForm({
             ค่าตัดวันนี้:{" "}
             {cutCost.perTon !== null ? (
               <>
-                <strong className="text-sm">฿{fmt(cutCost.perTon)}/ตัน</strong> (น้ำมันรถตัด ฿{fmt(cutCost.fuel)} ÷ {fmt(cutCost.tons, 3)} ตัน ทุกแปลงในวันนั้น)
+                <strong className="text-sm">฿{fmt(cutCost.perTon)}/ตัน</strong> (น้ำมันรถตัด ฿{fmt(cutCost.fuel)} ÷ {fmt(cutCost.tons, 3)} ตัน{" "}
+                {cutCost.fromDelivery ? "ที่ส่งลูกค้าทั้งวัน" : "เก็บเกี่ยวทุกแปลงในวันนั้น"})
               </>
             ) : cutCost.fuel > 0 ? (
               <>น้ำมันรถตัด ฿{fmt(cutCost.fuel)} · ใส่ตันเพื่อคำนวณ บาท/ตัน</>

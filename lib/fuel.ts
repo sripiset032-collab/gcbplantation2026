@@ -13,7 +13,15 @@ export const DEFAULT_CUTTER = "รถตัด";
 export interface FuelAllocation {
   machine: string;
   amount: number;
+  /** หมายเหตุว่าใช้ทำอะไร เช่น แทรคเตอร์ "ทอยหญ้าขึ้นรถสิบล้อ" (step 20c) */
+  note?: string;
 }
+
+/** เครื่องที่นับเป็นค่าลากด้วยแทรคเตอร์: ชื่อมีคำว่า แทรคเตอร์/แทรกเตอร์/tractor */
+export const isTractor = (name: string) => /แทร[คก]|tractor/i.test(name);
+
+/** ตัวเลือกหมายเหตุของแทรคเตอร์ (พิมพ์อย่างอื่นเองได้) */
+export const TRACTOR_PURPOSES = ["ทอยหญ้าขึ้นรถสิบล้อ", "ขนส่งไปหาลูกค้า"] as const;
 
 export interface FuelMachine {
   /** null when the step-19 SQL has not been run yet (built-in list) */
@@ -48,7 +56,14 @@ export function allocationTotal(list: FuelAllocation[] | null | undefined): numb
 export function parseAllocation(raw: unknown): FuelAllocation[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .map((x) => ({ machine: String((x as FuelAllocation)?.machine ?? "").trim(), amount: Number((x as FuelAllocation)?.amount) || 0 }))
+    .map((x) => {
+      const note = String((x as FuelAllocation)?.note ?? "").trim();
+      return {
+        machine: String((x as FuelAllocation)?.machine ?? "").trim(),
+        amount: Number((x as FuelAllocation)?.amount) || 0,
+        ...(note ? { note } : {}),
+      };
+    })
     .filter((a) => a.machine && a.amount > 0);
 }
 

@@ -87,7 +87,10 @@ export async function saveExpense(input: ExpenseInput): Promise<ActionResult> {
     fuel_allocation: fuel
       ? (input.fuel_allocation ?? [])
           .filter((a) => a.amount > 0)
-          .map((a) => ({ machine: a.machine.trim(), amount: round2(a.amount) }))
+          .map((a) => {
+            const note = (a.note ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
+            return { machine: a.machine.trim(), amount: round2(a.amount), ...(note ? { note } : {}) };
+          })
       : null,
   };
 

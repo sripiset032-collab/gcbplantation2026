@@ -12,6 +12,7 @@ import { CostCategoryChartLazy as CostCategoryChart } from "@/components/dashboa
 import { SubPlotChart } from "@/components/dashboard/sub-plot-chart";
 import { SubPlotTable } from "@/components/dashboard/sub-plot-table";
 import { ProductBreakdown } from "@/components/dashboard/product-breakdown";
+import { TonCostBreakdown } from "@/components/dashboard/ton-cost-breakdown";
 
 export const metadata: Metadata = { title: "ภาพรวม & ต้นทุน" };
 
@@ -81,6 +82,15 @@ export default async function DashboardPage({
       <Card title="ส่งมอบแยกตามสินค้า" description="น้ำหนักและยอดขายของหญ้าสดสับ หญ้าแห้ง และหญ้าหมัก">
         <Suspense fallback={<div className="h-32 animate-pulse rounded-xl bg-slate-100" aria-busy="true" />}>
           <ProductBreakdown plantId={selectedPlant?.id ?? null} />
+        </Suspense>
+      </Card>
+
+      <Card
+        title="ต้นทุนต่อตันตามวันที่ส่ง"
+        description="ค่าตัด · ค่าแทรคเตอร์ · ค่าขนส่งรถ 18 ล้อ หารด้วยตันที่ส่งลูกค้าในวันเดียวกัน"
+      >
+        <Suspense fallback={<div className="h-32 animate-pulse rounded-xl bg-slate-100" aria-busy="true" />}>
+          <TonCostBreakdown plantId={selectedPlant?.id ?? null} />
         </Suspense>
       </Card>
 

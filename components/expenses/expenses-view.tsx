@@ -589,6 +589,7 @@ function FuelDetails({ e, cutters, cutCosts }: { e: ExpenseItem; cutters: string
           {e.fuelAllocation.map((a) => (
             <li key={a.machine} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
               {a.machine} {formatBahtExact(a.amount)}
+              {a.note && <span className="text-slate-500"> · {a.note}</span>}
             </li>
           ))}
         </ul>
@@ -598,10 +599,10 @@ function FuelDetails({ e, cutters, cutCosts }: { e: ExpenseItem; cutters: string
           {day?.perTon != null ? (
             <>
               ค่าตัดวันนั้น <strong>{formatBahtExact(day.perTon)}/ตัน</strong> (น้ำมันรถตัดทั้งวัน {formatBahtExact(day.fuel)} ÷{" "}
-              {formatDecimal(day.tons, 3)} ตัน)
+              {formatDecimal(day.tons, 3)} ตัน{day.tonSource === "delivery" ? "ที่ส่งลูกค้า" : "เก็บเกี่ยว"})
             </>
           ) : (
-            <>ค่าตัด บาท/ตัน: ยังไม่มีตันที่ตัดในวันนี้ (บันทึกกิจกรรมเก็บเกี่ยวพร้อมตัน)</>
+            <>ค่าตัด บาท/ตัน: ยังไม่มีตันของวันนี้ (ไม่มีรายการขาย/เก็บเกี่ยววันเดียวกัน)</>
           )}
         </p>
       )}

@@ -9,7 +9,7 @@ import { compressImage, formatFileSize } from "@/lib/image-compression";
 import { uploadEvidence } from "@/lib/storage";
 import type { ExpenseFormOptions } from "@/lib/expenses";
 import { formatThaiShortDate } from "@/lib/format";
-import { FUEL_TYPES, isFuelCategory, round2 } from "@/lib/fuel";
+import { FUEL_TYPES, isFuelCategory, isTractor, round2, TRACTOR_PURPOSES } from "@/lib/fuel";
 
 export const OVERHEAD = "__overhead";
 
@@ -37,6 +37,9 @@ export function ExpenseForm({
   const [allocText, setAllocText] = useState<Record<string, string>>(() =>
     Object.fromEntries((initial.fuel_allocation ?? []).map((a) => [a.machine, String(a.amount)])),
   );
+  const [noteText, setNoteText] = useState<Record<string, string>>(() =>
+    Object.fromEntries((initial.fuel_allocation ?? []).filter((a) => a.note).map((a) => [a.machine, a.note ?? ""])),
+  );
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [compressing, setCompressing] = useState(false);
   const [phase, setPhase] = useState<"idle" | "uploading" | "saving">("idle");
@@ -59,7 +62,7 @@ export function ExpenseForm({
   const allocated = round2(machines.reduce((s, m) => s + parseMoney(allocText[m] ?? ""), 0));
   const remaining = round2(totalAmount - allocated);
 
-  // ค่าตัด บาท/ตัน (ขั้นที่ 20): น้ำมันรถตัดทั้งวัน (รวมรายการนี้) ÷ ตันที่ตัดทุกแปลงในวันนั้น
+  // ค่าตัด บาท/ตัน (ขั้นที่ 20): น้ำมันรถตัดทั้งวัน (รวมรายการนี้) ÷ ตันที่ส่งลูกค้าทั้งวัน (ไม่มีการส่ง = ตันเก็บเกี่ยว)
   const cutterHere = round2(options.cutters.reduce((s, m) => s + parseMoney(allocText[m] ?? ""), 0));
   const cutterBefore =
     initial.id && initial.expense_date === values.expense_date
@@ -116,7 +119,10 @@ export function ExpenseForm({
       }
     }
     const fuelAllocation = machines
-      .map((m) => ({ machine: m, amount: round2(parseMoney(allocText[m] ?? "")) }))
+      .map((m) => {
+        const note = (noteText[m] ?? "").trim();
+        return { machine: m, amount: round2(parseMoney(allocText[m] ?? "")), ...(note ? { note } : {}) };
+      })
       .filter((a) => a.amount > 0);
     startTransition(async () => {
       let receiptUrl = values.receipt_url;
@@ -311,7 +317,7 @@ export function ExpenseForm({
               {machines.map((m, i) => {
                 const val = parseMoney(allocText[m] ?? "");
                 return (
-                  <li key={m} className="flex items-center gap-2 px-3 py-2">
+                  <li key={m} className="flex flex-wrap items-center gap-2 px-3 py-2">
                     <label htmlFor={`fuel-m-${i}`} className="min-w-0 flex-1 text-sm text-slate-800">
                       {m}
                       {val > 0 && fuelPrice > 0 && (
@@ -336,6 +342,33 @@ export function ExpenseForm({
                       className={`${inputClass} w-32 shrink-0 text-right tabular-nums sm:w-40`}
                       placeholder="0.00"
                     />
+                    {val > 0 && (
+                      <div className="basis-full space-y-1.5 pb-1">
+                        {isTractor(m) && (
+                          <div className="flex flex-wrap gap-1.5" role="group" aria-label={`ใช้ ${m} ทำอะไร`}>
+                            {TRACTOR_PURPOSES.map((p) => (
+                              <button
+                                key={p}
+                                type="button"
+                                aria-pressed={noteText[m] === p}
+                                onClick={() => setNoteText((n) => ({ ...n, [m]: n[m] === p ? "" : p }))}
+                                className={`rounded-full px-2.5 py-1 text-xs ring-1 ring-inset ${noteText[m] === p ? "bg-sky-700 text-white ring-sky-700" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50"}`}
+                              >
+                                {p}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <input
+                          aria-label={`หมายเหตุ ${m}`}
+                          value={noteText[m] ?? ""}
+                          maxLength={100}
+                          onChange={(e) => setNoteText((n) => ({ ...n, [m]: e.target.value }))}
+                          className={`${inputClass} py-1.5 text-xs`}
+                          placeholder={isTractor(m) ? "หมายเหตุ: ใช้แทรคเตอร์ทำอะไร (เลือกด้านบน หรือพิมพ์เอง)" : "หมายเหตุ (ไม่บังคับ) เช่น ใช้ทำอะไร"}
+                        />
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -373,12 +406,13 @@ export function ExpenseForm({
                   <p className="text-slate-800">
                     <strong className="text-lg text-amber-800 tabular-nums">฿{formatMoney(cutFuelDay / cutTonsDay)}/ตัน</strong>
                     <span className="block text-xs text-slate-500">
-                      น้ำมันรถตัดทั้งวัน {formatMoney(cutFuelDay)} บาท ÷ ตันที่ตัดได้ทุกแปลงวันนั้น {formatDecimal(cutTonsDay, 3)} ตัน
+                      น้ำมันรถตัดทั้งวัน {formatMoney(cutFuelDay)} บาท ÷{" "}
+                      {cutDay?.tonSource === "delivery" ? "ตันที่ส่งลูกค้าทั้งวัน" : "ตันเก็บเกี่ยวทั้งวัน"} {formatDecimal(cutTonsDay, 3)} ตัน
                     </span>
                   </p>
                 ) : (
                   <p className="text-xs text-slate-600">
-                    ยังไม่มีตันที่ตัดของวันนี้ ระบบจะคำนวณให้เองเมื่อบันทึกกิจกรรม “เก็บเกี่ยว” พร้อมจำนวนตันของวันเดียวกัน
+                    ยังไม่มีตันของวันนี้ ระบบจะคำนวณให้เองเมื่อมีรายการขาย (หรือกิจกรรมเก็บเกี่ยวพร้อมตัน) ของวันเดียวกัน
                   </p>
                 )}
               </div>
