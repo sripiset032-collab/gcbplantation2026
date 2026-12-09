@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import clsx from "clsx";
+import { PlotLink } from "@/components/plots/plot-link";
 import { CalendarDays, CircleCheck, ListChecks, Repeat, Scissors, Search, Sprout } from "lucide-react";
 import { Button, inputClass } from "@/components/ui/form";
 import { Modal } from "@/components/ui/modal";
@@ -333,7 +334,10 @@ export function TasksView({
                       ตัดล่าสุด {formatThaiShortDate(timelineCycle.start)} ({daysBetween(timelineCycle.start, today)} วันหลังตัด) ·{" "}
                     </span>
                   )}
-                  {rai(timelinePlot.areaRai)} ไร่
+                  {rai(timelinePlot.areaRai)} ไร่ ·{" "}
+                  <PlotLink id={timelinePlot.id} name={timelinePlot.name}>
+                    ดูรายละเอียดแปลง {timelinePlot.name}
+                  </PlotLink>
                 </p>
                 {timeline.length === 0 ? (
                   <p className="mt-3 text-sm text-slate-500">

@@ -4,10 +4,17 @@ import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { plotHref } from "@/lib/plot-links";
 import clsx from "clsx";
 import {
+  CloudDownload,
   Crosshair,
   Eraser,
+  Flag,
+  Leaf,
+  Navigation,
+  Ruler,
   Info,
   LocateFixed,
   MapPin,
@@ -23,6 +30,27 @@ import { Button, FormError, inputClass } from "@/components/ui/form";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { clearSubPlotBoundary, saveSubPlotBoundary } from "@/app/(app)/map/actions";
 import {
+  addHeightPoint,
+  deleteHeightPoint,
+  deleteSurvey,
+  getPlotSurveys,
+  startSurvey,
+  type HeightSurvey,
+} from "@/app/(app)/map/survey-actions";
+import {
+  GROWTH_CLASSES,
+  GROWTH_COLOR,
+  GROWTH_RGB,
+  HEIGHT_LABEL,
+  NDVI_LABEL,
+  emptyBreakdown,
+  heightClass,
+  interpolateHeights,
+  metresPerDegree,
+  type ClassBreakdown,
+} from "@/lib/growth";
+import { GrowthBreakdown, GrowthLegend, MiniBar } from "@/components/map/growth-ui";
+import {
   PLOT_STATUS,
   formatRai,
   formatRaiNganWa,
@@ -36,7 +64,7 @@ import {
   type PlotStatus,
 } from "@/lib/geo";
 import { formatThaiShortDate } from "@/lib/format";
-import type { MapPlot, MapWorkspaceProps } from "@/components/map/types";
+import type { MapPlot, MapWorkspaceProps, NdviSceneMeta } from "@/components/map/types";
 
 // Free satellite imagery from Esri (no API key). Labels are an optional overlay.
 const ESRI_IMAGERY = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
@@ -51,7 +79,39 @@ const DEFAULT_ZOOM = 10;
 const LABEL_MIN_ZOOM = 15;
 const VIEW_KEY = "gcb-map-view";
 
-type Mode = "view" | "draw";
+type Mode = "view" | "draw" | "survey";
+type Layer = "status" | "ndvi" | "height";
+
+interface NdviTileData {
+  bbox: [number, number, number, number];
+  width: number;
+  height: number;
+  png: string;
+}
+interface NdviStatRow {
+  sub_plot_id: string;
+  mean_ndvi: number | string | null;
+  good_rai: number | string;
+  medium_rai: number | string;
+  low_rai: number | string;
+  bare_rai: number | string;
+  other_rai: number | string;
+}
+interface SceneData {
+  tiles: NdviTileData[];
+  stats: NdviStatRow[];
+}
+interface PlotNdvi {
+  date: string;
+  meanNdvi: number | null;
+  rai: ClassBreakdown;
+}
+
+const LAYERS: { id: Layer; label: string; short: string }[] = [
+  { id: "status", label: "สถานะแปลง", short: "สถานะ" },
+  { id: "ndvi", label: "ความเขียว (ดาวเทียม)", short: "NDVI" },
+  { id: "height", label: "ความสูงต้น (วัดจริง)", short: "ความสูง" },
+];
 type Filter = "all" | "drawn" | "missing";
 
 const toLatLng = ([lng, lat]: LngLat): L.LatLngTuple => [lat, lng];
@@ -76,7 +136,20 @@ function readSavedView(): { lat: number; lng: number; zoom: number } | null {
   }
 }
 
-export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, ready, today }: MapWorkspaceProps) {
+export default function MapWorkspace({
+  plots: serverPlots,
+  scopeName,
+  canEdit,
+  ready,
+  today,
+  growthReady,
+  ndviConfigured,
+  ndviScenes,
+  ndviPlants,
+  surveySummary,
+  writablePlantIds,
+  focusId = null,
+}: MapWorkspaceProps) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
 
@@ -100,6 +173,23 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
   const [confirmClear, setConfirmClear] = useState(false);
   const [myLocation, setMyLocation] = useState<LngLat | null>(null);
 
+  // --- growth layers (step 22) ---
+  const [layer, setLayer] = useState<Layer>("status");
+  const [ndviPick, setNdviPick] = useState<string>("latest");
+  const [sceneCache, setSceneCache] = useState<Record<string, SceneData>>({});
+  const [ndviBusy, setNdviBusy] = useState<string | null>(null);
+  const [ndviVersion, setNdviVersion] = useState(0);
+  const [surveys, setSurveys] = useState<HeightSurvey[] | null>(null);
+  const [surveysFor, setSurveysFor] = useState<string | null>(null);
+  const [shownSurveyId, setShownSurveyId] = useState<string | null>(null);
+  const [recordingId, setRecordingId] = useState<string | null>(null);
+  const [gps, setGps] = useState<{ lng: number; lat: number; acc: number } | null>(null);
+  const [pinMode, setPinMode] = useState(false);
+  const [pin, setPin] = useState<LngLat | null>(null);
+  const [heightInput, setHeightInput] = useState("");
+  const [newSurvey, setNewSurvey] = useState<{ date: string; note: string } | null>(null);
+  const [confirmDeleteSurvey, setConfirmDeleteSurvey] = useState<HeightSurvey | null>(null);
+
   const selected = plots.find((p) => p.id === selectedId) ?? null;
 
   // --- Leaflet objects (created once) ---
@@ -108,10 +198,15 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
   const plotLayerRef = useRef<L.FeatureGroup | null>(null);
   const draftLayerRef = useRef<L.LayerGroup | null>(null);
   const gpsLayerRef = useRef<L.LayerGroup | null>(null);
+  const growthLayerRef = useRef<L.LayerGroup | null>(null);
+  const surveyLayerRef = useRef<L.LayerGroup | null>(null);
+  const followedGps = useRef(false);
   const polysRef = useRef(new Map<string, L.Polygon>());
 
   // Refs so Leaflet event handlers always see the latest React state.
   const modeRef = useRef(mode);
+  const pinModeRef = useRef(pinMode);
+  pinModeRef.current = pinMode;
   const draftRef = useRef(draft);
   const activeRef = useRef(activeVertex);
   modeRef.current = mode;
@@ -141,12 +236,17 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
       .addTo(map);
     L.control.scale({ metric: true, imperial: false, position: "bottomright" }).addTo(map);
 
+    // Growth images sit under the plot outlines so plots stay clickable.
+    map.createPane("growth").style.zIndex = "350";
+    growthLayerRef.current = L.layerGroup().addTo(map);
     plotLayerRef.current = L.featureGroup().addTo(map);
+    surveyLayerRef.current = L.layerGroup().addTo(map);
     draftLayerRef.current = L.layerGroup().addTo(map);
     gpsLayerRef.current = L.layerGroup().addTo(map);
 
     map.on("click", (e: L.LeafletMouseEvent) => {
       if (modeRef.current === "draw") addPoint([e.latlng.lng, e.latlng.lat]);
+      else if (modeRef.current === "survey" && pinModeRef.current) setPin([e.latlng.lng, e.latlng.lat]);
     });
 
     const syncLabels = () => {
@@ -175,31 +275,43 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
 
   // --- Draw saved boundaries, coloured by status ---
   useEffect(() => {
-    const layer = plotLayerRef.current;
-    if (!layer) return;
-    layer.clearLayers();
+    const plotLayer = plotLayerRef.current;
+    if (!plotLayer) return;
+    plotLayer.clearLayers();
     polysRef.current.clear();
     for (const p of plots) {
       if (!p.boundary) continue;
       if (mode === "draw" && p.id === selectedId) continue; // shown as the editable draft instead
       const { color } = PLOT_STATUS[plotStatus(p.plantingDate, p.lastCutDate, today).status];
       const isSel = p.id === selectedId;
+      const growth = layer !== "status" || mode === "survey";
       const poly = L.polygon(openRing(p.boundary).map(toLatLng), {
-        color: isSel ? "#ffffff" : color,
-        weight: isSel ? 4 : 2,
+        color: growth ? (isSel ? "#22d3ee" : "#ffffff") : isSel ? "#ffffff" : color,
+        weight: isSel ? 4 : growth ? 1.5 : 2,
         fillColor: color,
-        fillOpacity: isSel ? 0.45 : 0.28,
+        fillOpacity: growth ? 0 : isSel ? 0.45 : 0.28,
       });
       poly.bindTooltip(p.name, { permanent: true, direction: "center", className: "gcb-plot-label" });
       poly.on("click", (e) => {
-        if (modeRef.current === "draw") return; // let the click add a point
+        if (modeRef.current !== "view") return; // let the click add a point / drop a pin
         L.DomEvent.stopPropagation(e);
         setSelectedId(p.id);
       });
-      poly.addTo(layer);
+      poly.addTo(plotLayer);
       polysRef.current.set(p.id, poly);
     }
-  }, [plots, selectedId, mode, today]);
+  }, [plots, selectedId, mode, today, layer]);
+
+  // Step 23: opened from a plot page (?focus=<id>) → select that plot and zoom to it once.
+  const focusedOnce = useRef(false);
+  useEffect(() => {
+    if (focusedOnce.current || !focusId) return;
+    if (!plots.some((p) => p.id === focusId)) return;
+    focusedOnce.current = true;
+    setSelectedId(focusId);
+    const poly = polysRef.current.get(focusId);
+    if (poly && mapRef.current) mapRef.current.fitBounds(poly.getBounds(), { padding: [40, 40], maxZoom: 18 });
+  }, [focusId, plots]);
 
   // --- Zoom to all drawn plots when the page opens or the Source filter changes ---
   const fittedScope = useRef<string | null>(null);
@@ -262,6 +374,334 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
     }
   }, [draft, activeVertex, mode]);
 
+  // =====================================================================
+  // Growth layer 1: satellite NDVI (stored scenes, fetched on demand)
+  // =====================================================================
+  const ndviDates = useMemo(() => [...new Set(ndviScenes.map((s) => s.date))].sort().reverse(), [ndviScenes]);
+  const visibleScenes = useMemo(() => {
+    const byPlant = new Map<string, NdviSceneMeta>();
+    for (const s of [...ndviScenes].sort((a, b) => (a.date < b.date ? 1 : -1))) {
+      if (ndviPick === "latest") {
+        if (!byPlant.has(s.plantId)) byPlant.set(s.plantId, s);
+      } else if (s.date === ndviPick) byPlant.set(s.plantId, s);
+    }
+    return [...byPlant.values()];
+  }, [ndviScenes, ndviPick]);
+
+  useEffect(() => {
+    if (layer !== "ndvi") return;
+    const missing = visibleScenes.filter((s) => !sceneCache[s.id]);
+    if (!missing.length) return;
+    let cancelled = false;
+    Promise.all(
+      missing.map(async (s) => {
+        const res = await fetch(`/api/ndvi/scene?id=${s.id}&v=${ndviVersion}`);
+        const json = await res.json();
+        if (!json.ok) throw new Error(json.error);
+        return [s.id, { tiles: json.scene.tiles ?? [], stats: json.stats ?? [] }] as const;
+      }),
+    )
+      .then((rows) => {
+        if (!cancelled) setSceneCache((c) => ({ ...c, ...Object.fromEntries(rows) }));
+      })
+      .catch((e) => !cancelled && setError(`โหลดภาพ NDVI ไม่สำเร็จ: ${e.message}`));
+    return () => {
+      cancelled = true;
+    };
+  }, [layer, visibleScenes, sceneCache, ndviVersion]);
+
+  const ndviByPlot = useMemo(() => {
+    const m = new Map<string, PlotNdvi>();
+    for (const s of visibleScenes) {
+      for (const r of sceneCache[s.id]?.stats ?? []) {
+        m.set(r.sub_plot_id, {
+          date: s.date,
+          meanNdvi: r.mean_ndvi == null ? null : Number(r.mean_ndvi),
+          rai: {
+            good: Number(r.good_rai),
+            medium: Number(r.medium_rai),
+            low: Number(r.low_rai),
+            bare: Number(r.bare_rai),
+            other: Number(r.other_rai),
+          },
+        });
+      }
+    }
+    return m;
+  }, [visibleScenes, sceneCache]);
+
+  const scopeNdvi = useMemo(() => {
+    const b = emptyBreakdown();
+    for (const p of plots) {
+      const n = ndviByPlot.get(p.id);
+      if (n) for (const c of GROWTH_CLASSES) b[c] += n.rai[c];
+    }
+    return b;
+  }, [plots, ndviByPlot]);
+
+  // =====================================================================
+  // Growth layer 2: field height surveys of the selected plot
+  // =====================================================================
+  const loadSurveys = useCallback(async (subPlotId: string, keepShown?: string | null) => {
+    const res = await getPlotSurveys(subPlotId);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setSurveys(res.surveys);
+    setSurveysFor(subPlotId);
+    setShownSurveyId(keepShown ?? res.surveys[0]?.id ?? null);
+  }, []);
+
+  useEffect(() => {
+    if (layer !== "height" || !selectedId || surveysFor === selectedId || !growthReady) return;
+    setSurveys(null);
+    void loadSurveys(selectedId);
+  }, [layer, selectedId, surveysFor, loadSurveys, growthReady]);
+
+  const plotSurveys = useMemo(
+    () => (surveysFor === selectedId && surveys ? surveys : []),
+    [surveys, surveysFor, selectedId],
+  );
+  const shownSurvey =
+    plotSurveys.find((s) => s.id === (mode === "survey" ? recordingId : shownSurveyId)) ?? null;
+  const plotArea = selected ? (selected.boundaryAreaRai ?? selected.areaRai) : 0;
+
+  const grid = useMemo(
+    () =>
+      selected?.boundary && shownSurvey?.points.length
+        ? interpolateHeights(selected.boundary, shownSurvey.points, plotArea)
+        : null,
+    [selected?.boundary, shownSurvey, plotArea],
+  );
+
+  const roundSummaries = useMemo(
+    () =>
+      selected?.boundary
+        ? plotSurveys.map((s) => ({
+            survey: s,
+            grid: s.points.length ? interpolateHeights(selected.boundary!, s.points, plotArea) : null,
+          }))
+        : [],
+    [plotSurveys, selected?.boundary, plotArea],
+  );
+
+  // Draw the active growth layer (NDVI tiles or the interpolated height grid + sample points).
+  useEffect(() => {
+    const g = growthLayerRef.current;
+    const sv = surveyLayerRef.current;
+    if (!g || !sv) return;
+    g.clearLayers();
+    sv.clearLayers();
+
+    if (layer === "ndvi") {
+      for (const s of visibleScenes) {
+        for (const t of sceneCache[s.id]?.tiles ?? []) {
+          const [w, so, e, n] = t.bbox;
+          L.imageOverlay(`data:image/png;base64,${t.png}`, [[so, w], [n, e]], {
+            pane: "growth",
+            className: "gcb-pixelated",
+            opacity: 0.9,
+          }).addTo(g);
+        }
+      }
+      return;
+    }
+
+    if (layer !== "height" && mode !== "survey") return;
+    if (grid) {
+      const canvas = document.createElement("canvas");
+      canvas.width = grid.cols;
+      canvas.height = grid.rows;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const img = ctx.createImageData(grid.cols, grid.rows);
+        grid.cells.forEach((k, i) => {
+          if (k < 0) return;
+          const [r, gg, b] = GROWTH_RGB[GROWTH_CLASSES[k]];
+          img.data.set([r, gg, b, 235], i * 4);
+        });
+        ctx.putImageData(img, 0, 0);
+        const [w, so, e, n] = grid.bbox;
+        L.imageOverlay(canvas.toDataURL(), [[so, w], [n, e]], { pane: "growth", className: "gcb-pixelated" }).addTo(g);
+      }
+    }
+    for (const p of shownSurvey?.points ?? []) {
+      L.circleMarker([p.lat, p.lng], {
+        radius: 6,
+        color: "#0f172a",
+        weight: 1.5,
+        fillColor: GROWTH_COLOR[heightClass(p.heightM)],
+        fillOpacity: 1,
+        bubblingMouseEvents: true,
+      })
+        .bindTooltip(`${p.heightM.toFixed(2)} ม.${p.source === "pin" ? " (ปักหมุด)" : ""}`, { direction: "top" })
+        .addTo(sv);
+    }
+    if (mode === "survey" && pin) {
+      L.circleMarker([pin[1], pin[0]], { radius: 9, color: "#fff", weight: 3, fillColor: "#a855f7", fillOpacity: 1 })
+        .bindTooltip("จุดที่ปักหมุด", { permanent: true, direction: "top" })
+        .addTo(sv);
+    }
+  }, [layer, mode, visibleScenes, sceneCache, grid, shownSurvey, pin]);
+
+  // Live GPS while recording a survey.
+  useEffect(() => {
+    if (mode !== "survey") return;
+    if (!("geolocation" in navigator)) {
+      setError("อุปกรณ์นี้ไม่รองรับ GPS ใช้โหมดปักหมุดเองแทน");
+      return;
+    }
+    followedGps.current = false;
+    const id = navigator.geolocation.watchPosition(
+      (pos) => setGps({ lng: pos.coords.longitude, lat: pos.coords.latitude, acc: pos.coords.accuracy }),
+      () => setError("ยังหาตำแหน่ง GPS ไม่ได้ กรุณาอนุญาตให้เว็บใช้ตำแหน่ง หรือใช้โหมดปักหมุดเอง"),
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 },
+    );
+    return () => navigator.geolocation.clearWatch(id);
+  }, [mode]);
+
+  useEffect(() => {
+    const layerGps = gpsLayerRef.current;
+    if (!layerGps || mode !== "survey" || !gps) return;
+    layerGps.clearLayers();
+    L.circle([gps.lat, gps.lng], { radius: gps.acc, color: "#2563eb", weight: 1, fillOpacity: 0.08, interactive: false }).addTo(layerGps);
+    L.circleMarker([gps.lat, gps.lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#2563eb", fillOpacity: 1, interactive: false }).addTo(layerGps);
+    if (!followedGps.current && mapRef.current) {
+      followedGps.current = true;
+      mapRef.current.setView([gps.lat, gps.lng], Math.max(mapRef.current.getZoom(), 18));
+    }
+  }, [gps, mode]);
+
+  const recordLoc = useMemo<LngLat | null>(
+    () => (pinMode ? pin : gps ? [gps.lng, gps.lat] : null),
+    [pinMode, pin, gps],
+  );
+  const lastPoint = shownSurvey?.points[shownSurvey.points.length - 1] ?? null;
+  const distFromLast = useMemo(() => {
+    if (!recordLoc || !lastPoint) return null;
+    const { mx, my } = metresPerDegree(recordLoc[1]);
+    return Math.hypot((recordLoc[0] - lastPoint.lng) * mx, (recordLoc[1] - lastPoint.lat) * my);
+  }, [recordLoc, lastPoint]);
+  const locInside =
+    recordLoc && selected?.boundary ? pointInRing(recordLoc, openRing(selected.boundary)) : null;
+
+  const canSurvey = !!selected && writablePlantIds.includes(selected.plantId) && !!selected.boundary && growthReady;
+
+  function beginSurvey() {
+    if (!selected || !newSurvey) return;
+    const id = selected.id;
+    setError(null);
+    startTransition(async () => {
+      const res = await startSurvey({ subPlotId: id, surveyDate: newSurvey.date, note: newSurvey.note });
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      await loadSurveys(id, res.id);
+      setNewSurvey(null);
+      setRecordingId(res.id);
+      setPin(null);
+      setPinMode(false);
+      setHeightInput("");
+      setMode("survey");
+    });
+  }
+
+  function recordPoint() {
+    if (!recordingId || !recordLoc) return;
+    const h = Number(heightInput.replace(",", "."));
+    if (!heightInput.trim() || !Number.isFinite(h) || h < 0 || h > 8) {
+      setError("กรุณาใส่ความสูงเป็นเมตร (0–8) เช่น 1.6");
+      return;
+    }
+    const surveyId = recordingId;
+    const loc = recordLoc;
+    const source = pinMode ? "pin" : "gps";
+    const accuracyM = pinMode ? null : (gps?.acc ?? null);
+    setError(null);
+    startTransition(async () => {
+      const res = await addHeightPoint({ surveyId, lng: loc[0], lat: loc[1], heightM: h, accuracyM, source });
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setSurveys((list) =>
+        (list ?? []).map((s) =>
+          s.id === surveyId
+            ? {
+                ...s,
+                points: [
+                  ...s.points,
+                  { id: res.id, lng: loc[0], lat: loc[1], heightM: h, accuracyM, source, createdAt: res.createdAt },
+                ],
+              }
+            : s,
+        ),
+      );
+      setHeightInput("");
+      setPin(null);
+    });
+  }
+
+  function undoPoint() {
+    if (!lastPoint || !recordingId) return;
+    const surveyId = recordingId;
+    const pid = lastPoint.id;
+    startTransition(async () => {
+      const res = await deleteHeightPoint(pid);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setSurveys((list) =>
+        (list ?? []).map((s) => (s.id === surveyId ? { ...s, points: s.points.filter((p) => p.id !== pid) } : s)),
+      );
+    });
+  }
+
+  function finishSurvey() {
+    setShownSurveyId(recordingId);
+    setRecordingId(null);
+    setMode("view");
+    setPin(null);
+    setPinMode(false);
+    gpsLayerRef.current?.clearLayers();
+    setNotice(`บันทึกรอบสำรวจแล้ว ${shownSurvey?.points.length ?? 0} จุด`);
+    router.refresh();
+  }
+
+  async function refreshNdvi() {
+    const msgs: string[] = [];
+    setError(null);
+    setNotice(null);
+    for (const p of ndviPlants) {
+      setNdviBusy(`กำลังดึงภาพดาวเทียม ${p.name}… (อาจใช้เวลาถึง 1 นาที)`);
+      try {
+        const res = await fetch("/api/ndvi/refresh", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plantId: p.id }),
+        });
+        const json = await res.json().catch(() => ({ ok: false, error: `ผิดพลาด (${res.status})` }));
+        if (!json.ok) msgs.push(`${p.name}: ${json.error}`);
+        else if (json.skipped) msgs.push(`${p.name}: ${json.message}`);
+        else
+          msgs.push(
+            `${p.name}: ได้ภาพวันที่ ${formatThaiShortDate(json.date)} (ไม่มีเมฆ ${Math.round(json.validRatio * 100)}%)`,
+          );
+      } catch (e) {
+        msgs.push(`${p.name}: ${e instanceof Error ? e.message : "ผิดพลาด"}`);
+      }
+    }
+    setNdviBusy(null);
+    setSceneCache({});
+    setNdviVersion((v) => v + 1);
+    setNdviPick("latest");
+    setNotice(msgs.join(" · "));
+    router.refresh();
+  }
+
   // --- Derived numbers ---
   const draftArea = draft.length >= 3 ? polygonAreaRai(toPolygon(draft)) : 0;
   const drawnCount = plots.filter((p) => p.boundary).length;
@@ -289,7 +729,7 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
   }
 
   function select(id: string) {
-    if (mode === "draw") return;
+    if (mode !== "view") return;
     setSelectedId(id);
     setError(null);
     setNotice(null);
@@ -438,11 +878,86 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
         <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="space-y-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0 space-y-3">
           {/* Selected plot / drawing toolbar */}
           <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-            {mode === "draw" && selected ? (
+            {mode === "survey" && selected ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-slate-700">
+                    กำลังวัดความสูง <b>{selected.name}</b> · {shownSurvey?.points.length ?? 0} จุด
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {pinMode
+                      ? pin
+                        ? "ปักหมุดแล้ว"
+                        : "แตะบนแผนที่เพื่อปักหมุด"
+                      : gps
+                        ? `GPS แม่นยำ ±${Math.round(gps.acc)} ม.`
+                        : "กำลังหา GPS…"}
+                    {distFromLast !== null && ` · ห่างจุดล่าสุด ${Math.round(distFromLast)} ม.`}
+                  </p>
+                </div>
+                {!pinMode && gps && gps.acc > 15 && (
+                  <p className="rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+                    GPS ยังไม่แม่น (±{Math.round(gps.acc)} ม.) รอสักครู่ หรือออกไปที่โล่ง
+                  </p>
+                )}
+                {locInside === false && (
+                  <p className="rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800">ตำแหน่งนี้อยู่นอกขอบแปลง</p>
+                )}
+                <div className="flex items-stretch gap-2">
+                  <label className="relative flex-1">
+                    <span className="sr-only">ความสูง (เมตร)</span>
+                    <input
+                      inputMode="decimal"
+                      value={heightInput}
+                      onChange={(e) => setHeightInput(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && recordPoint()}
+                      placeholder="ความสูง เช่น 1.60"
+                      className={clsx(inputClass, "h-12 pr-10 text-lg")}
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                      ม.
+                    </span>
+                  </label>
+                  <Button onClick={recordPoint} pending={pending} disabled={!recordLoc} className="h-12 px-5">
+                    <Flag className="size-4" aria-hidden />
+                    บันทึกจุด
+                  </Button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant={pinMode ? "primary" : "secondary"}
+                    onClick={() => {
+                      setPinMode(!pinMode);
+                      setPin(null);
+                    }}
+                  >
+                    <MapPin className="size-4" aria-hidden />
+                    {pinMode ? "กำลังใช้ปักหมุดเอง" : "ปักหมุดเอง"}
+                  </Button>
+                  {!pinMode && gps && (
+                    <Button variant="secondary" onClick={() => mapRef.current?.setView([gps.lat, gps.lng], 18)}>
+                      <Navigation className="size-4" aria-hidden />
+                      ไปที่ฉัน
+                    </Button>
+                  )}
+                  <Button variant="secondary" onClick={undoPoint} disabled={!lastPoint || pending}>
+                    <Undo2 className="size-4" aria-hidden />
+                    ลบจุดล่าสุด
+                  </Button>
+                  <Button variant="secondary" onClick={finishSurvey} className="ml-auto">
+                    <Save className="size-4" aria-hidden />
+                    เสร็จสิ้น
+                  </Button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  เดินวัดทุก 20–30 ม. ให้ทั่วแปลง (ประมาณ 20–40 จุด) ทุกจุดบันทึกทันที ปิดหน้านี้กลางคันได้ ข้อมูลไม่หาย
+                </p>
+              </div>
+            ) : mode === "draw" && selected ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm text-slate-700">
@@ -521,6 +1036,13 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
                   )}
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-2">
+                  <Link
+                    href={plotHref(selected.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:border-emerald-400 hover:text-emerald-800"
+                  >
+                    <Info className="size-4" aria-hidden />
+                    รายละเอียดแปลง
+                  </Link>
                   {selected.boundary && (
                     <Button variant="secondary" onClick={() => zoomTo(selected.id)} title="ซูมไปที่แปลง">
                       <Crosshair className="size-4" aria-hidden />
@@ -562,6 +1084,56 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
             )}
           </div>
 
+          {/* Layer switch */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm">
+              {LAYERS.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  onClick={() => setLayer(l.id)}
+                  disabled={mode !== "view"}
+                  className={clsx(
+                    "rounded-md px-3 py-1.5 text-sm font-medium transition disabled:opacity-60",
+                    layer === l.id ? "bg-emerald-700 text-white" : "text-slate-600 hover:bg-slate-100",
+                  )}
+                >
+                  <span className="sm:hidden">{l.short}</span>
+                  <span className="hidden sm:inline">{l.label}</span>
+                </button>
+              ))}
+            </div>
+            {layer === "ndvi" && ndviDates.length > 0 && (
+              <select
+                value={ndviPick}
+                onChange={(e) => setNdviPick(e.target.value)}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 shadow-sm outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
+                aria-label="วันที่ของภาพ"
+              >
+                <option value="latest">ภาพล่าสุด</option>
+                {ndviDates.map((d) => (
+                  <option key={d} value={d}>
+                    ภาพวันที่ {formatThaiShortDate(d)}
+                  </option>
+                ))}
+              </select>
+            )}
+            {layer === "ndvi" && canEdit && growthReady && (
+              <Button
+                variant="secondary"
+                onClick={refreshNdvi}
+                pending={!!ndviBusy}
+                disabled={!ndviConfigured || !ndviPlants.length}
+                title={!ndviConfigured ? "ยังไม่ได้ตั้งค่าบัญชี Copernicus" : "ดึงภาพดาวเทียมล่าสุด"}
+                className="py-1.5"
+              >
+                <CloudDownload className="size-4" aria-hidden />
+                ดึงภาพล่าสุด
+              </Button>
+            )}
+          </div>
+          {ndviBusy && <p className="text-sm text-slate-600">{ndviBusy}</p>}
+
           {/* Map */}
           <div className="relative isolate z-0 overflow-hidden rounded-2xl border border-slate-200 shadow-sm">
             <div
@@ -578,14 +1150,223 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
               <Maximize2 className="size-4" aria-hidden />
             </button>
             <div className="pointer-events-none absolute bottom-7 left-2 z-[1000] flex max-w-[calc(100%-120px)] flex-wrap gap-x-3 gap-y-1 rounded-lg bg-white/90 px-2.5 py-1.5 text-[11px] text-slate-700 shadow">
-              {(Object.keys(PLOT_STATUS) as PlotStatus[]).map((s) => (
-                <span key={s} className="flex items-center gap-1" title={PLOT_STATUS[s].hint}>
-                  <StatusDot status={s} />
-                  {PLOT_STATUS[s].label}
-                </span>
-              ))}
+              {layer === "ndvi" ? (
+                <GrowthLegend labels={NDVI_LABEL} />
+              ) : layer === "height" || mode === "survey" ? (
+                <GrowthLegend labels={HEIGHT_LABEL} />
+              ) : (
+                (Object.keys(PLOT_STATUS) as PlotStatus[]).map((s) => (
+                  <span key={s} className="flex items-center gap-1" title={PLOT_STATUS[s].hint}>
+                    <StatusDot status={s} />
+                    {PLOT_STATUS[s].label}
+                  </span>
+                ))
+              )}
             </div>
           </div>
+
+          {/* Growth details */}
+          {layer === "ndvi" && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h2 className="flex items-center gap-2 font-semibold text-slate-900">
+                <Leaf className="size-4 text-emerald-700" aria-hidden />
+                ความเขียวจากดาวเทียม (NDVI) · {selected ? selected.name : scopeName}
+              </h2>
+              {!growthReady ? (
+                <p className="mt-2 text-sm text-amber-800">ยังไม่ได้รันไฟล์ SQL ของ step 22 (step22-growth.sql) ใน Supabase</p>
+              ) : !ndviScenes.length ? (
+                <p className="mt-2 text-sm text-slate-600">
+                  {!ndviConfigured
+                    ? "ยังไม่ได้เชื่อมบัญชี Copernicus (ฟรี) ดูวิธีตั้งค่าในคู่มือ step 22"
+                    : canEdit
+                      ? "ยังไม่มีภาพ กด “ดึงภาพล่าสุด” ด้านบน"
+                      : "ยังไม่มีภาพ ให้ผู้บริหารหรือแอดมินกด “ดึงภาพล่าสุด”"}
+                </p>
+              ) : selected ? (
+                ndviByPlot.get(selected.id) ? (
+                  <div className="mt-3 space-y-2">
+                    <p className="text-sm text-slate-600">
+                      ภาพ Sentinel-2 วันที่ {formatThaiShortDate(ndviByPlot.get(selected.id)!.date)} · NDVI เฉลี่ย{" "}
+                      <b>{ndviByPlot.get(selected.id)!.meanNdvi?.toFixed(2) ?? "—"}</b>
+                    </p>
+                    <GrowthBreakdown breakdown={ndviByPlot.get(selected.id)!.rai} labels={NDVI_LABEL} />
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-slate-600">
+                    ยังไม่มีค่าของแปลงนี้ในภาพที่เลือก (ต้องวาดขอบเขตก่อน แล้วกดดึงภาพใหม่)
+                  </p>
+                )
+              ) : (
+                <div className="mt-3 space-y-2">
+                  <p className="text-sm text-slate-600">
+                    {visibleScenes
+                      .map((s) => {
+                        const name = ndviPlants.find((p) => p.id === s.plantId)?.name ?? "";
+                        return `${name} ${formatThaiShortDate(s.date)}${s.validRatio !== null ? ` (ไม่มีเมฆ ${Math.round(s.validRatio * 100)}%)` : ""}`;
+                      })
+                      .join(" · ")}
+                  </p>
+                  <GrowthBreakdown breakdown={scopeNdvi} labels={NDVI_LABEL} />
+                </div>
+              )}
+              <p className="mt-3 text-xs text-slate-400">
+                ภาพดาวเทียมละเอียด 10×10 ม. ผ่านทุก ~5 วัน แปลงที่เพิ่งตัดจะเป็นสีแดงตามปกติ ช่องสีเทาคือมีเมฆบัง
+              </p>
+            </section>
+          )}
+
+          {layer === "height" && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 font-semibold text-slate-900">
+                  <Ruler className="size-4 text-emerald-700" aria-hidden />
+                  ความสูงต้นจากการวัดจริง{selected ? ` · ${selected.name}` : ""}
+                </h2>
+                {canSurvey && mode === "view" && !newSurvey && (
+                  <Button onClick={() => setNewSurvey({ date: today, note: "" })} className="py-1.5">
+                    <Flag className="size-4" aria-hidden />
+                    เริ่มวัดรอบใหม่
+                  </Button>
+                )}
+              </div>
+              {!growthReady ? (
+                <p className="mt-2 text-sm text-amber-800">ยังไม่ได้รันไฟล์ SQL ของ step 22 (step22-growth.sql) ใน Supabase</p>
+              ) : !selected ? (
+                <p className="mt-2 text-sm text-slate-600">เลือกแปลงบนแผนที่หรือในรายการ เพื่อดูผลวัดหรือเริ่มวัดรอบใหม่</p>
+              ) : !selected.boundary ? (
+                <p className="mt-2 text-sm text-slate-600">ต้องวาดขอบเขตแปลงนี้ก่อน จึงจะวัดความสูงได้</p>
+              ) : (
+                <div className="mt-3 space-y-4">
+                  {newSurvey && (
+                    <div className="flex flex-wrap items-end gap-2 rounded-xl bg-slate-50 p-3">
+                      <label className="text-sm">
+                        <span className="mb-1 block text-slate-600">วันที่วัด</span>
+                        <input
+                          type="date"
+                          value={newSurvey.date}
+                          onChange={(e) => setNewSurvey({ ...newSurvey, date: e.target.value })}
+                          className="h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm shadow-sm outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
+                        />
+                      </label>
+                      <label className="min-w-40 flex-1 text-sm">
+                        <span className="mb-1 block text-slate-600">หมายเหตุ (ถ้ามี)</span>
+                        <input
+                          value={newSurvey.note}
+                          onChange={(e) => setNewSurvey({ ...newSurvey, note: e.target.value })}
+                          placeholder="เช่น รอบ 3 หลังตัด"
+                          className={inputClass}
+                        />
+                      </label>
+                      <Button variant="ghost" onClick={() => setNewSurvey(null)}>
+                        ยกเลิก
+                      </Button>
+                      <Button onClick={beginSurvey} pending={pending}>
+                        เริ่มเดินวัด
+                      </Button>
+                    </div>
+                  )}
+                  {surveys === null && surveysFor !== selected.id ? (
+                    <p className="text-sm text-slate-500">กำลังโหลด…</p>
+                  ) : !plotSurveys.length ? (
+                    <p className="text-sm text-slate-600">
+                      ยังไม่เคยวัดแปลงนี้{canSurvey ? " กด “เริ่มวัดรอบใหม่” แล้วเดินวัดทุก 20–30 ม." : ""}
+                    </p>
+                  ) : (
+                    <>
+                      {grid && shownSurvey && (
+                        <div className="space-y-2">
+                          <p className="text-sm text-slate-600">
+                            รอบวันที่ {formatThaiShortDate(shownSurvey.surveyDate)} · {shownSurvey.points.length} จุด ·
+                            สูงเฉลี่ย <b>{grid.meanHeight?.toFixed(2) ?? "—"} ม.</b>
+                          </p>
+                          <GrowthBreakdown breakdown={grid.rai} labels={HEIGHT_LABEL} />
+                        </div>
+                      )}
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[520px] text-sm">
+                          <thead className="text-left text-xs text-slate-500">
+                            <tr>
+                              <th className="py-1.5 pr-2 font-medium">รอบวันที่</th>
+                              <th className="px-2 font-medium">จุด</th>
+                              <th className="px-2 font-medium">สูงเฉลี่ย</th>
+                              {GROWTH_CLASSES.slice(0, 4).map((c) => (
+                                <th key={c} className="px-2 text-right font-medium">
+                                  <span className="inline-flex items-center gap-1">
+                                    <span className="size-2 rounded-sm" style={{ backgroundColor: GROWTH_COLOR[c] }} />
+                                    {HEIGHT_LABEL[c].split(" (")[0]}
+                                  </span>
+                                </th>
+                              ))}
+                              <th />
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {roundSummaries.map(({ survey, grid: g }) => {
+                              const total = g ? GROWTH_CLASSES.reduce((s, c) => s + g.rai[c], 0) : 0;
+                              return (
+                                <tr
+                                  key={survey.id}
+                                  onClick={() => setShownSurveyId(survey.id)}
+                                  className={clsx(
+                                    "cursor-pointer hover:bg-slate-50",
+                                    survey.id === shownSurvey?.id && "bg-emerald-50",
+                                  )}
+                                >
+                                  <td className="py-2 pr-2">
+                                    {formatThaiShortDate(survey.surveyDate)}
+                                    {survey.note && <span className="block text-xs text-slate-500">{survey.note}</span>}
+                                  </td>
+                                  <td className="px-2 tabular-nums">{survey.points.length}</td>
+                                  <td className="px-2 tabular-nums">{g?.meanHeight != null ? `${g.meanHeight.toFixed(2)} ม.` : "—"}</td>
+                                  {GROWTH_CLASSES.slice(0, 4).map((c) => (
+                                    <td key={c} className="px-2 text-right tabular-nums">
+                                      {g && total ? `${((g.rai[c] / total) * 100).toFixed(0)}%` : "—"}
+                                    </td>
+                                  ))}
+                                  <td className="pl-2 text-right">
+                                    {(canEdit || writablePlantIds.includes(survey.plantId)) && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setConfirmDeleteSurvey(survey);
+                                        }}
+                                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                        title="ลบรอบนี้"
+                                      >
+                                        <Trash2 className="size-4" aria-hidden />
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                      {canSurvey && shownSurvey && (
+                        <Button
+                          variant="secondary"
+                          onClick={() => {
+                            setRecordingId(shownSurvey.id);
+                            setPin(null);
+                            setPinMode(false);
+                            setMode("survey");
+                          }}
+                        >
+                          <Flag className="size-4" aria-hidden />
+                          วัดเพิ่มในรอบ {formatThaiShortDate(shownSurvey.surveyDate)}
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  <p className="text-xs text-slate-400">
+                    คำนวณสีทุกช่อง 5×5 ม. จากจุดวัดใกล้เคียง (IDW) ช่องที่ห่างจุดวัดเกิน 50 ม. เป็นสีเทา “ไม่ได้ประเมิน”
+                  </p>
+                </div>
+              )}
+            </section>
+          )}
         </div>
 
         {/* Plot list */}
@@ -630,7 +1411,7 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
                   <button
                     type="button"
                     onClick={() => select(p.id)}
-                    disabled={mode === "draw"}
+                    disabled={mode !== "view"}
                     className={clsx(
                       "flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm transition hover:bg-slate-50 disabled:cursor-not-allowed",
                       p.id === selectedId && "bg-emerald-50",
@@ -642,7 +1423,16 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
                       <span className="block truncate text-xs text-slate-500">
                         {p.plantName} · {formatRai(p.areaRai)} ไร่
                         {p.boundary && p.boundaryAreaRai !== null && ` · แผนที่ ${formatRai(p.boundaryAreaRai)}`}
+                        {layer === "ndvi" && ndviByPlot.get(p.id)?.meanNdvi != null &&
+                          ` · NDVI ${ndviByPlot.get(p.id)!.meanNdvi!.toFixed(2)}`}
+                        {layer === "height" &&
+                          (surveySummary[p.id]
+                            ? ` · วัด ${surveySummary[p.id].rounds} รอบ ล่าสุด ${formatThaiShortDate(surveySummary[p.id].lastDate)}`
+                            : " · ยังไม่เคยวัด")}
                       </span>
+                      {layer === "ndvi" && ndviByPlot.get(p.id) && (
+                        <MiniBar breakdown={ndviByPlot.get(p.id)!.rai} className="mt-1 h-1.5" />
+                      )}
                     </span>
                     {!p.boundary && (
                       <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
@@ -657,6 +1447,24 @@ export default function MapWorkspace({ plots: serverPlots, scopeName, canEdit, r
           </ul>
         </aside>
       </div>
+
+      <ConfirmDialog
+        open={!!confirmDeleteSurvey}
+        onClose={() => setConfirmDeleteSurvey(null)}
+        title="ลบรอบสำรวจ"
+        message={
+          <>
+            ลบรอบวัดวันที่ <b>{confirmDeleteSurvey ? formatThaiShortDate(confirmDeleteSurvey.surveyDate) : ""}</b> และจุดวัดทั้งหมด{" "}
+            {confirmDeleteSurvey?.points.length ?? 0} จุด?
+          </>
+        }
+        confirmLabel="ลบรอบนี้"
+        onConfirm={() => deleteSurvey(confirmDeleteSurvey!.id)}
+        onDone={() => {
+          if (selectedId) void loadSurveys(selectedId);
+          router.refresh();
+        }}
+      />
 
       <ConfirmDialog
         open={confirmClear}
@@ -711,5 +1519,6 @@ const MAP_CSS = `
 .gcb-vertex.is-active { background: #ef4444; transform: scale(1.15); }
 .gcb-mid { display: block; width: 18px; height: 18px; border-radius: 9999px; background: rgba(255,255,255,.75); border: 2px solid #facc15; }
 .gcb-drawing.leaflet-container { cursor: crosshair; }
+.gcb-pixelated { image-rendering: pixelated; image-rendering: crisp-edges; }
 .leaflet-container { font-family: inherit; }
 `;

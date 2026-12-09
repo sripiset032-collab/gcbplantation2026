@@ -26,6 +26,7 @@ import type { CutCostMap } from "@/lib/cut-cost";
 import type { ExpenseItem, ExpensesData } from "@/lib/expenses";
 import { formatBaht, formatBahtExact, formatNumber, formatThaiShortDate } from "@/lib/format";
 import type { Role } from "@/lib/types";
+import { PlotLink } from "@/components/plots/plot-link";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PAGE = 100;
@@ -332,7 +333,7 @@ export function ExpensesView({
                     {e.description && <p className="text-sm text-slate-600">{e.description}</p>}
                     <FuelDetails e={e} cutters={data.form.cutters} cutCosts={data.form.cutCosts} />
                     <p className="text-xs text-slate-500">
-                      {formatThaiShortDate(e.expenseDate)} · {e.subPlotName ?? "ส่วนกลาง Plant"} · {e.plantCode}
+                      {formatThaiShortDate(e.expenseDate)} · {e.subPlotName ? <PlotLink id={e.subPlotId} name={e.subPlotName} /> : "ส่วนกลาง Plant"} · {e.plantCode}
                       {e.stageName ? ` · ${e.stageName}` : ""}
                     </p>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -444,7 +445,7 @@ function SummaryTile({
 function PlotLabel({ e }: { e: ExpenseItem }) {
   return e.subPlotName ? (
     <>
-      <p className="text-slate-800">{e.subPlotName}</p>
+      <p className="text-slate-800"><PlotLink id={e.subPlotId} name={e.subPlotName} /></p>
       <p className="text-xs text-slate-500">{e.plantName}</p>
     </>
   ) : (

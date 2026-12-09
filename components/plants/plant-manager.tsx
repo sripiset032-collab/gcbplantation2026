@@ -11,6 +11,7 @@ import { PlantForm } from "@/components/plants/plant-form";
 import { SubPlotForm } from "@/components/plants/sub-plot-form";
 import { formatBaht, formatNumber, formatThaiShortDate } from "@/lib/format";
 import type { Role } from "@/lib/types";
+import { PlotLink } from "@/components/plots/plot-link";
 
 export interface ManagedSubPlot {
   id: string;
@@ -166,7 +167,7 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
                   {plant.sub_plots.map((sp) => (
                     <tr key={sp.id} className="align-top">
                       <td className="px-5 py-3">
-                        <p className="font-medium text-slate-900">{sp.name}</p>
+                        <p className="font-medium text-slate-900"><PlotLink id={sp.id} name={sp.name} /></p>
                         <p className="text-xs text-slate-500">{sp.crop_type}</p>
                         {sp.harvest_status_note && <p className="mt-0.5 text-xs text-slate-400">{sp.harvest_status_note}</p>}
                       </td>

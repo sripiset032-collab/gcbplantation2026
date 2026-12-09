@@ -5,6 +5,7 @@ import { Search } from "lucide-react";
 import clsx from "clsx";
 import type { SubPlotChartDatum } from "@/lib/dashboard";
 import { formatBaht, formatNumber, formatPercent, percentOf } from "@/lib/format";
+import { PlotLink } from "@/components/plots/plot-link";
 
 type SortKey = "tons" | "revenue" | "cost" | "costPerRai" | "name";
 
@@ -122,7 +123,7 @@ export function SubPlotChart({ data }: { data: SubPlotChartDatum[] }) {
             <li key={d.key} className="space-y-1.5 px-3 py-2.5">
               <div className="flex items-baseline justify-between gap-3">
                 <p className="min-w-0 truncate">
-                  <span className="font-semibold text-slate-900">{d.label}</span>
+                  <PlotLink id={d.key} name={d.label} className="font-semibold text-slate-900" />
                   <span className="ml-2 text-xs text-slate-500">
                     {groups.length > 1 && `${d.group} · `}
                     {formatNumber(d.areaRai)} ไร่

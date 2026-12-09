@@ -17,6 +17,7 @@ import type { DeliveriesData, DeliveryItem } from "@/lib/deliveries";
 import { addDays } from "@/lib/document-settings";
 import { formatBahtExact, formatNumber, formatThaiShortDate, isoToBangkokInput } from "@/lib/format";
 import type { Role } from "@/lib/types";
+import { PlotLink } from "@/components/plots/plot-link";
 
 const PAGE = 100;
 const isPdf = (url: string) => url.toLowerCase().split("?")[0].endsWith(".pdf");
@@ -296,7 +297,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                         )}
                       </td>
                       <td className="px-3 py-3">
-                        <p className="text-slate-800">{d.subPlotName}</p>
+                        <p className="text-slate-800"><DeliveryPlots d={d} /></p>
                         <p className="text-xs text-slate-500">{d.plantName}</p>
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap text-slate-700">
@@ -347,7 +348,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                     <p className="font-semibold tabular-nums whitespace-nowrap text-slate-900">{formatBahtExact(d.totalAmount)}</p>
                   </div>
                   <p className="text-xs text-slate-500">
-                    <ProductChip product={d.product} /> <CutByChip cutBy={d.cutBy} /> {tons.format(d.netWeightTons)} ตัน × {formatBahtExact(d.pricePerTon)} · {d.subPlotName} ({d.plantCode})
+                    <ProductChip product={d.product} /> <CutByChip cutBy={d.cutBy} /> {tons.format(d.netWeightTons)} ตัน × {formatBahtExact(d.pricePerTon)} · <DeliveryPlots d={d} /> ({d.plantCode})
                     {d.truckPlate ? ` · ${d.truckPlate}` : ""}
                   </p>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -631,5 +632,21 @@ function Actions({
         </button>
       )}
     </div>
+  );
+}
+
+/** Plot name(s) of a sale, each linking to its plot page (tons shown when the sale is split). */
+function DeliveryPlots({ d }: { d: DeliveryItem }) {
+  const tonFmt = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 3 });
+  return (
+    <>
+      {d.plots.map((p, i) => (
+        <span key={p.subPlotId}>
+          {i > 0 && ", "}
+          <PlotLink id={p.subPlotId} name={p.name} />
+          {d.plots.length > 1 && ` (${tonFmt.format(p.tons)} ตัน)`}
+        </span>
+      ))}
+    </>
   );
 }

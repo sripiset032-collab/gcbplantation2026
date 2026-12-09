@@ -16,10 +16,28 @@ export interface MapPlot {
   boundaryUpdatedAt: string | null;
 }
 
+export interface NdviSceneMeta {
+  id: string;
+  plantId: string;
+  date: string;
+  validRatio: number | null;
+}
+
 export interface MapWorkspaceProps {
   plots: MapPlot[];
   scopeName: string;
   canEdit: boolean;
   ready: boolean;
   today: string;
+  /** step 22 */
+  growthReady: boolean;
+  ndviConfigured: boolean;
+  ndviScenes: NdviSceneMeta[];
+  /** plants in scope that have drawn plots (for "fetch NDVI") */
+  ndviPlants: { id: string; name: string }[];
+  /** sub-plot id → latest survey date + number of rounds */
+  surveySummary: Record<string, { lastDate: string; rounds: number }>;
+  writablePlantIds: string[];
+  /** step 23: sub-plot to select and zoom to when the page opens (?focus=<id>) */
+  focusId?: string | null;
 }

@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { MapLoader } from "@/components/map/map-loader";
 import type { MapPlot } from "@/components/map/types";
 import type { PolygonGeometry } from "@/lib/geo";
+import { ndviConfigured } from "@/lib/ndvi-server";
 
 export const metadata: Metadata = { title: "แผนที่แปลง" };
 
@@ -25,9 +26,9 @@ interface SubPlotRow {
 export default async function MapPage({
   searchParams,
 }: {
-  searchParams: Promise<{ plant?: string | string[] }>;
+  searchParams: Promise<{ plant?: string | string[]; focus?: string | string[] }>;
 }) {
-  const [{ plant: plantParam }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  const [{ plant: plantParam, focus }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
   const selectedPlant = resolvePlant(plants, plantParam);
   const supabase = await createClient();
 
@@ -56,6 +57,31 @@ export default async function MapPage({
   }));
 
   const role = session.profile.role;
+  const plantIds = selectedPlant ? [selectedPlant.id] : plants.map((p) => p.id);
+
+  // Step-22 data (growth layers). Small lists only; images and points load on demand.
+  const [scenesRes, surveysRes] = await Promise.all([
+    supabase
+      .from("ndvi_scenes")
+      .select("id, plant_id, scene_date, valid_ratio")
+      .in("plant_id", plantIds)
+      .order("scene_date", { ascending: false })
+      .limit(200),
+    supabase.from("height_surveys").select("sub_plot_id, survey_date").in("plant_id", plantIds).limit(5000),
+  ]);
+  const growthReady = !scenesRes.error && !surveysRes.error;
+  const surveySummary: Record<string, { lastDate: string; rounds: number }> = {};
+  for (const s of surveysRes.data ?? []) {
+    const cur = surveySummary[s.sub_plot_id];
+    surveySummary[s.sub_plot_id] = {
+      lastDate: !cur || s.survey_date > cur.lastDate ? s.survey_date : cur.lastDate,
+      rounds: (cur?.rounds ?? 0) + 1,
+    };
+  }
+  const drawnPlantIds = new Set(plots.filter((p) => p.boundary).map((p) => p.plantId));
+  const { assigned_plant_id } = session.profile;
+  const writablePlantIds =
+    role === "staff" && assigned_plant_id ? [assigned_plant_id] : plants.map((p) => p.id);
 
   return (
     <MapLoader
@@ -64,6 +90,20 @@ export default async function MapPage({
       canEdit={role === "owner" || role === "admin"}
       ready={ready}
       today={todayInBangkok()}
+      growthReady={growthReady}
+      ndviConfigured={ndviConfigured()}
+      ndviScenes={(scenesRes.data ?? []).map((s) => ({
+        id: s.id,
+        plantId: s.plant_id,
+        date: s.scene_date,
+        validRatio: s.valid_ratio == null ? null : Number(s.valid_ratio),
+      }))}
+      ndviPlants={plants
+        .filter((p) => drawnPlantIds.has(p.id))
+        .map((p) => ({ id: p.id, name: p.source || p.name }))}
+      surveySummary={surveySummary}
+      writablePlantIds={writablePlantIds}
+      focusId={typeof focus === "string" ? focus : null}
     />
   );
 }

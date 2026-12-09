@@ -4,6 +4,7 @@ import { ProgressBar } from "@/components/ui/progress";
 import { VarianceBadge } from "@/components/ui/variance-badge";
 import type { SubPlotProgress } from "@/lib/activities";
 import { formatBaht, formatNumber, formatPercent, formatThaiShortDate, percentOf } from "@/lib/format";
+import { PlotLink } from "@/components/plots/plot-link";
 
 function HarvestBanner({ subPlot }: { subPlot: SubPlotProgress }) {
   const { harvest } = subPlot;
@@ -55,7 +56,7 @@ export function SubPlotCard({ subPlot, onLog }: { subPlot: SubPlotProgress; onLo
         <div className="min-w-0">
           <h3 className="flex items-center gap-2 font-semibold text-slate-900">
             <Sprout className="size-4 shrink-0 text-emerald-700" aria-hidden />
-            <span className="truncate">{subPlot.name}</span>
+            <PlotLink id={subPlot.id} name={subPlot.name} className="truncate" />
           </h3>
           <p className="mt-0.5 text-xs text-slate-500">
             {subPlot.cropType} · {formatNumber(subPlot.areaRai)} ไร่

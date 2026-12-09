@@ -4,6 +4,7 @@ import { VarianceBadge } from "@/components/ui/variance-badge";
 import type { ActivityEntry } from "@/lib/activities";
 import type { CutCostDay } from "@/lib/cut-cost";
 import { formatPercent, formatThaiShortDate } from "@/lib/format";
+import { PlotLink } from "@/components/plots/plot-link";
 
 const fmt = (x: number, d = 2) => x.toLocaleString("th-TH", { maximumFractionDigits: d });
 
@@ -45,7 +46,7 @@ export function ActivityCard({
         <div>
           <h3 className="font-semibold text-slate-900">{a.taskName}</h3>
           <p className="text-xs text-slate-500">
-            {a.plots.length === 1 ? a.plots[0].subPlotName : `${a.plots.length} แปลง`} · {a.plantName}
+            {a.plots.length === 1 ? <PlotLink id={a.plots[0].subPlotId} name={a.plots[0].subPlotName} /> : `${a.plots.length} แปลง`} · {a.plantName}
             {a.totalArea > 0 && ` · ทำแล้ว ${fmt(a.doneRai)}/${fmt(a.totalArea)} ไร่`}
           </p>
         </div>
@@ -56,7 +57,7 @@ export function ActivityCard({
               const rai = p.actualRai && p.actualRai > 0 ? p.actualRai : p.areaRai;
               return (
                 <li key={p.id} className="flex items-baseline justify-between gap-2 px-2.5 py-1.5">
-                  <span className="min-w-0 truncate text-slate-700">{p.subPlotName}</span>
+                  <PlotLink id={p.subPlotId} name={p.subPlotName} className="min-w-0 truncate text-slate-700" />
                   <span className="shrink-0 text-right text-slate-500 tabular-nums">
                     {p.actualRai !== null ? `${fmt(p.actualRai)} ไร่` : formatPercent(p.actualPercent)}
                     {p.tons !== null && (

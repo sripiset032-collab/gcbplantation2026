@@ -4,6 +4,7 @@ import { DualProgress, ProgressLegend } from "@/components/ui/progress";
 import { VarianceBadge } from "@/components/ui/variance-badge";
 import type { PlantTableGroup, Totals } from "@/lib/dashboard";
 import { formatBaht, formatNumber, formatPercent, percentOf } from "@/lib/format";
+import { PlotLink } from "@/components/plots/plot-link";
 
 function Money({ value, strong = false }: { value: number; strong?: boolean }) {
   return <span className={clsx("tabular-nums", strong && "font-semibold")}>{formatBaht(value)}</span>;
@@ -158,7 +159,7 @@ export function SubPlotTable({
                 return (
                   <tr key={row.subPlotId} className="align-top hover:bg-slate-50/70">
                     <th scope="row" className="sticky left-0 z-10 bg-white px-4 py-3 text-left font-normal">
-                      <p className="font-medium text-slate-900">{row.name}</p>
+                      <p className="font-medium text-slate-900"><PlotLink id={row.subPlotId} name={row.name} /></p>
                       <p className="text-xs text-slate-500">{row.cropType}</p>
                     </th>
                     <td className="px-3 py-3 text-right tabular-nums text-slate-700">
