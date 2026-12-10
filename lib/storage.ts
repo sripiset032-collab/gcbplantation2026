@@ -1,7 +1,7 @@
 import { createClient } from "@/lib/supabase/client";
 import { STORAGE_BUCKET } from "@/lib/constants";
 
-export type EvidenceFolder = "activities" | "receipts" | "tickets" | "po-docs";
+export type EvidenceFolder = "activities" | "receipts" | "tickets" | "po-docs" | "signatures";
 
 const EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg",

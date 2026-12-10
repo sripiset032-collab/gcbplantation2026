@@ -44,6 +44,8 @@ create table if not exists public.plants (
   name          text not null,
   location      text,
   manager_name  text,
+  dn_label      text,            -- name shown to customers on the delivery note, e.g. 'Plant 1'
+  source        text,            -- source/origin shown on the delivery note, e.g. 'ห้วยแร่'
   created_at    timestamptz not null default now()
 );
 
@@ -124,6 +126,8 @@ create table if not exists public.deliveries (
   plant_id                uuid not null references public.plants (id) on delete restrict,
   sub_plot_id             uuid not null,
   customer_name           text not null,
+  product                 text not null default 'หญ้าสดสับ'
+                          check (product in ('หญ้าสดสับ', 'หญ้าแห้ง', 'หญ้าหมัก')),
   truck_plate             text not null default '',
   net_weight_tons         numeric(12, 3) not null check (net_weight_tons > 0),
   price_per_ton           numeric(12, 2) not null default 0 check (price_per_ton >= 0),
@@ -816,3 +820,236 @@ grant select on public.v_activity_variance, public.v_stage_progress, public.v_su
 --   update public.profiles set role = 'owner'
 --   where id = (select id from auth.users where email = 'you@example.com');
 -- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- Upgrades for databases created before these columns existed (safe to re-run)
+-- -----------------------------------------------------------------------------
+-- 1) ชนิดสินค้าในแต่ละการส่งมอบ
+alter table public.deliveries
+  add column if not exists product text not null default 'หญ้าสดสับ';
+
+alter table public.deliveries drop constraint if exists deliveries_product_check;
+alter table public.deliveries
+  add constraint deliveries_product_check check (product in ('หญ้าสดสับ', 'หญ้าแห้ง', 'หญ้าหมัก'));
+
+create index if not exists deliveries_product_idx on public.deliveries (product);
+
+-- 2) ชื่อ Plant ที่ลูกค้าเห็นในใบส่งของ (เช่น "Plant 1") และแหล่งที่มา (Source)
+alter table public.plants add column if not exists dn_label text;
+alter table public.plants add column if not exists source   text;
+
+-- Step 9: document settings, customers, payment proof (same as migrations/2026-12-03_delivery_note_v2.sql)
+-- 1) ข้อมูลหัวเอกสารและบัญชีรับเงิน (ทุกคนที่เข้าระบบอ่านได้ ผู้บริหารแก้ได้)
+create table if not exists public.document_settings (
+  id                 smallint primary key default 1 check (id = 1),
+  company_name_th    text not null default '',
+  company_name_en    text not null default '',
+  bank_name          text not null default '',
+  bank_branch        text not null default '',
+  bank_account_no    text not null default '',
+  bank_account_name  text not null default '',
+  payment_terms_days integer not null default 1 check (payment_terms_days between 0 and 365),
+  updated_by         uuid references auth.users (id) on delete set null,
+  updated_at         timestamptz not null default now()
+);
+
+insert into public.document_settings
+  (id, company_name_th, company_name_en, bank_name, bank_branch, bank_account_no, bank_account_name, payment_terms_days)
+values
+  (1, 'บริษัท เอสซีจีซิเมนต์ จำกัด', 'SCG Cement Co., Ltd.', 'ธนาคารไทยพาณิชย์ จำกัด (มหาชน)', 'บางโพ', '027-3-03409-0', 'เอสซีจี ซิเมนต์ จำกัด', 1)
+on conflict (id) do nothing;
+
+drop trigger if exists document_settings_touch on public.document_settings;
+create trigger document_settings_touch
+  before update on public.document_settings
+  for each row execute function public.app_settings_touch();
+
+alter table public.document_settings enable row level security;
+grant select, update on public.document_settings to authenticated;
+
+drop policy if exists "document_settings: read" on public.document_settings;
+create policy "document_settings: read" on public.document_settings
+  for select to authenticated using (true);
+
+drop policy if exists "document_settings: owner update" on public.document_settings;
+create policy "document_settings: owner update" on public.document_settings
+  for update to authenticated using (public.is_owner()) with check (public.is_owner());
+
+-- 2) ข้อมูลเพิ่มในการส่งมอบ: เลขที่ใบชั่ง รูปส่งสินค้า กำหนดชำระ และหลักฐานการชำระเงิน
+alter table public.deliveries add column if not exists ticket_no          text;
+alter table public.deliveries add column if not exists delivery_photo_url text;
+alter table public.deliveries add column if not exists payment_due_date   date;
+alter table public.deliveries add column if not exists payment_slip_url   text;
+alter table public.deliveries add column if not exists payment_paid_at    timestamptz;
+alter table public.deliveries add column if not exists payment_amount     numeric(16, 2) check (payment_amount is null or payment_amount >= 0);
+alter table public.deliveries add column if not exists payment_ref        text;
+alter table public.deliveries add column if not exists payment_memo       text;
+
+-- 3) ทะเบียนลูกค้า: รหัส C001, C002, ... (ระบบออกให้อัตโนมัติ แก้ได้)
+create table if not exists public.customers (
+  id                  uuid primary key default gen_random_uuid(),
+  code                text not null unique,
+  name                text not null,
+  phone               text,
+  address             text,
+  tax_id              text,
+  payment_terms_days  integer check (payment_terms_days is null or payment_terms_days between 0 and 365),
+  notes               text,
+  created_by          uuid default auth.uid() references auth.users (id) on delete set null,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now()
+);
+create unique index if not exists customers_name_key on public.customers (lower(btrim(name)));
+
+create or replace function public.customers_before_write()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_next integer;
+begin
+  new.name := btrim(new.name);
+  new.code := upper(nullif(btrim(new.code), ''));
+  if new.code is null then
+    perform pg_advisory_xact_lock(hashtext('customers_code'));
+    select coalesce(max(substring(code from '^C(\d+)$')::integer), 0) + 1 into v_next from public.customers;
+    new.code := 'C' || lpad(v_next::text, 3, '0');
+  end if;
+  if new.code !~ '^[A-Z0-9-]{1,12}$' then
+    raise exception 'รหัสลูกค้าใช้ได้เฉพาะ A-Z 0-9 และ - (ไม่เกิน 12 ตัว)';
+  end if;
+  if tg_op = 'UPDATE' then new.updated_at := now(); end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists customers_before_write on public.customers;
+create trigger customers_before_write
+  before insert or update on public.customers
+  for each row execute function public.customers_before_write();
+
+alter table public.customers enable row level security;
+grant select, insert, update, delete on public.customers to authenticated;
+
+drop policy if exists "customers: read" on public.customers;
+create policy "customers: read" on public.customers for select to authenticated using (true);
+drop policy if exists "customers: insert" on public.customers;
+create policy "customers: insert" on public.customers for insert to authenticated with check (true);
+drop policy if exists "customers: owner/admin update" on public.customers;
+create policy "customers: owner/admin update" on public.customers for update to authenticated
+  using (public.is_admin_or_owner()) with check (public.is_admin_or_owner());
+drop policy if exists "customers: owner delete" on public.customers;
+create policy "customers: owner delete" on public.customers for delete to authenticated using (public.is_owner());
+
+alter table public.deliveries add column if not exists customer_id uuid references public.customers (id) on delete restrict;
+create index if not exists deliveries_customer_idx on public.deliveries (customer_id);
+
+-- ย้ายชื่อลูกค้าเดิมเข้าทะเบียน เรียงตามวันที่ส่งครั้งแรก (C001 = ลูกค้ารายแรก)
+do $$
+declare r record;
+begin
+  for r in
+    select btrim(customer_name) as name, min(delivery_date) as first_date, min(created_at) as first_created
+    from public.deliveries
+    where customer_id is null and btrim(customer_name) <> ''
+      and not exists (select 1 from public.customers c where lower(c.name) = lower(btrim(customer_name)))
+    group by btrim(customer_name)
+    order by first_date, first_created
+  loop
+    insert into public.customers (code, name) values (null, r.name);
+  end loop;
+end;
+$$;
+
+update public.deliveries d set customer_id = c.id
+from public.customers c
+where d.customer_id is null and lower(c.name) = lower(btrim(d.customer_name));
+
+-- ใบเก่าที่ยังไม่มีกำหนดชำระ: ตั้งเป็นวันถัดจากวันส่ง
+update public.deliveries set payment_due_date = delivery_date + 1 where payment_due_date is null;
+
+
+-- =============================================================================
+-- ขั้นที่ 12: หมวดค่าใช้จ่ายเพิ่ม/แก้ไขได้เอง (ดู migrations/2026-12-03_expense_categories.sql)
+create table if not exists public.expense_categories (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null unique check (char_length(btrim(name)) between 1 and 60),
+  sort_order  integer not null default 0,
+  active      boolean not null default true,
+  created_at  timestamptz not null default now()
+);
+
+-- 6 หมวดเดิม
+insert into public.expense_categories (name, sort_order) values
+  ('ค่าน้ำมัน', 1),
+  ('ค่าแรงงาน', 2),
+  ('ค่าซ่อมเครื่องจักร', 3),
+  ('ค่าเช่าอุปกรณ์', 4),
+  ('ค่าขนส่ง', 5),
+  ('ค่าปุ๋ยและพันธุ์', 6)
+on conflict (name) do nothing;
+
+-- หมวดอื่นที่อาจมีอยู่ในรายการเดิม
+insert into public.expense_categories (name, sort_order)
+select distinct e.category, 100 from public.expenses e
+on conflict (name) do nothing;
+
+-- เลิกล็อกหมวดแบบตายตัว แล้วผูกกับตารางหมวดแทน
+-- (เปลี่ยนชื่อหมวด → รายการค่าใช้จ่ายเดิมเปลี่ยนตามอัตโนมัติ, ลบหมวดที่มีรายการใช้อยู่ไม่ได้)
+alter table public.expenses drop constraint if exists expenses_category_check;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'expenses_category_fkey') then
+    alter table public.expenses
+      add constraint expenses_category_fkey foreign key (category)
+      references public.expense_categories (name) on update cascade on delete restrict;
+  end if;
+end $$;
+
+-- สิทธิ์: ทุกคนที่ล็อกอินอ่านได้ / ผู้บริหารและฝ่ายบัญชีเพิ่ม แก้ ลบได้
+alter table public.expense_categories enable row level security;
+revoke all on public.expense_categories from anon;
+grant select, insert, update, delete on public.expense_categories to authenticated;
+
+drop policy if exists "expense_categories: read" on public.expense_categories;
+create policy "expense_categories: read" on public.expense_categories
+  for select to authenticated using (true);
+drop policy if exists "expense_categories: owner/admin insert" on public.expense_categories;
+create policy "expense_categories: owner/admin insert" on public.expense_categories
+  for insert to authenticated with check (public.is_admin_or_owner());
+drop policy if exists "expense_categories: owner/admin update" on public.expense_categories;
+create policy "expense_categories: owner/admin update" on public.expense_categories
+  for update to authenticated using (public.is_admin_or_owner()) with check (public.is_admin_or_owner());
+drop policy if exists "expense_categories: owner/admin delete" on public.expense_categories;
+create policy "expense_categories: owner/admin delete" on public.expense_categories
+  for delete to authenticated using (public.is_admin_or_owner());
+
+
+-- =============================================================================
+-- ขั้นที่ 13: แจ้งเตือน LINE (ดู migrations/2026-12-04_line_notify.sql)
+-- กลุ่ม LINE ที่เชื่อมไว้ (มีได้กลุ่มเดียว)
+-- อ่าน/เขียนผ่านเซิร์ฟเวอร์ของแอปเท่านั้น (service key) จึงเปิด RLS โดยไม่มี policy
+create table if not exists public.line_settings (
+  id                    smallint primary key default 1 check (id = 1),
+  group_id              text,
+  group_name            text,
+  linked_at             timestamptz,
+  link_code             text,
+  link_code_expires_at  timestamptz,
+  updated_at            timestamptz not null default now()
+);
+insert into public.line_settings (id) values (1) on conflict (id) do nothing;
+
+alter table public.line_settings enable row level security;
+revoke all on public.line_settings from anon, authenticated;
+
+-- กันส่ง LINE ซ้ำต่อ 1 รายการส่งมอบ
+alter table public.deliveries add column if not exists line_notified_at timestamptz;
+
+
+-- ขั้นที่ 16: ค่าหญ้าอัตโนมัติ — ดู migrations/2026-12-04_grass_cost.sql
+
+-- ขั้นที่ 17: ปฏิทินงานตามอายุพืช — ดู migrations/2026-12-04_crop_tasks.sql
+-- ขั้นที่ 17b: งานวนหลังตัด — ดู migrations/2026-12-04_crop_tasks_cut.sql

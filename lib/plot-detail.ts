@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { parsePlotSplit } from "@/lib/expense-split";
 import { loadCropTasks, type ScheduledTask } from "@/lib/crop-tasks";
 import { emptyBreakdown, heightClass, type ClassBreakdown } from "@/lib/growth";
 import { plotGroupOf } from "@/lib/plot-links";
@@ -46,6 +47,8 @@ export interface NeighbourPlot {
 
 export interface PlotActivity {
   id: string;
+  /** Step 24: opens the edit form on /activities?edit=<key> (group id, or the row id for older activities) */
+  editKey: string;
   subPlotId: string;
   subPlotName: string;
   stageIndex: number;
@@ -77,6 +80,8 @@ export interface PlotExpense {
   receiptUrl: string | null;
   verified: boolean;
   auto: boolean;
+  /** Step 24: share of a bill split over several plots, e.g. "60%" (null = whole bill) */
+  splitNote: string | null;
 }
 
 export interface PlotDelivery {
@@ -92,6 +97,8 @@ export interface PlotDelivery {
   pricePerTon: number;
   /** part of the sale that came from the plot(s) on this page */
   tons: number;
+  /** Step 24: ไร่ที่ตัดของแปลงในหน้านี้ (null = ไม่ได้ใส่) */
+  rai: number | null;
   amount: number;
   /** every plot of the sale with its tons (more than one when the sale was split) */
   plots: { id: string; name: string; tons: number }[];
@@ -189,6 +196,14 @@ export async function loadPlotDetail(
       .limit(200),
     loadCropTasks(supabase, { today, plantId: plant.id }).catch(() => null),
   ]);
+  // Step 24: bills split over several plots whose main plot is not on this page (error = SQL not run yet)
+  const splitExpRes = await supabase
+    .from("expenses")
+    .select("*")
+    .eq("plant_id", plant.id)
+    .not("plot_split", "is", null)
+    .order("expense_date", { ascending: false })
+    .limit(LIMIT);
 
   const firstError = spRes.error ?? sumRes.error ?? actRes.error ?? expRes.error ?? delRes.error;
   if (firstError) throw new Error(`โหลดข้อมูลแปลงไม่สำเร็จ: ${firstError.message}`);
@@ -256,6 +271,7 @@ export async function loadPlotDetail(
     const subPlotId = String(a.sub_plot_id);
     return {
       id: String(a.id),
+      editKey: String(a.group_id ?? a.id),
       subPlotId,
       subPlotName: nameById.get(subPlotId) ?? "",
       stageIndex: num(a.stage_index),
@@ -283,18 +299,34 @@ export async function loadPlotDetail(
   activities.sort((x, y) => activityDate(y).localeCompare(activityDate(x)) || x.subPlotName.localeCompare(y.subPlotName, "th", { numeric: true }));
 
   // --- expenses ---
-  const expenses: PlotExpense[] = ((expRes.data ?? []) as Row[]).map((e) => ({
-    id: String(e.id),
-    date: day(e.expense_date) ?? "",
-    subPlotId: String(e.sub_plot_id),
-    subPlotName: nameById.get(String(e.sub_plot_id)) ?? "",
-    category: String(e.category ?? ""),
-    description: String(e.description ?? ""),
-    amount: num(e.amount),
-    receiptUrl: (e.receipt_url as string | null) ?? null,
-    verified: Boolean(e.verified),
-    auto: Boolean(e.delivery_id),
-  }));
+  const expRows = new Map(((expRes.data ?? []) as Row[]).map((e) => [String(e.id), e]));
+  for (const e of (splitExpRes.error ? [] : (splitExpRes.data ?? [])) as Row[]) expRows.set(String(e.id), e);
+  const expenses: PlotExpense[] = [...expRows.values()].flatMap((e): PlotExpense[] => {
+    const base = {
+      id: String(e.id),
+      date: day(e.expense_date) ?? "",
+      category: String(e.category ?? ""),
+      description: String(e.description ?? ""),
+      receiptUrl: (e.receipt_url as string | null) ?? null,
+      verified: Boolean(e.verified),
+      auto: Boolean(e.delivery_id),
+    };
+    const split = parsePlotSplit(e.plot_split);
+    if (!split) {
+      if (!idSet.has(String(e.sub_plot_id))) return [];
+      return [{ ...base, subPlotId: String(e.sub_plot_id), subPlotName: nameById.get(String(e.sub_plot_id)) ?? "", amount: num(e.amount), splitNote: null }];
+    }
+    return split.plots
+      .filter((p) => idSet.has(p.sub_plot_id))
+      .map((p) => ({
+        ...base,
+        subPlotId: p.sub_plot_id,
+        subPlotName: nameById.get(p.sub_plot_id) ?? "",
+        amount: Math.round(num(e.amount) * p.share * 100) / 100,
+        splitNote: `แบ่ง ${split.mode === "tons" && p.tons != null ? `${p.tons.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน · ` : ""}${(Math.round(p.share * 10000) / 100).toLocaleString("th-TH")}% ของบิล ฿${num(e.amount).toLocaleString("th-TH", { maximumFractionDigits: 2 })}`,
+      }));
+  });
+  expenses.sort((a, b) => b.date.localeCompare(a.date));
 
   // --- deliveries: direct ones + sales split over several plots (step 20b) ---
   const splitRows = (splitRes.error ? [] : (splitRes.data ?? [])) as Row[];
@@ -304,15 +336,15 @@ export async function loadPlotDetail(
     const { data } = await supabase.from("deliveries").select("*").in("id", missing);
     for (const d of (data ?? []) as Row[]) delRows.set(String(d.id), d);
   }
-  const allSplits = new Map<string, { id: string; name: string; tons: number }[]>();
+  const allSplits = new Map<string, { id: string; name: string; tons: number; rai: number | null }[]>();
   if (!splitRes.error && delRows.size) {
     const { data } = await supabase
       .from("delivery_plots")
-      .select("delivery_id, sub_plot_id, tons")
+      .select("*")
       .in("delivery_id", [...delRows.keys()]);
     for (const r of (data ?? []) as Row[]) {
       const list = allSplits.get(String(r.delivery_id)) ?? [];
-      list.push({ id: String(r.sub_plot_id), name: nameById.get(String(r.sub_plot_id)) ?? "", tons: num(r.tons) });
+      list.push({ id: String(r.sub_plot_id), name: nameById.get(String(r.sub_plot_id)) ?? "", tons: num(r.tons), rai: r.rai == null ? null : num(r.rai) });
       allSplits.set(String(r.delivery_id), list);
     }
   }
@@ -324,8 +356,10 @@ export async function loadPlotDetail(
       const split = allSplits.get(id);
       const plotsOfSale = split?.length
         ? [...split].sort((a, b) => b.tons - a.tons)
-        : [{ id: String(d.sub_plot_id), name: nameById.get(String(d.sub_plot_id)) ?? "", tons: netTons }];
-      const tons = plotsOfSale.filter((p) => idSet.has(p.id)).reduce((s, p) => s + p.tons, 0);
+        : [{ id: String(d.sub_plot_id), name: nameById.get(String(d.sub_plot_id)) ?? "", tons: netTons, rai: d.cut_rai == null ? null : num(d.cut_rai) }];
+      const mine = plotsOfSale.filter((p) => idSet.has(p.id));
+      const tons = mine.reduce((s, p) => s + p.tons, 0);
+      const rai = mine.some((p) => p.rai != null) ? mine.reduce((s, p) => s + (p.rai ?? 0), 0) : null;
       return {
         id,
         dnNumber: String(d.dn_number ?? ""),
@@ -337,6 +371,7 @@ export async function loadPlotDetail(
         totalAmount,
         pricePerTon: num(d.price_per_ton),
         tons,
+        rai,
         amount: netTons > 0 ? (totalAmount * tons) / netTons : 0,
         plots: plotsOfSale,
         poStatus: String(d.po_status ?? ""),

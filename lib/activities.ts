@@ -106,6 +106,20 @@ export interface ActivityEntry {
   totalTons: number | null;
 }
 
+/** Step 24: one plot of one sale — the harvest record behind the yield (ตัน/ไร่) */
+export interface CutLogRow {
+  deliveryId: string;
+  dnNumber: string;
+  date: string;
+  plantId: string;
+  subPlotId: string;
+  subPlotName: string;
+  areaRai: number;
+  tons: number;
+  /** ไร่ที่ตัด (null = ไม่ได้ใส่ในการส่งมอบ) */
+  rai: number | null;
+}
+
 export interface FormOptions {
   plants: { id: string; name: string }[];
   subPlots: { id: string; plantId: string; name: string; areaRai: number }[];
@@ -117,6 +131,8 @@ export interface ActivitiesData {
   activities: ActivityItem[];
   entries: ActivityEntry[];
   form: FormOptions;
+  /** Step 24: harvest progress from deliveries (newest first) */
+  cutLog: CutLogRow[];
   /** ค่าตัด บาท/ตัน by date (step 20) */
   cutCosts: CutCostMap;
 }
@@ -262,6 +278,7 @@ export async function loadActivities(options: {
 
   const firstError = plantRes.error ?? subPlotRes.error ?? stageRes.error ?? activityRes.error ?? profileRes.error;
   if (firstError) throw new Error(`โหลดข้อมูลกิจกรรมไม่สำเร็จ: ${firstError.message}`);
+  const cutLogPromise = loadCutLog(supabase, selectedPlant?.id ?? null, subPlotRes.data ?? []);
 
   const today = todayInBangkok();
   const overhead = new Map((plantRes.data ?? []).map((p) => [p.plant_id as string, n(p.overhead_cost)]));
@@ -361,5 +378,43 @@ export async function loadActivities(options: {
   };
 
   const entries = groupActivities(activities).sort((x, y) => (x.createdAt < y.createdAt ? 1 : -1));
-  return { today, groups, activities, entries, form, cutCosts: cut.days };
+  return { today, groups, activities, entries, form, cutCosts: cut.days, cutLog: await cutLogPromise };
+}
+
+type Supa = Awaited<ReturnType<typeof createClient>>;
+
+/** Step 24: deliveries (and their per-plot split) as harvest rows: date · plot · tons · ไร่ที่ตัด */
+async function loadCutLog(supabase: Supa, plantId: string | null, subPlots: { sub_plot_id?: string; name?: string; area_rai?: unknown }[]): Promise<CutLogRow[]> {
+  const since = new Date(Date.now() - 400 * 86_400_000).toISOString().slice(0, 10);
+  let q = supabase.from("deliveries").select("*").gte("delivery_date", since).order("delivery_date", { ascending: false }).limit(3000);
+  if (plantId) q = q.eq("plant_id", plantId);
+  const [delRes, splitRes] = await Promise.all([q, supabase.from("delivery_plots").select("*")]);
+  if (delRes.error) return [];
+  const plot = new Map(subPlots.map((s) => [String(s.sub_plot_id), { name: String(s.name ?? ""), area: n(s.area_rai) }]));
+  const splits = new Map<string, { sub_plot_id: string; tons: unknown; rai?: unknown }[]>();
+  for (const r of (splitRes.error ? [] : (splitRes.data ?? [])) as { delivery_id: string; sub_plot_id: string; tons: unknown; rai?: unknown }[]) {
+    const list = splits.get(r.delivery_id) ?? [];
+    list.push(r);
+    splits.set(r.delivery_id, list);
+  }
+  const rows: CutLogRow[] = [];
+  for (const d of (delRes.data ?? []) as Record<string, unknown>[]) {
+    const id = String(d.id);
+    const parts = splits.get(id) ?? [{ sub_plot_id: String(d.sub_plot_id), tons: d.net_weight_tons, rai: d.cut_rai }];
+    for (const p of parts) {
+      const info = plot.get(p.sub_plot_id);
+      rows.push({
+        deliveryId: id,
+        dnNumber: String(d.dn_number ?? ""),
+        date: String(d.delivery_date ?? "").slice(0, 10),
+        plantId: String(d.plant_id),
+        subPlotId: p.sub_plot_id,
+        subPlotName: info?.name ?? "",
+        areaRai: info?.area ?? 0,
+        tons: n(p.tons),
+        rai: p.rai === null || p.rai === undefined || p.rai === "" ? null : n(p.rai),
+      });
+    }
+  }
+  return rows;
 }

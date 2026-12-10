@@ -22,8 +22,15 @@ export function formatNumber(value: number): string {
   return numberFmt.format(value);
 }
 
+const tonFmt = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Tons with exactly 2 decimals, e.g. '1,234.50' (step 24: ทศนิยม 2 ตำแหน่ง). */
+export function formatTonNumber(value: number): string {
+  return tonFmt.format(value);
+}
+
 export function formatTons(value: number): string {
-  return `${decimalFmt.format(value)} ตัน`;
+  return `${tonFmt.format(value)} ตัน`;
 }
 
 export function formatPercent(value: number): string {

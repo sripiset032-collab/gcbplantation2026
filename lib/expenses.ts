@@ -4,6 +4,7 @@ import { todayInBangkok } from "@/lib/format";
 import { loadCutCosts, type CutCostMap } from "@/lib/cut-cost";
 import { cutterNames, loadFuelMachines, parseAllocation, type FuelAllocation } from "@/lib/fuel";
 import type { Plant, Profile } from "@/lib/types";
+import { parsePlotSplit, type SplitMode } from "@/lib/expense-split";
 
 export interface ExpenseItem {
   id: string;
@@ -31,6 +32,8 @@ export interface ExpenseItem {
   fuelType: string | null;
   fuelPricePerLiter: number | null;
   fuelAllocation: FuelAllocation[];
+  /** Step 24: split over several plots (null = one plot or overhead) */
+  plotSplit: { mode: SplitMode; plots: { subPlotId: string; name: string; percent: number | null; tons: number | null; share: number; amount: number }[] } | null;
 }
 
 export interface ExpenseFormOptions {
@@ -79,6 +82,7 @@ interface ExpenseRow {
   fuel_type?: string | null;
   fuel_price_per_liter?: number | string | null;
   fuel_allocation?: unknown;
+  plot_split?: unknown;
 }
 
 const LIMIT = 2000;
@@ -140,6 +144,22 @@ export async function loadExpenses(options: {
     fuelType: e.fuel_type ?? null,
     fuelPricePerLiter: e.fuel_price_per_liter == null ? null : Number(e.fuel_price_per_liter) || null,
     fuelAllocation: parseAllocation(e.fuel_allocation),
+    plotSplit: (() => {
+      const s = parsePlotSplit(e.plot_split);
+      if (!s) return null;
+      const amount = Number(e.amount) || 0;
+      return {
+        mode: s.mode,
+        plots: s.plots.map((p) => ({
+          subPlotId: p.sub_plot_id,
+          name: subPlotById.get(p.sub_plot_id)?.name ?? "",
+          percent: p.percent,
+          tons: p.tons,
+          share: p.share,
+          amount: Math.round(amount * p.share * 100) / 100,
+        })),
+      };
+    })(),
   }));
 
   const writablePlants =
