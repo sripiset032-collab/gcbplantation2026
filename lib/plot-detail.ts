@@ -49,6 +49,8 @@ export interface PlotActivity {
   id: string;
   /** Step 24: opens the edit form on /activities?edit=<key> (group id, or the row id for older activities) */
   editKey: string;
+  /** Step 24b: harvest made from this delivery (edit the delivery instead) */
+  deliveryId: string | null;
   subPlotId: string;
   subPlotName: string;
   stageIndex: number;
@@ -272,6 +274,7 @@ export async function loadPlotDetail(
     return {
       id: String(a.id),
       editKey: String(a.group_id ?? a.id),
+      deliveryId: (a.delivery_id as string | null | undefined) ?? null,
       subPlotId,
       subPlotName: nameById.get(subPlotId) ?? "",
       stageIndex: num(a.stage_index),

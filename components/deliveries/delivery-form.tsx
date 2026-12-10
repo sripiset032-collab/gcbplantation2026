@@ -448,7 +448,7 @@ export function DeliveryForm({
             hint={
               toNumber(raiText) > 0 && toNumber(weightText) > 0
                 ? `Yield ${(toNumber(weightText) / toNumber(raiText)).toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน/ไร่ · ดูความคืบหน้าการตัดที่หน้า กิจกรรม`
-                : "ใช้คำนวณ Yield ตัน/ไร่ และความคืบหน้าการตัดในหน้า กิจกรรม"
+                : "ระบบลงการตัด (ตัน + ไร่) ในหน้า กิจกรรม ให้อัตโนมัติ ไม่ต้องกรอกซ้ำ"
             }
           >
             <input id="dl-rai" inputMode="decimal" value={raiText} onChange={(e) => setRaiText(e.target.value)} className={`${inputClass} text-right tabular-nums sm:max-w-48`} placeholder="เช่น 2.5" />

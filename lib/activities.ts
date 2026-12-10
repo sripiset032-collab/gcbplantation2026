@@ -68,6 +68,8 @@ export interface ActivityItem {
   createdAt: string;
   /** Step 20: rows saved together as one activity share a group id */
   groupId: string | null;
+  /** Step 24b: harvest created automatically from this delivery (edit it there) */
+  deliveryId: string | null;
   tons: number | null;
   planRai: number | null;
   actualRai: number | null;
@@ -81,6 +83,8 @@ export interface ActivityEntry {
   groupId: string | null;
   /** id of a pre-step-20 single row (no group id yet) */
   legacyId: string | null;
+  /** Step 24b: set when the activity comes from a delivery (read-only here) */
+  deliveryId: string | null;
   plantId: string;
   plantName: string;
   stageIndex: number;
@@ -165,6 +169,7 @@ interface ActivityRow {
   variance_days: number | null;
   variance_label: string;
   group_id?: string | null;
+  delivery_id?: string | null;
   tons?: number | string | null;
   plan_rai?: number | string | null;
   actual_rai?: number | string | null;
@@ -206,6 +211,7 @@ export function groupActivities(items: ActivityItem[]): ActivityEntry[] {
       key,
       groupId: first.groupId,
       legacyId: first.groupId ? null : first.id,
+      deliveryId: first.deliveryId,
       plantId: first.plantId,
       plantName: first.plantName,
       stageIndex: first.stageIndex,
@@ -358,6 +364,7 @@ export async function loadActivities(options: {
       creatorName: a.created_by ? (names.get(a.created_by) ?? null) : null,
       createdAt: a.created_at,
       groupId: a.group_id ?? null,
+      deliveryId: a.delivery_id ?? null,
       tons: nullable(a.tons),
       planRai: nullable(a.plan_rai),
       actualRai: nullable(a.actual_rai),

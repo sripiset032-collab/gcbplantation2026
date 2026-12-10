@@ -380,7 +380,7 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
           />
         ) : (
           <Empty>
-            ยังไม่มีบันทึกการตัด{lastCut ? ` (วันที่ตัดล่าสุดในปฏิทินงาน ${fmtDate(lastCut)})` : ""} · บันทึกได้ที่แท็บกิจกรรม ขั้น “เก็บเกี่ยว”
+            ยังไม่มีบันทึกการตัด{lastCut ? ` (วันที่ตัดล่าสุดในปฏิทินงาน ${fmtDate(lastCut)})` : ""} · บันทึกการส่งมอบแล้วระบบจะลงการตัดให้อัตโนมัติ
           </Empty>
         )}
       </Section>
@@ -847,10 +847,10 @@ function ActivityRow({ a, showPlot }: { a: PlotActivity; showPlot: boolean }) {
       <div className="flex shrink-0 flex-col items-end gap-1">
         <ActivityStatusBadge status={a.status} />
         <Link
-          href={`/activities?edit=${encodeURIComponent(a.editKey)}`}
+          href={a.deliveryId ? `/deliveries?focus=${a.deliveryId}` : `/activities?edit=${encodeURIComponent(a.editKey)}`}
           className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
         >
-          <Pencil className="size-3" aria-hidden /> แก้ไข
+          <Pencil className="size-3" aria-hidden /> {a.deliveryId ? "แก้ที่ใบส่งมอบ" : "แก้ไข"}
         </Link>
       </div>
     </li>

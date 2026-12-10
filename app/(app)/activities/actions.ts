@@ -67,6 +67,20 @@ function refresh() {
   revalidatePath("/deliveries");
 }
 
+const LINKED = "กิจกรรมนี้สร้างอัตโนมัติจากการส่งมอบ กรุณาแก้ไขหรือลบที่หน้า ส่งมอบลูกค้า";
+
+/** Step 24b: harvest rows made from a delivery are edited through the delivery only */
+async function linkedToDelivery(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  groupId: string | null,
+  legacyId: string | null,
+): Promise<boolean> {
+  if (!groupId && !legacyId) return false;
+  const q = supabase.from("activities").select("delivery_id").not("delivery_id", "is", null).limit(1);
+  const { data, error } = await (groupId ? q.eq("group_id", groupId) : q.eq("id", legacyId ?? ""));
+  return !error && Boolean(data?.length);
+}
+
 const rpcMissing = (code?: string) => code === "PGRST202" || code === "42883";
 
 export async function saveActivity(input: ActivityInput): Promise<ActionResult> {
@@ -85,6 +99,8 @@ export async function saveActivity(input: ActivityInput): Promise<ActionResult> 
   };
 
   const supabase = await createClient();
+  if (await linkedToDelivery(supabase, input.group_id, input.legacy_id))
+    return { ok: false, error: LINKED };
   const { error } = await supabase.rpc("save_activity_group", {
     p_group: input.group_id,
     p_legacy_id: input.legacy_id,
@@ -130,6 +146,7 @@ export async function deleteActivity(target: { groupId: string | null; legacyId:
   if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ลบกิจกรรมได้" };
 
   const supabase = await createClient();
+  if (await linkedToDelivery(supabase, target.groupId, target.legacyId)) return { ok: false, error: LINKED };
   const query = supabase.from("activities").delete();
   const filtered = target.groupId ? query.eq("group_id", target.groupId) : query.eq("id", target.legacyId ?? "");
   const { data, error } = await filtered.select("id");

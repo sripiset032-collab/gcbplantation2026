@@ -106,7 +106,7 @@ export function ActivitiesView({
     const target = key ? data.entries.find((a) => a.key === key) : undefined;
     if (!target) return;
     openedFromLink.current = true;
-    if (canEdit(target)) openEdit(target);
+    if (canEdit(target) && !target.deliveryId) openEdit(target);
     setTimeout(() => document.getElementById(`act-${target.key}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 200);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.entries]);

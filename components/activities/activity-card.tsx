@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { CalendarDays, Fuel, ImageOff, Pencil, Trash2, UserRound } from "lucide-react";
 import { ActivityStatusBadge } from "@/components/activities/status-badge";
 import { VarianceBadge } from "@/components/ui/variance-badge";
@@ -42,6 +43,14 @@ export function ActivityCard({
             {a.stageIndex + 1}. {a.stageName}
           </span>
           <ActivityStatusBadge status={a.status} />
+          {a.deliveryId && (
+            <Link
+              href={`/deliveries?focus=${a.deliveryId}`}
+              className="rounded-md bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-200 ring-inset hover:bg-sky-100"
+            >
+              อัตโนมัติจากการส่งมอบ
+            </Link>
+          )}
         </div>
         <div>
           <h3 className="font-semibold text-slate-900">{a.taskName}</h3>
@@ -126,8 +135,17 @@ export function ActivityCard({
             {a.creatorName ?? "ไม่ระบุผู้บันทึก"}
           </span>
           <span className="flex shrink-0 gap-1">
-            {!onEdit && <span className="text-[11px] text-slate-400">แก้ไขได้เฉพาะผู้บันทึก/ฝ่ายบัญชี</span>}
-            {onEdit && (
+            {a.deliveryId ? (
+              <Link
+                href={`/deliveries?focus=${a.deliveryId}`}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-sm font-medium text-sky-800 hover:bg-sky-100"
+              >
+                <Pencil className="size-4" aria-hidden /> แก้ที่ใบส่งมอบ
+              </Link>
+            ) : (
+              !onEdit && <span className="text-[11px] text-slate-400">แก้ไขได้เฉพาะผู้บันทึก/ฝ่ายบัญชี</span>
+            )}
+            {onEdit && !a.deliveryId && (
               <button
                 type="button"
                 onClick={onEdit}
@@ -137,7 +155,7 @@ export function ActivityCard({
                 <Pencil className="size-4" aria-hidden /> แก้ไข
               </button>
             )}
-            {onDelete && (
+            {onDelete && !a.deliveryId && (
               <button type="button" onClick={onDelete} className="grid size-8 place-items-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label={`ลบ ${a.taskName}`}>
                 <Trash2 className="size-4" />
               </button>
