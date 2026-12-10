@@ -1,26 +1,28 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { CalendarDays, ChevronDown, Sprout } from "lucide-react";
+import { ChevronDown, Sprout } from "lucide-react";
 import { canSeeProfit, requireSession } from "@/lib/auth";
 import { loadDashboard } from "@/lib/dashboard";
+import { loadTrends } from "@/lib/dashboard-trends";
+import { buildFollowUps } from "@/lib/follow-ups";
 import { formatThaiDate, todayInBangkok } from "@/lib/format";
-import { loadMonthCompare } from "@/lib/sales-targets";
-import { MonthTargetCompare } from "@/components/dashboard/month-target-compare";
-import { createClient } from "@/lib/supabase/server";
 import { getPlants, resolvePlant } from "@/lib/plants";
+import { loadMonthCompare } from "@/lib/sales-targets";
+import { createClient } from "@/lib/supabase/server";
 import { Card } from "@/components/ui/card";
-import { FinanceOverview } from "@/components/dashboard/finance-overview";
+import { DashboardHero } from "@/components/dashboard/hero";
+import { OverviewTop } from "@/components/dashboard/overview-top";
 import { StageProgressChart } from "@/components/dashboard/stage-progress-chart";
-import { AreaCards } from "@/components/dashboard/area-cards";
+import { AreaPhotoCards } from "@/components/dashboard/area-photo-cards";
+import { FollowUps } from "@/components/dashboard/follow-ups";
 import { ProductBreakdown } from "@/components/dashboard/product-breakdown";
 import { TonCostBreakdown } from "@/components/dashboard/ton-cost-breakdown";
 
 export const metadata: Metadata = { title: "ภาพรวม" };
 
 /**
- * Step 25 — simple executive overview:
- * 1) รายได้ / ต้นทุน / กำไร on top, 2) one chart of progress per activity stage
- * over the whole area (ไร่), 3) one card per พื้นที่ → click for plot detail.
+ * Step 25 / 25b / 25c — executive overview: money on top, charts, one progress
+ * chart over all plots, then one card per พื้นที่ and a follow-up list.
  */
 export default async function DashboardPage({
   searchParams,
@@ -46,34 +48,31 @@ export default async function DashboardPage({
     );
   }
 
-  const [data, monthCompare] = await Promise.all([
+  const today = todayInBangkok();
+  const plantId = selectedPlant?.id ?? null;
+  const supabase = await createClient();
+  const [data, compare, trends] = await Promise.all([
     loadDashboard({ plants, selectedPlant, showProfit }),
-    createClient().then((sb) => loadMonthCompare(sb, todayInBangkok(), selectedPlant?.id ?? null)),
+    loadMonthCompare(supabase, today, plantId),
+    loadTrends(supabase, today, plantId),
   ]);
   const areaCards = selectedPlant ? data.plants.filter((p) => p.code === selectedPlant.code) : data.plants;
+  const q = selectedPlant ? `?plant=${encodeURIComponent(selectedPlant.code)}` : "";
+  const followUps = buildFollowUps({
+    today,
+    stages: data.stageOverview,
+    month: compare,
+    months: trends.months,
+    pendingPo: trends.pendingPo,
+    canPlan: session.profile.role !== "staff",
+    q,
+  });
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">ภาพรวม</h1>
-          <p className="mt-1 text-sm text-slate-500">{data.scopeName}</p>
-        </div>
-        <p className="inline-flex items-center gap-1.5 text-sm text-slate-500">
-          <CalendarDays className="size-4" aria-hidden />
-          ข้อมูล ณ {formatThaiDate(new Date())}
-        </p>
-      </div>
+    <div className="space-y-5">
+      <DashboardHero title="ภาพรวม" scope={data.scopeName} dateText={formatThaiDate(new Date())} />
 
-      <FinanceOverview
-        kpi={data.kpi}
-        categories={data.categories}
-        showProfit={data.showProfit}
-        plantCode={selectedPlant?.code ?? null}
-        monthTarget={monthCompare.hasTargets ? { target: monthCompare.total.targetAmount, actual: monthCompare.total.actualAmount } : null}
-      />
-
-      <MonthTargetCompare data={monthCompare} canOpenPlan={session.profile.role !== "staff"} />
+      <OverviewTop data={data} months={trends.months} compare={compare} plantCode={selectedPlant?.code ?? null} />
 
       <Card
         title="ความคืบหน้ารวมทุกกิจกรรม"
@@ -82,25 +81,22 @@ export default async function DashboardPage({
         <StageProgressChart stages={data.stageOverview} />
       </Card>
 
-      <section aria-labelledby="area-title" className="space-y-3">
-        <h2 id="area-title" className="font-semibold text-slate-900">
-          ความคืบหน้าแต่ละพื้นที่
-          <span className="ml-2 text-sm font-normal text-slate-500">คลิกเพื่อดูรายละเอียดรายแปลง</span>
-        </h2>
-        <AreaCards plants={areaCards} showProfit={data.showProfit} />
-      </section>
+      <div className="grid gap-4 xl:grid-cols-[1.6fr_1fr]">
+        <AreaPhotoCards plants={areaCards} />
+        <FollowUps items={followUps} />
+      </div>
 
       <details className="group rounded-2xl border border-slate-200 bg-white shadow-sm">
         <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 font-semibold text-slate-900">
-          ข้อมูลเพิ่มเติม: ยอดขายแยกสินค้า · ต้นทุนต่อตันตามวันที่ส่ง
+          ข้อมูลเพิ่มเติม: ยอดขายแยกสินค้า (สะสม) · ต้นทุนต่อตันตามวันที่ส่ง
           <ChevronDown className="size-4 text-slate-400 transition group-open:rotate-180" aria-hidden />
         </summary>
         <div className="space-y-6 border-t border-slate-100 p-5">
           <Suspense fallback={<div className="h-32 animate-pulse rounded-xl bg-slate-100" aria-busy="true" />}>
-            <ProductBreakdown plantId={selectedPlant?.id ?? null} plantCode={selectedPlant?.code ?? null} />
+            <ProductBreakdown plantId={plantId} plantCode={selectedPlant?.code ?? null} />
           </Suspense>
           <Suspense fallback={<div className="h-32 animate-pulse rounded-xl bg-slate-100" aria-busy="true" />}>
-            <TonCostBreakdown plantId={selectedPlant?.id ?? null} />
+            <TonCostBreakdown plantId={plantId} />
           </Suspense>
         </div>
       </details>
