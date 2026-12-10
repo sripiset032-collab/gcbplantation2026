@@ -19,7 +19,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <Suspense fallback={<div className="flex-1" />}>
           <SideNav role={session.profile.role} />
         </Suspense>
-        <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-400">GCB Plantation</p>
+        {/* step 25c: ภาพประกอบท้ายเมนู */}
+        <div
+          className="pointer-events-none mt-auto h-40 shrink-0 bg-cover bg-bottom opacity-90"
+          style={{ backgroundImage: "url(/dashboard/sidebar-art.webp)" }}
+          aria-hidden
+        />
       </aside>
 
       <div className="flex min-h-dvh flex-col">
