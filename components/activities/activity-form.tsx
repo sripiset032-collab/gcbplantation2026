@@ -9,6 +9,18 @@ import { cutCostOf, type CutCostMap } from "@/lib/cut-cost";
 import { compressImage, formatFileSize } from "@/lib/image-compression";
 import { uploadEvidence } from "@/lib/storage";
 import type { FormOptions } from "@/lib/activities";
+import { isWateringTask, wateringStatus, type WateringRecord } from "@/lib/watering";
+
+/** Quick picks for the task name (step 24c) */
+const TASK_PRESETS: { label: string; stage: number }[] = [
+  { label: "ให้น้ำ", stage: 2 },
+  { label: "ใส่ปุ๋ย", stage: 2 },
+  { label: "กำจัดวัชพืช", stage: 2 },
+  { label: "ฉีดพ่นยา", stage: 2 },
+  { label: "ไถเตรียมดิน", stage: 0 },
+  { label: "ปลูก", stage: 1 },
+  { label: "ปลูกซ่อม", stage: 1 },
+];
 
 /** Stage index of เก็บเกี่ยว — shows the tons fields */
 export const HARVEST_STAGE = 3;
@@ -87,12 +99,15 @@ export function ActivityForm({
   initial,
   options,
   cutCosts,
+  watering = [],
   onDone,
   onCancel,
 }: {
   initial: ActivityFormState;
   options: FormOptions;
   cutCosts: CutCostMap;
+  /** Step 24c: watering records of every plot (to show how much of the round is left) */
+  watering?: WateringRecord[];
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -113,6 +128,12 @@ export function ActivityForm({
   const nameOf = useMemo(() => new Map(options.subPlots.map((s) => [s.id, s.name])), [options.subPlots]);
   const selected = useMemo(() => new Set(values.plots.map((p) => p.sub_plot_id)), [values.plots]);
   const isHarvest = values.stage_index === HARVEST_STAGE;
+  const isWatering = isWateringTask(values.task_name);
+  // รอบให้น้ำปัจจุบันของแต่ละแปลง ไม่นับรายการที่กำลังแก้
+  const water = useMemo(
+    () => (isWatering ? wateringStatus(watering, areaOf, initial.group_id ?? initial.legacy_id) : null),
+    [isWatering, watering, areaOf, initial.group_id, initial.legacy_id],
+  );
 
   // Totals across every plot (area-weighted %)
   const totals = useMemo(() => {
@@ -201,6 +222,10 @@ export function ActivityForm({
     const name = nameOf.get(d.sub_plot_id) ?? "";
     const planRai = area > 0 ? num(d.planRai) : null;
     const actualRai = area > 0 ? num(d.actualRai) : null;
+    // Step 24c: ต้องใส่จำนวนไร่ทุกแปลง เพื่อเทียบแผน
+    if (area > 0 && planRai === null) return `${name}: กรุณาใส่ "ไร่ตามแผน" (พื้นที่ทั้งแปลง ${fmt(area)} ไร่)`;
+    if (area > 0 && actualRai === null) return `${name}: กรุณาใส่ "${isHarvest ? "ไร่ที่ตัด" : "ไร่ที่ทำจริง"}" (ยังไม่ได้ทำใส่ 0)`;
+    if (area === 0 && (num(d.planPct) === null || num(d.actualPct) === null)) return `${name}: กรุณาใส่ % แผนและ % ที่ทำจริง (แปลงนี้ยังไม่มีพื้นที่)`;
     const tons = isHarvest ? num(d.tons) : null;
     if (area > 0 && actualRai !== null && actualRai > area * 1.05) {
       return `${name}: ไร่ที่ทำจริง (${fmt(actualRai)}) มากกว่าพื้นที่แปลง (${fmt(area)} ไร่)`;
@@ -304,6 +329,18 @@ export function ActivityForm({
             className={inputClass}
             placeholder={isHarvest ? "เช่น ตัดหญ้ารอบ 2" : "เช่น ไถดะ, ใส่ปุ๋ยรอบ 1"}
           />
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {TASK_PRESETS.map((t) => (
+              <button
+                key={t.label}
+                type="button"
+                onClick={() => update({ task_name: t.label, stage_index: t.stage })}
+                className={`rounded-full border px-2.5 py-0.5 text-xs ${values.task_name === t.label ? "border-emerald-600 bg-emerald-50 text-emerald-800" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </Field>
         <Field label="วันที่ตามแผน" htmlFor="act-plan-date">
           <input
@@ -398,8 +435,8 @@ export function ActivityForm({
                   <div className={`grid gap-2 ${isHarvest ? "grid-cols-3" : "grid-cols-2"}`}>
                     {area > 0 ? (
                       <>
-                        <SmallNum id={`pr-${id}`} label="ไร่ตามแผน" value={d.planRai} onChange={(v) => updatePlot(id, { planRai: v })} />
-                        <SmallNum id={`ar-${id}`} label={isHarvest ? "ไร่ที่ตัด" : "ไร่ที่ทำจริง"} value={d.actualRai} onChange={(v) => updatePlot(id, { actualRai: v })} />
+                        <SmallNum id={`pr-${id}`} label="ไร่ตามแผน *" value={d.planRai} onChange={(v) => updatePlot(id, { planRai: v })} />
+                        <SmallNum id={`ar-${id}`} label={isHarvest ? "ไร่ที่ตัด *" : "ไร่ที่ทำจริง *"} value={d.actualRai} onChange={(v) => updatePlot(id, { actualRai: v })} />
                       </>
                     ) : (
                       <>
@@ -409,6 +446,30 @@ export function ActivityForm({
                     )}
                     {isHarvest && <SmallNum id={`t-${id}`} label="ตัน" value={d.tons} onChange={(v) => updatePlot(id, { tons: v })} />}
                   </div>
+                  {area > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
+                      <button type="button" onClick={() => updatePlot(id, { planRai: String(r2(area)), actualRai: String(r2(area)) })} className="rounded-md border border-slate-300 px-2 py-0.5 text-slate-600 hover:bg-slate-50">
+                        ทำครบทั้งแปลง ({fmt(area)} ไร่)
+                      </button>
+                      {water && (() => {
+                        const w = water.get(id);
+                        const done = w?.currentRai ?? 0;
+                        const left = Math.max(0, r2(area - done));
+                        return (
+                          <>
+                            <span className="rounded-md bg-sky-50 px-2 py-0.5 text-sky-800">
+                              รอบให้น้ำนี้ให้ไปแล้ว {fmt(done)}/{fmt(area)} ไร่ · เหลือ {fmt(left)} ไร่
+                            </span>
+                            {left > 0 && left < area && (
+                              <button type="button" onClick={() => updatePlot(id, { actualRai: String(left) })} className="rounded-md border border-sky-300 px-2 py-0.5 text-sky-800 hover:bg-sky-50">
+                                ใส่ไร่ที่เหลือ
+                              </button>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
                   <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
                     แผน {fmt(pct.plan, 1)}% · จริง {fmt(pct.actual, 1)}%
                     {tpr !== null && <span className="font-medium text-emerald-800"> · {fmt(tpr)} ตัน/ไร่</span>}

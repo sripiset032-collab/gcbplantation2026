@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Building2, ClipboardList, Plus, UserRound, Wallet } from "lucide-react";
+import clsx from "clsx";
+import { Building2, ClipboardList, Copy, Droplets, LayoutGrid, Plus, Scissors, Search, UserRound, Wallet } from "lucide-react";
 import { deleteActivity } from "@/app/(app)/activities/actions";
-import { ActivityCard } from "@/components/activities/activity-card";
+import { ActivityList, findDuplicates } from "@/components/activities/activity-list";
+import { WateringPanel } from "@/components/activities/watering-panel";
+import { isWateringTask, wateringStatus, type WateringRecord } from "@/lib/watering";
 import { ActivityForm, newPlotDraft, type ActivityFormState } from "@/components/activities/activity-form";
 import { SubPlotCard } from "@/components/activities/sub-plot-card";
 import { CutProgress } from "@/components/activities/cut-progress";
@@ -36,6 +39,11 @@ export function ActivitiesView({
   const [subPlotFilter, setSubPlotFilter] = useState("");
   const [stageFilter, setStageFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  // Step 24c: รายการกิจกรรม (แก้ไข/ลบ) อยู่แท็บแรก · ความคืบหน้าแปลง · การให้น้ำ · การตัด
+  const [tab, setTab] = useState<"list" | "plots" | "water" | "cut">("list");
+  const [search, setSearch] = useState("");
+  const [onlyDup, setOnlyDup] = useState(false);
+  const [visible, setVisible] = useState(60);
 
   const writablePlantIds = useMemo(() => new Set(data.form.plants.map((p) => p.id)), [data.form.plants]);
   const canLog = data.form.plants.length > 0 && data.form.subPlots.length > 0;
@@ -46,19 +54,27 @@ export function ActivitiesView({
     [data.groups],
   );
 
-  function openNew(plantId = "", subPlotId = "") {
+  function openNew(plantId = "", subPlotId = "", preset?: { stage: number; task: string; actualRai: number }) {
     const firstPlant = plantId || (data.form.plants.length === 1 ? data.form.plants[0].id : "");
     setFormInitial({
       group_id: null,
       legacy_id: null,
       plant_id: firstPlant,
-      stage_index: 0,
-      task_name: "",
+      stage_index: preset?.stage ?? 0,
+      task_name: preset?.task ?? "",
       plan_date: null,
       actual_date: data.today,
       status: "กำลังดำเนินการ",
       photo_url: null,
-      plots: subPlotId ? [{ sub_plot_id: subPlotId, ...newPlotDraft(areaOf.get(subPlotId) ?? 0, 0) }] : [],
+      plots: subPlotId
+        ? [
+            {
+              sub_plot_id: subPlotId,
+              ...newPlotDraft(areaOf.get(subPlotId) ?? 0, preset?.stage ?? 0),
+              ...(preset ? { actualRai: String(Math.round(preset.actualRai * 100) / 100) } : {}),
+            },
+          ]
+        : [],
     });
   }
 
@@ -88,8 +104,23 @@ export function ActivitiesView({
 
   const allSubPlots = data.groups.flatMap((g) => g.subPlots.map((s) => ({ id: s.id, label: data.groups.length > 1 ? `${g.code} · ${s.name}` : s.name })));
 
+  const duplicates = useMemo(() => findDuplicates(data.entries), [data.entries]);
+  const watering = useMemo(() => {
+    const records: WateringRecord[] = data.activities
+      .filter((a) => isWateringTask(a.taskName) && (a.actualDate || a.planDate))
+      .map((a) => ({
+        key: a.groupId ?? a.id,
+        subPlotId: a.subPlotId,
+        date: (a.actualDate ?? a.planDate) as string,
+        rai: a.actualRai ?? (a.areaRai * a.actualPercent) / 100,
+      }));
+    return { records, status: wateringStatus(records, areaOf) };
+  }, [data.activities, areaOf]);
+  const q = search.trim().toLowerCase();
   const filtered = data.entries.filter(
     (a) =>
+      (!onlyDup || duplicates.has(a.key)) &&
+      (!q || a.taskName.toLowerCase().includes(q) || a.plots.some((p) => p.subPlotName.toLowerCase().includes(q)) || (a.creatorName ?? "").toLowerCase().includes(q)) &&
       (!subPlotFilter || a.plots.some((p) => p.subPlotId === subPlotFilter)) &&
       (!stageFilter || a.stageIndex === Number(stageFilter)) &&
       (!statusFilter || a.status === statusFilter),
@@ -133,93 +164,150 @@ export function ActivitiesView({
         </div>
       )}
 
-      {data.groups.map((group) =>
-        group.subPlots.length === 0 ? null : (
-          <section key={group.id} className="space-y-4" aria-labelledby={`plant-${group.id}`}>
-            <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-emerald-50 px-4 py-3">
-              <h2 id={`plant-${group.id}`} className="flex items-center gap-2 font-semibold text-emerald-900">
-                <Building2 className="size-4" aria-hidden /> {group.name}
-              </h2>
-              <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-emerald-900/80">
-                <span className="inline-flex items-center gap-1">
-                  <UserRound className="size-4" aria-hidden /> ผู้จัดการ {group.managerName ?? "–"}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Wallet className="size-4" aria-hidden /> ค่าใช้จ่ายส่วนกลาง {formatBaht(group.overheadCost)}
-                </span>
-              </p>
-            </header>
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {group.subPlots.map((sp) => (
-                <SubPlotCard
-                  key={sp.id}
-                  subPlot={sp}
-                  onLog={writablePlantIds.has(group.id) ? () => openNew(group.id, sp.id) : undefined}
-                />
-              ))}
-            </div>
-          </section>
-        ),
+      <div role="tablist" aria-label="มุมมอง" className="flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 shadow-sm [scrollbar-width:none]">
+        {(
+          [
+            ["list", "รายการกิจกรรม (แก้ไข/ลบ)", ClipboardList, data.entries.length],
+            ["plots", "ความคืบหน้ารายแปลง", LayoutGrid, null],
+            ["water", "การให้น้ำ", Droplets, null],
+            ["cut", "ความคืบหน้าการตัด", Scissors, null],
+          ] as const
+        ).map(([k, label, Icon, count]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            onClick={() => setTab(k)}
+            className={clsx(
+              "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap transition",
+              tab === k ? "bg-emerald-700 text-white" : "text-slate-600 hover:bg-slate-100",
+            )}
+          >
+            <Icon className="size-4" aria-hidden /> {label}
+            {count !== null && <span className={tab === k ? "text-emerald-100" : "text-slate-400"}>({count})</span>}
+          </button>
+        ))}
+      </div>
+
+      {tab === "plots" &&
+        data.groups.map((group) =>
+          group.subPlots.length === 0 ? null : (
+            <section key={group.id} className="space-y-4" aria-labelledby={`plant-${group.id}`}>
+              <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-emerald-50 px-4 py-3">
+                <h2 id={`plant-${group.id}`} className="flex items-center gap-2 font-semibold text-emerald-900">
+                  <Building2 className="size-4" aria-hidden /> {group.name}
+                </h2>
+                <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-emerald-900/80">
+                  <span className="inline-flex items-center gap-1">
+                    <UserRound className="size-4" aria-hidden /> ผู้จัดการ {group.managerName ?? "–"}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Wallet className="size-4" aria-hidden /> ค่าใช้จ่ายส่วนกลาง {formatBaht(group.overheadCost)}
+                  </span>
+                </p>
+              </header>
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {group.subPlots.map((sp) => (
+                  <SubPlotCard
+                    key={sp.id}
+                    subPlot={sp}
+                    onLog={writablePlantIds.has(group.id) ? () => openNew(group.id, sp.id) : undefined}
+                  />
+                ))}
+              </div>
+            </section>
+          ),
+        )}
+
+      {tab === "water" && (
+        <WateringPanel
+          groups={data.groups}
+          status={watering.status}
+          canLog={(plantId) => writablePlantIds.has(plantId)}
+          onLog={(plantId, subPlotId, remaining) => openNew(plantId, subPlotId, { stage: 2, task: "ให้น้ำ", actualRai: remaining })}
+        />
       )}
 
-      <CutProgress rows={data.cutLog} today={data.today} />
+      {tab === "cut" && <CutProgress rows={data.cutLog} today={data.today} />}
 
-      <section aria-labelledby="timeline-title" className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <h2 id="timeline-title" className="flex items-center gap-2 text-lg font-semibold text-slate-900">
-            <ClipboardList className="size-5 text-emerald-700" aria-hidden /> ไทม์ไลน์กิจกรรม
-            <span className="text-sm font-normal text-slate-500">({filtered.length} รายการ)</span>
-          </h2>
-          <div className="grid w-full grid-cols-1 gap-2 sm:w-auto sm:grid-cols-3">
-            <select aria-label="กรองแปลงย่อย" value={subPlotFilter} onChange={(e) => setSubPlotFilter(e.target.value)} className={inputClass}>
-              <option value="">ทุกแปลงย่อย</option>
-              {allSubPlots.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-            <select aria-label="กรองขั้นตอน" value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className={inputClass}>
-              <option value="">ทุกขั้นตอน</option>
-              {STAGES.map((name, i) => (
-                <option key={name} value={i}>
-                  {i + 1}. {name}
-                </option>
-              ))}
-            </select>
-            <select aria-label="กรองสถานะ" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputClass}>
-              <option value="">ทุกสถานะ</option>
-              {ACTIVITY_STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+      {tab === "list" && (
+      <section aria-label="รายการกิจกรรม" className="space-y-3">
+        {duplicates.size > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <p className="flex items-center gap-2">
+              <Copy className="size-4 shrink-0" aria-hidden />
+              พบ {duplicates.size} รายการที่อาจบันทึกซ้ำ (แปลง วันที่ ขั้นตอน และชื่องานเดียวกัน หรือเก็บเกี่ยวที่ซ้ำกับใบส่งมอบ)
+            </p>
+            <button type="button" onClick={() => setOnlyDup((v) => !v)} className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 font-medium hover:bg-amber-100">
+              {onlyDup ? "แสดงทั้งหมด" : "ดูเฉพาะรายการที่อาจซ้ำ"}
+            </button>
           </div>
+        )}
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="relative">
+            <span className="sr-only">ค้นหากิจกรรม</span>
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหาชื่องาน / แปลง / ผู้บันทึก" className={`${inputClass} pl-9`} />
+          </label>
+          <select aria-label="กรองแปลงย่อย" value={subPlotFilter} onChange={(e) => setSubPlotFilter(e.target.value)} className={inputClass}>
+            <option value="">ทุกแปลงย่อย</option>
+            {allSubPlots.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+          <select aria-label="กรองขั้นตอน" value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className={inputClass}>
+            <option value="">ทุกขั้นตอน</option>
+            {STAGES.map((name, i) => (
+              <option key={name} value={i}>
+                {i + 1}. {name}
+              </option>
+            ))}
+          </select>
+          <select aria-label="กรองสถานะ" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputClass}>
+            <option value="">ทุกสถานะ</option>
+            {ACTIVITY_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
         </div>
+        <p className="text-sm text-slate-500">
+          {filtered.length} รายการ · กดปุ่ม <b>แก้ไข</b> ทางขวาของแต่ละรายการเพื่อแก้ {role === "owner" ? "หรือ ลบ เพื่อลบรายการที่ซ้ำ" : "(ลบได้เฉพาะผู้บริหาร)"}
+        </p>
 
         {filtered.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
             ยังไม่มีกิจกรรมที่ตรงกับตัวกรอง
           </p>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filtered.map((a) => (
-              <ActivityCard
-                key={a.key}
-                activity={a}
-                cutCost={a.totalTons !== null && a.actualDate ? (data.cutCosts[a.actualDate] ?? null) : null}
-                onOpenPhoto={() =>
-                  a.photoUrl &&
-                  setLightbox({ url: a.photoUrl, caption: `${a.taskName} · ${a.plots.map((p) => p.subPlotName).join(", ")} · ${a.plantName}` })
-                }
-                onEdit={canEdit(a) ? () => openEdit(a) : undefined}
-                onDelete={role === "owner" ? () => setToDelete(a) : undefined}
-              />
-            ))}
-          </div>
+          <>
+            <ActivityList
+              entries={filtered.slice(0, visible)}
+              duplicates={duplicates}
+              canEdit={canEdit}
+              canDelete={role === "owner"}
+              onEdit={openEdit}
+              onDelete={setToDelete}
+              onPhoto={(a) =>
+                a.photoUrl &&
+                setLightbox({ url: a.photoUrl, caption: `${a.taskName} · ${a.plots.map((p) => p.subPlotName).join(", ")} · ${a.plantName}` })
+              }
+            />
+            {filtered.length > visible && (
+              <div className="text-center">
+                <Button type="button" variant="secondary" onClick={() => setVisible((v) => v + 60)}>
+                  แสดงเพิ่ม ({filtered.length - visible} รายการ)
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </section>
+      )}
 
       <Modal
         open={formInitial !== null}
@@ -233,6 +321,7 @@ export function ActivitiesView({
             key={formInitial.group_id ?? formInitial.legacy_id ?? "new"}
             initial={formInitial}
             cutCosts={data.cutCosts}
+            watering={watering.records}
             options={
               (formInitial.group_id || formInitial.legacy_id) && !writablePlantIds.has(formInitial.plant_id)
                 ? {
