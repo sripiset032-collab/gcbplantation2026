@@ -11,6 +11,7 @@ import {
   Map as MapIcon,
   Receipt,
   Settings,
+  Target,
   Truck,
   UsersRound,
   Users,
@@ -31,7 +32,7 @@ interface Tab {
 const TABS: Tab[] = [
   {
     href: "/dashboard",
-    label: "ภาพรวม & ต้นทุน",
+    label: "ภาพรวม",
     shortLabel: "ภาพรวม",
     icon: LayoutDashboard,
     roles: ["owner", "admin", "staff"],
@@ -75,6 +76,14 @@ const TABS: Tab[] = [
     shortLabel: "ส่งมอบ & PO",
     icon: Truck,
     roles: ["owner", "admin", "staff"],
+    available: true,
+  },
+  {
+    href: "/targets",
+    label: "แผนเป้ายอดขายรายเดือน",
+    shortLabel: "เป้าขาย",
+    icon: Target,
+    roles: ["owner", "admin"],
     available: true,
   },
   {

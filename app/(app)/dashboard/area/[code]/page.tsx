@@ -6,7 +6,10 @@ import { ArrowLeft, Map } from "lucide-react";
 import { canSeeProfit, requireSession } from "@/lib/auth";
 import { loadDashboard } from "@/lib/dashboard";
 import { buildPlotGroups } from "@/lib/dashboard-overview";
-import { formatNumber } from "@/lib/format";
+import { formatNumber, todayInBangkok } from "@/lib/format";
+import { loadMonthCompare } from "@/lib/sales-targets";
+import { MonthTargetCompare } from "@/components/dashboard/month-target-compare";
+import { createClient } from "@/lib/supabase/server";
 import { getPlants } from "@/lib/plants";
 import { Card } from "@/components/ui/card";
 import { FinanceOverview } from "@/components/dashboard/finance-overview";
@@ -30,7 +33,10 @@ export default async function AreaDetailPage({ params }: { params: Params }) {
   if (!plant) notFound();
 
   const showProfit = canSeeProfit(session.profile);
-  const data = await loadDashboard({ plants, selectedPlant: plant, showProfit });
+  const [data, monthCompare] = await Promise.all([
+    loadDashboard({ plants, selectedPlant: plant, showProfit }),
+    createClient().then((sb) => loadMonthCompare(sb, todayInBangkok(), plant.id)),
+  ]);
   const card = data.plants.find((p) => p.plantId === plant.id);
   const groups = buildPlotGroups(plant.id, data.subPlotRows, data.stageRows);
 
@@ -55,7 +61,9 @@ export default async function AreaDetailPage({ params }: { params: Params }) {
         </Link>
       </div>
 
-      <FinanceOverview kpi={data.kpi} categories={data.categories} showProfit={data.showProfit} plantCode={plant.code} />
+      <FinanceOverview kpi={data.kpi} categories={data.categories} showProfit={data.showProfit} plantCode={plant.code} monthTarget={monthCompare.hasTargets ? { target: monthCompare.total.targetAmount, actual: monthCompare.total.actualAmount } : null} />
+
+      <MonthTargetCompare data={monthCompare} canOpenPlan={session.profile.role !== "staff"} />
 
       <Card title="ความคืบหน้าทุกกิจกรรมของพื้นที่นี้" description="ไร่ที่ทำเสร็จ ÷ ไร่ทั้งหมดของพื้นที่">
         <StageProgressChart stages={data.stageOverview} />

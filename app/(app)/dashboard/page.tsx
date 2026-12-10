@@ -3,7 +3,10 @@ import type { Metadata } from "next";
 import { CalendarDays, ChevronDown, Sprout } from "lucide-react";
 import { canSeeProfit, requireSession } from "@/lib/auth";
 import { loadDashboard } from "@/lib/dashboard";
-import { formatThaiDate } from "@/lib/format";
+import { formatThaiDate, todayInBangkok } from "@/lib/format";
+import { loadMonthCompare } from "@/lib/sales-targets";
+import { MonthTargetCompare } from "@/components/dashboard/month-target-compare";
+import { createClient } from "@/lib/supabase/server";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { Card } from "@/components/ui/card";
 import { FinanceOverview } from "@/components/dashboard/finance-overview";
@@ -43,7 +46,10 @@ export default async function DashboardPage({
     );
   }
 
-  const data = await loadDashboard({ plants, selectedPlant, showProfit });
+  const [data, monthCompare] = await Promise.all([
+    loadDashboard({ plants, selectedPlant, showProfit }),
+    createClient().then((sb) => loadMonthCompare(sb, todayInBangkok(), selectedPlant?.id ?? null)),
+  ]);
   const areaCards = selectedPlant ? data.plants.filter((p) => p.code === selectedPlant.code) : data.plants;
 
   return (
@@ -64,7 +70,10 @@ export default async function DashboardPage({
         categories={data.categories}
         showProfit={data.showProfit}
         plantCode={selectedPlant?.code ?? null}
+        monthTarget={monthCompare.hasTargets ? { target: monthCompare.total.targetAmount, actual: monthCompare.total.actualAmount } : null}
       />
+
+      <MonthTargetCompare data={monthCompare} canOpenPlan={session.profile.role !== "staff"} />
 
       <Card
         title="ความคืบหน้ารวมทุกกิจกรรม"

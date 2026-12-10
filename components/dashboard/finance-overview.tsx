@@ -1,6 +1,6 @@
 import Link from "next/link";
 import clsx from "clsx";
-import { ChevronRight, Coins, Receipt, Scale, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
+import { ChevronRight, Coins, Receipt, Scale, Tag, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
 import type { CategoryDatum, KpiData } from "@/lib/dashboard";
 import { formatBaht, formatPercent, formatTonNumber, percentOf } from "@/lib/format";
 
@@ -59,7 +59,10 @@ export function FinanceOverview({
   categories,
   showProfit,
   plantCode = null,
+  monthTarget = null,
 }: {
+  /** Step 25b: this month's sales target (from /targets) */
+  monthTarget?: { target: number; actual: number } | null;
   kpi: KpiData;
   categories: CategoryDatum[];
   showProfit: boolean;
@@ -80,7 +83,7 @@ export function FinanceOverview({
 
   return (
     <section aria-label="รายได้และต้นทุน" className="space-y-3">
-      <div className={clsx("grid grid-cols-2 gap-3", showProfit ? "xl:grid-cols-5" : "xl:grid-cols-4")}>
+      <div className={clsx("grid grid-cols-2 gap-3", showProfit ? "lg:grid-cols-3" : "lg:grid-cols-5")}>
         <Tile
           icon={TrendingUp}
           tone="emerald"
@@ -88,10 +91,13 @@ export function FinanceOverview({
           value={formatBaht(kpi.actualRevenue)}
           href={`/deliveries${q}`}
           foot={
-            kpi.targetRevenue > 0 ? (
-              <>แผน {formatBaht(kpi.targetRevenue)} · {formatPercent(percentOf(kpi.actualRevenue, kpi.targetRevenue))}</>
+            monthTarget ? (
+              <>
+                เดือนนี้ {formatBaht(monthTarget.actual)} / เป้า {formatBaht(monthTarget.target)} ·{" "}
+                {formatPercent(percentOf(monthTarget.actual, monthTarget.target))}
+              </>
             ) : (
-              "ยังไม่ได้ตั้งแผนรายได้"
+              "รวมทุกการส่งมอบ"
             )
           }
         />
@@ -112,11 +118,22 @@ export function FinanceOverview({
           />
         )}
         <Tile
+          icon={Tag}
+          tone="emerald"
+          label="ราคาขายเฉลี่ย บาท/ตัน"
+          value={revenuePerTon === null ? "—" : formatBaht(revenuePerTon)}
+          foot={revenuePerTon === null ? "ยังไม่มีการส่งมอบ" : "รายได้รวม ÷ ตันที่ส่งมอบ"}
+        />
+        <Tile
           icon={Receipt}
           tone="sky"
-          label="ต้นทุนเฉลี่ย / ตัน"
+          label="ต้นทุนเฉลี่ย บาท/ตัน"
           value={costPerTon === null ? "—" : formatBaht(costPerTon)}
-          foot={revenuePerTon === null ? "ยังไม่มีการส่งมอบ" : <>ขายเฉลี่ย {formatBaht(revenuePerTon)} / ตัน</>}
+          foot={
+            costPerTon === null || revenuePerTon === null ? "ต้นทุนรวม ÷ ตันที่ส่งมอบ" : (
+              <>ส่วนต่าง {revenuePerTon - costPerTon >= 0 ? "+" : ""}{formatBaht(revenuePerTon - costPerTon)} / ตัน</>
+            )
+          }
         />
         <Tile
           icon={Scale}
