@@ -1,12 +1,13 @@
+import Link from "next/link";
 import { PRODUCTS } from "@/lib/constants";
 import { formatBaht, formatNumber } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 
-const tons = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 1 });
+const tons = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const BAR: Record<string, string> = { หญ้าสดสับ: "bg-lime-500", หญ้าแห้ง: "bg-amber-500", หญ้าหมัก: "bg-teal-600" };
 
 /** Tons and revenue delivered per product (หญ้าสดสับ / หญ้าแห้ง / หญ้าหมัก). */
-export async function ProductBreakdown({ plantId }: { plantId: string | null }) {
+export async function ProductBreakdown({ plantId, plantCode = null }: { plantId: string | null; plantCode?: string | null }) {
   const supabase = await createClient();
   // Only the three columns this card needs (not every column of every delivery).
   let query = supabase.from("deliveries").select("product, net_weight_tons, total_amount").limit(20000);
@@ -32,7 +33,11 @@ export async function ProductBreakdown({ plantId }: { plantId: string | null }) 
       {stats.map((s) => {
         const share = totalTons > 0 ? (s.tons / totalTons) * 100 : 0;
         return (
-          <li key={s.product} className="rounded-xl border border-slate-200 p-4">
+          <li key={s.product}>
+            <Link
+              href={`/deliveries?product=${encodeURIComponent(s.product)}${plantCode ? `&plant=${encodeURIComponent(plantCode)}` : ""}`}
+              className="block rounded-xl border border-slate-200 p-4 transition hover:border-emerald-300 hover:shadow-sm"
+            >
             <div className="flex items-baseline justify-between gap-2">
               <p className="font-medium text-slate-800">{s.product}</p>
               <p className="text-xs text-slate-500">{formatNumber(s.trips)} เที่ยว</p>
@@ -45,6 +50,7 @@ export async function ProductBreakdown({ plantId }: { plantId: string | null }) 
               <div className={`h-full rounded-full ${BAR[s.product] ?? "bg-slate-400"}`} style={{ width: `${share}%` }} />
             </div>
             <p className="mt-1 text-xs text-slate-400">{share.toFixed(0)}% ของน้ำหนักส่งมอบ</p>
+            </Link>
           </li>
         );
       })}

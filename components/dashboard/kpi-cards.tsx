@@ -1,8 +1,10 @@
+import Link from "next/link";
 import clsx from "clsx";
+import { ChevronRight } from "lucide-react";
 import { Coins, Gauge, Scale, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
 import { ProgressBar } from "@/components/ui/progress";
 import type { KpiData } from "@/lib/dashboard";
-import { formatBaht, formatNumber, formatPercent, formatTons, percentOf } from "@/lib/format";
+import { formatBaht, formatPercent, formatTonNumber, formatTons, percentOf } from "@/lib/format";
 
 function KpiCard({
   icon: Icon,
@@ -10,15 +12,25 @@ function KpiCard({
   value,
   children,
   accent = "emerald",
+  href,
 }: {
   icon: LucideIcon;
   label: string;
   value: React.ReactNode;
   children?: React.ReactNode;
   accent?: "emerald" | "slate" | "amber";
+  /** Step 24: the card opens the page behind the number */
+  href?: string;
 }) {
+  const Wrapper = href ? Link : "div";
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <Wrapper
+      href={href as string}
+      className={clsx(
+        "flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm",
+        href && "transition hover:border-emerald-300 hover:shadow-md focus-visible:outline-2 focus-visible:outline-emerald-600",
+      )}
+    >
       <div className="flex items-center gap-2 text-sm text-slate-500">
         <span
           className={clsx(
@@ -31,23 +43,25 @@ function KpiCard({
           <Icon className="size-4" aria-hidden />
         </span>
         {label}
+        {href && <ChevronRight className="ml-auto size-4 text-slate-300" aria-hidden />}
       </div>
       <p className="text-2xl font-semibold tracking-tight tabular-nums text-slate-900 sm:text-[1.7rem]">
         {value}
       </p>
       {children}
-    </div>
+    </Wrapper>
   );
 }
 
-export function KpiCards({ kpi, showProfit }: { kpi: KpiData; showProfit: boolean }) {
+export function KpiCards({ kpi, showProfit, plantCode = null }: { kpi: KpiData; showProfit: boolean; plantCode?: string | null }) {
+  const q = plantCode ? `?plant=${encodeURIComponent(plantCode)}` : "";
   const revenuePct = percentOf(kpi.actualRevenue, kpi.targetRevenue);
   const budgetPct = percentOf(kpi.totalCost, kpi.totalBudget);
   const tonsPct = percentOf(kpi.deliveredTons, kpi.targetTons);
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <KpiCard icon={TrendingUp} label="รายได้รวม vs แผนรายได้" value={formatBaht(kpi.actualRevenue)}>
+      <KpiCard icon={TrendingUp} label="รายได้รวม vs แผนรายได้" value={formatBaht(kpi.actualRevenue)} href={`/deliveries${q}`}>
         <ProgressBar value={revenuePct} label="รายได้จริงเทียบแผน" />
         <p className="flex justify-between text-xs text-slate-500">
           <span>แผน {formatBaht(kpi.targetRevenue)}</span>
@@ -60,6 +74,7 @@ export function KpiCards({ kpi, showProfit }: { kpi: KpiData; showProfit: boolea
         label="ต้นทุนรวม (แปลงย่อย + ส่วนกลาง)"
         value={formatBaht(kpi.totalCost)}
         accent="slate"
+        href={`/expenses${q}`}
       >
         <ProgressBar
           value={budgetPct}
@@ -79,9 +94,10 @@ export function KpiCards({ kpi, showProfit }: { kpi: KpiData; showProfit: boolea
       <KpiCard
         icon={Scale}
         label="จำนวนตันจริง / แผน"
+        href={`/deliveries${q}`}
         value={
           <>
-            {formatNumber(kpi.deliveredTons)}
+            {formatTonNumber(kpi.deliveredTons)}
             <span className="text-base font-normal text-slate-400"> / {formatTons(kpi.targetTons)}</span>
           </>
         }
@@ -124,6 +140,7 @@ export function KpiCards({ kpi, showProfit }: { kpi: KpiData; showProfit: boolea
         <KpiCard
           icon={Gauge}
           label="ความคืบหน้าเฉลี่ย (จริง vs แผน)"
+          href={`/activities${q}`}
           value={formatPercent(kpi.avgActualPercent)}
           accent="slate"
         >

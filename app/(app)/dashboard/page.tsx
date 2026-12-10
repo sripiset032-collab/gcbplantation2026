@@ -58,7 +58,7 @@ export default async function DashboardPage({
         </p>
       </div>
 
-      <KpiCards kpi={data.kpi} showProfit={data.showProfit} />
+      <KpiCards kpi={data.kpi} showProfit={data.showProfit} plantCode={selectedPlant?.code ?? null} />
 
       <PlantCards plants={data.plants} selectedCode={data.selectedPlantCode} showProfit={data.showProfit} />
 
@@ -81,7 +81,7 @@ export default async function DashboardPage({
 
       <Card title="ส่งมอบแยกตามสินค้า" description="น้ำหนักและยอดขายของหญ้าสดสับ หญ้าแห้ง และหญ้าหมัก">
         <Suspense fallback={<div className="h-32 animate-pulse rounded-xl bg-slate-100" aria-busy="true" />}>
-          <ProductBreakdown plantId={selectedPlant?.id ?? null} />
+          <ProductBreakdown plantId={selectedPlant?.id ?? null} plantCode={selectedPlant?.code ?? null} />
         </Suspense>
       </Card>
 

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { CategoryDatum } from "@/lib/dashboard";
 import { formatBaht, formatBahtCompact, formatPercent } from "@/lib/format";
@@ -66,7 +67,9 @@ export function CostCategoryChart({ data }: { data: CategoryDatum[] }) {
           {data.map((d) => (
             <tr key={d.category}>
               <th scope="row" className="py-1.5 text-left font-normal text-slate-600">
-                {d.category}
+                <Link href={`/expenses?category=${encodeURIComponent(d.category)}`} className="underline decoration-slate-300 decoration-dashed underline-offset-4 hover:text-emerald-700">
+                  {d.category}
+                </Link>
               </th>
               <td className="py-1.5 text-right tabular-nums text-slate-900">{formatBaht(d.amount)}</td>
               <td className="w-14 py-1.5 text-right tabular-nums text-slate-500">{formatPercent(d.share)}</td>

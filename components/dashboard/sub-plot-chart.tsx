@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import clsx from "clsx";
 import type { SubPlotChartDatum } from "@/lib/dashboard";
-import { formatBaht, formatNumber, formatPercent, percentOf } from "@/lib/format";
+import { formatBaht, formatNumber, formatTonNumber, formatPercent, percentOf } from "@/lib/format";
 import { PlotLink } from "@/components/plots/plot-link";
 
 type SortKey = "tons" | "revenue" | "cost" | "costPerRai" | "name";
@@ -111,7 +111,7 @@ export function SubPlotChart({ data }: { data: SubPlotChartDatum[] }) {
       </div>
 
       <p className="text-xs text-slate-500">
-        {formatNumber(rows.length)} แปลง · {formatNumber(total.rai)} ไร่ · ส่งมอบ {formatNumber(total.tons)} ตัน · รายได้{" "}
+        {formatNumber(rows.length)} แปลง · {formatNumber(total.rai)} ไร่ · ส่งมอบ {formatTonNumber(total.tons)} ตัน · รายได้{" "}
         {formatBaht(total.revenue)} · ต้นทุน {formatBaht(total.cost)}
       </p>
 
@@ -133,8 +133,8 @@ export function SubPlotChart({ data }: { data: SubPlotChartDatum[] }) {
               </div>
               <div className="flex items-center justify-between gap-3 text-xs tabular-nums text-slate-600">
                 <span>
-                  ส่งมอบ {formatNumber(d.deliveredTons)}
-                  {hasTarget ? ` / ${formatNumber(d.targetTons)}` : ""} ตัน
+                  ส่งมอบ {formatTonNumber(d.deliveredTons)}
+                  {hasTarget ? ` / ${formatTonNumber(d.targetTons)}` : ""} ตัน
                   {!hasTarget && <span className="text-slate-400"> · ยังไม่ตั้งเป้า</span>}
                 </span>
                 {hasTarget && <span className="font-semibold text-emerald-800">{formatPercent(pct)}</span>}

@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { STAGES } from "@/lib/constants";
 import { loadExpenseCategories } from "@/lib/expense-categories";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
+import { computeShares, mainPlotOf, type SplitMode } from "@/lib/expense-split";
 import { FUEL_TYPES, allocationTotal, isFuelCategory, round2, type FuelAllocation } from "@/lib/fuel";
 
 export interface ExpenseInput {
@@ -23,6 +24,8 @@ export interface ExpenseInput {
   fuel_type?: string | null;
   fuel_price_per_liter?: number | null;
   fuel_allocation?: FuelAllocation[] | null;
+  /** Step 24: แบ่งบิลนี้ให้หลายแปลง (ตาม % หรือตันโดยประมาณ) · null = แปลงเดียว/ส่วนกลาง */
+  plot_split?: { mode: SplitMode; plots: { sub_plot_id: string; value: number }[] } | null;
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -70,10 +73,17 @@ export async function saveExpense(input: ExpenseInput): Promise<ActionResult> {
   const problem = validate(input);
   if (problem) return { ok: false, error: problem };
 
+  let split = null;
+  if (input.plot_split && input.plot_split.plots.length > 1) {
+    const r = computeShares(input.plot_split.mode, input.plot_split.plots);
+    if (typeof r === "string") return { ok: false, error: r };
+    split = r;
+  }
+
   const row = {
     expense_date: input.expense_date,
     plant_id: input.plant_id,
-    sub_plot_id: input.sub_plot_id || null,
+    sub_plot_id: split ? mainPlotOf(split) : input.sub_plot_id || null,
     stage_name: input.stage_name || null,
     category: input.category,
     description: input.description.trim(),
@@ -99,11 +109,19 @@ export async function saveExpense(input: ExpenseInput): Promise<ActionResult> {
   if (!categories.some((c) => c.name === input.category)) return { ok: false, error: "กรุณาเลือกหมวดค่าใช้จ่าย" };
 
   // Fuel columns come from the step-19 SQL. If they are missing, other categories still save.
-  const fullRow = { ...row, ...fuelRow };
+  // plot_split comes from the step-24 SQL: only sent when used (or editing, to clear it)
+  const splitRow = split || input.id ? { plot_split: split } : {};
+  const fullRow = { ...row, ...fuelRow, ...splitRow };
   const missingColumn = (e: { code?: string } | null) => e?.code === "PGRST204" || e?.code === "42703";
+  const splitMissing = (e: { code?: string; message?: string } | null) => missingColumn(e) && /plot_split/.test(e?.message ?? "");
+  const NEEDS_24 = "ยังไม่ได้รัน SQL ขั้นที่ 24 (step24.sql) ใน Supabase จึงแบ่งค่าใช้จ่ายหลายแปลงไม่ได้";
 
   if (input.id) {
     let { data, error } = await supabase.from("expenses").update(fullRow).eq("id", input.id).select("id");
+    if (splitMissing(error)) {
+      if (split) return { ok: false, error: NEEDS_24 };
+      ({ data, error } = await supabase.from("expenses").update({ ...row, ...fuelRow }).eq("id", input.id).select("id"));
+    }
     if (missingColumn(error)) {
       if (fuel) return { ok: false, error: FUEL_NOT_READY };
       ({ data, error } = await supabase.from("expenses").update(row).eq("id", input.id).select("id"));
@@ -112,6 +130,7 @@ export async function saveExpense(input: ExpenseInput): Promise<ActionResult> {
     if (!data?.length) return { ok: false, error: profile.role === "staff" ? STAFF_LOCKED : NO_PERMISSION };
   } else {
     let { error } = await supabase.from("expenses").insert({ ...fullRow, created_by: userId });
+    if (splitMissing(error)) return { ok: false, error: NEEDS_24 };
     if (missingColumn(error)) {
       if (fuel) return { ok: false, error: FUEL_NOT_READY };
       ({ error } = await supabase.from("expenses").insert({ ...row, created_by: userId }));

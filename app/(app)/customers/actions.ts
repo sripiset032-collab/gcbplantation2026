@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
-import type { Customer } from "@/lib/customers";
+import { parseBranches, type Customer, type CustomerBranch } from "@/lib/customers";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/server";
 
@@ -15,6 +15,8 @@ export interface CustomerInput {
   tax_id: string;
   payment_terms_days: string;
   notes: string;
+  /** step 24: ที่อยู่หลายสาขา */
+  branches: CustomerBranch[];
 }
 
 export type SaveCustomerResult = { ok: true; customer: Customer } | { ok: false; error: string };
@@ -41,21 +43,34 @@ export async function saveCustomer(input: CustomerInput): Promise<SaveCustomerRe
   // Staff may add a new customer while recording a delivery, but only admin/owner edit existing ones.
   if (input.id && profile.role === "staff") return { ok: false, error: "เฉพาะฝ่ายบัญชีหรือผู้บริหารเท่านั้นที่แก้ไขข้อมูลลูกค้าได้" };
 
+  const branches = (input.branches ?? [])
+    .map((b, i) => ({ no: i + 1, name: b.name.trim().replace(/\s+/g, " ") || `สาขา ${i + 1}`, address: b.address.trim() }))
+    .filter((b) => b.address);
+  if (branches.length > 30) return { ok: false, error: "ใส่ที่อยู่ได้ไม่เกิน 30 สาขา" };
+  if (new Set(branches.map((b) => b.name)).size !== branches.length) return { ok: false, error: "ชื่อสาขาซ้ำกัน" };
+
   const row = {
     code: code || null,
     name,
     phone: blank(input.phone),
-    address: blank(input.address),
+    // ช่องที่อยู่เดิม = ที่อยู่สาขาแรก (ใช้กับข้อมูลเก่า)
+    address: branches[0]?.address ?? null,
     tax_id: blank(input.tax_id),
     payment_terms_days: terms,
     notes: blank(input.notes),
   };
 
   const supabase = await createClient();
-  const query = input.id
-    ? supabase.from("customers").update(input.id && !code ? { ...row, code: undefined } : row).eq("id", input.id).select("*")
-    : supabase.from("customers").insert(row).select("*");
-  const { data, error } = await query;
+  const write = (r: Record<string, unknown>) =>
+    input.id
+      ? supabase.from("customers").update(input.id && !code ? { ...r, code: undefined } : r).eq("id", input.id).select("*")
+      : supabase.from("customers").insert(r).select("*");
+  let { data, error } = await write({ ...row, branches });
+  if (error && (error.code === "PGRST204" || error.code === "42703")) {
+    // SQL ขั้นที่ 24 ยังไม่ได้รัน: บันทึกได้แค่ที่อยู่เดียว
+    if (branches.length > 1) return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 24 (step24.sql) ใน Supabase จึงใส่ได้แค่ 1 ที่อยู่" };
+    ({ data, error } = await write(row));
+  }
   if (error) return { ok: false, error: customerError(error, name) };
   if (!data?.length) return { ok: false, error: NO_PERMISSION };
 
@@ -73,6 +88,7 @@ export async function saveCustomer(input: CustomerInput): Promise<SaveCustomerRe
       tax_id: c.tax_id ?? null,
       payment_terms_days: c.payment_terms_days ?? null,
       notes: c.notes ?? null,
+      branches: parseBranches(c.branches, c.address),
     },
   };
 }

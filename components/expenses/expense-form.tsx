@@ -9,6 +9,7 @@ import { compressImage, formatFileSize } from "@/lib/image-compression";
 import { uploadEvidence } from "@/lib/storage";
 import type { ExpenseFormOptions } from "@/lib/expenses";
 import { formatThaiShortDate } from "@/lib/format";
+import { computeShares, mainPlotOf, type SplitMode } from "@/lib/expense-split";
 import { FUEL_TYPES, isFuelCategory, isTractor, round2, TRACTOR_PURPOSES } from "@/lib/fuel";
 
 export const OVERHEAD = "__overhead";
@@ -39,6 +40,13 @@ export function ExpenseForm({
   );
   const [noteText, setNoteText] = useState<Record<string, string>>(() =>
     Object.fromEntries((initial.fuel_allocation ?? []).filter((a) => a.note).map((a) => [a.machine, a.note ?? ""])),
+  );
+  // Step 24: แบ่งบิลให้หลายแปลง ตาม % หรือ ตันโดยประมาณ
+  const [splitMode, setSplitMode] = useState<SplitMode>(initial.plot_split?.mode ?? "percent");
+  const [splitRows, setSplitRows] = useState<{ sub_plot_id: string; value: string }[]>(
+    initial.plot_split && initial.plot_split.plots.length > 1
+      ? initial.plot_split.plots.map((p) => ({ sub_plot_id: p.sub_plot_id, value: String(p.value) }))
+      : [],
   );
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [compressing, setCompressing] = useState(false);
@@ -72,6 +80,26 @@ export function ExpenseForm({
   const cutFuelDay = round2(Math.max(0, (cutDay?.fuel ?? 0) - cutterBefore) + cutterHere);
   const cutTonsDay = cutDay?.tons ?? 0;
   const overAllocated = remaining < 0;
+  const splitting = splitRows.length > 1;
+  const splitTotal = splitRows.reduce((a, r) => a + (parseMoney(r.value) || 0), 0);
+  function startSplit() {
+    const first = subPlotChoice && subPlotChoice !== OVERHEAD ? subPlotChoice : "";
+    setSplitRows([
+      { sub_plot_id: first, value: splitMode === "percent" ? "50" : "" },
+      { sub_plot_id: "", value: splitMode === "percent" ? "50" : "" },
+    ]);
+  }
+  function updateSplitRow(i: number, patch: Partial<{ sub_plot_id: string; value: string }>) {
+    setSplitRows((rows) => rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  }
+  function removeSplitRow(i: number) {
+    setSplitRows((rows) => {
+      const next = rows.filter((_, j) => j !== i);
+      if (next.length > 1) return next;
+      if (next[0]?.sub_plot_id) setSubPlotChoice(next[0].sub_plot_id);
+      return [];
+    });
+  }
 
   useEffect(
     () => () => {
@@ -99,7 +127,15 @@ export function ExpenseForm({
   function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!subPlotChoice) {
+    let plotSplit: ExpenseInput["plot_split"] = null;
+    let mainPlot: string | null = subPlotChoice === OVERHEAD ? null : subPlotChoice;
+    if (splitting) {
+      const rows = splitRows.map((r) => ({ sub_plot_id: r.sub_plot_id, value: parseMoney(r.value) }));
+      const r = computeShares(splitMode, rows);
+      if (typeof r === "string") return setError(r);
+      plotSplit = { mode: splitMode, plots: rows };
+      mainPlot = mainPlotOf(r);
+    } else if (!subPlotChoice) {
       setError("กรุณาเลือกแปลงย่อย หรือ “ส่วนกลาง Plant”");
       return;
     }
@@ -139,7 +175,8 @@ export function ExpenseForm({
       setPhase("saving");
       const result = await saveExpense({
         ...values,
-        sub_plot_id: subPlotChoice === OVERHEAD ? null : subPlotChoice,
+        sub_plot_id: mainPlot,
+        plot_split: plotSplit,
         amount,
         receipt_url: receiptUrl,
         fuel_type: isFuel ? values.fuel_type : null,
@@ -189,6 +226,7 @@ export function ExpenseForm({
             onChange={(e) => {
               setValues((v) => ({ ...v, plant_id: e.target.value }));
               setSubPlotChoice("");
+              setSplitRows([]);
             }}
             className={inputClass}
           >
@@ -202,6 +240,102 @@ export function ExpenseForm({
             ))}
           </select>
         </Field>
+        {splitting ? (
+          <fieldset className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 sm:col-span-2">
+            <legend className="px-1 text-sm font-medium text-slate-700">
+              แบ่งค่าใช้จ่ายให้หลายแปลง<span className="ml-0.5 text-rose-600">*</span>
+            </legend>
+            <div role="radiogroup" aria-label="วิธีแบ่ง" className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  ["percent", "ตาม % (รวม 100%)"],
+                  ["tons", "ตามน้ำหนักตัน (ประมาณ)"],
+                ] as const
+              ).map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={splitMode === m}
+                  onClick={() => setSplitMode(m)}
+                  className={
+                    splitMode === m
+                      ? "rounded-lg border-2 border-emerald-600 bg-white px-2 py-1.5 text-sm font-semibold text-emerald-800"
+                      : "rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {splitRows.map((r, i) => {
+              const v = parseMoney(r.value) || 0;
+              const share = splitTotal > 0 ? v / splitTotal : 0;
+              return (
+                <div key={i} className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label={`แปลงที่ ${i + 1}`}
+                    value={r.sub_plot_id}
+                    onChange={(e) => updateSplitRow(i, { sub_plot_id: e.target.value })}
+                    className={`${inputClass} min-w-0 flex-1`}
+                  >
+                    <option value="" disabled>
+                      เลือกแปลง
+                    </option>
+                    {subPlots.map((s) => (
+                      <option key={s.id} value={s.id} disabled={s.id !== r.sub_plot_id && splitRows.some((x) => x.sub_plot_id === s.id)}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="flex items-center gap-1">
+                    <input
+                      aria-label={splitMode === "percent" ? `% ของแปลงที่ ${i + 1}` : `ตันโดยประมาณของแปลงที่ ${i + 1}`}
+                      inputMode="decimal"
+                      value={r.value}
+                      onChange={(e) => updateSplitRow(i, { value: e.target.value })}
+                      className={`${inputClass} w-20 text-right tabular-nums sm:w-24`}
+                      placeholder={splitMode === "percent" ? "%" : "ตัน"}
+                    />
+                    <span className="w-8 text-xs text-slate-500">{splitMode === "percent" ? "%" : "ตัน"}</span>
+                  </span>
+                  <span className="w-24 text-right text-xs text-slate-600 tabular-nums">
+                    {totalAmount > 0 && share > 0 ? `฿${formatMoney(Math.round(totalAmount * share * 100) / 100)}` : ""}
+                    {splitMode === "tons" && share > 0 && <span className="block text-slate-400">{formatDecimal(share * 100, 1)}%</span>}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removeSplitRow(i)}
+                    className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    aria-label={`เอาแปลงที่ ${i + 1} ออก`}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() =>
+                  setSplitRows((rows) => [
+                    ...rows,
+                    { sub_plot_id: "", value: splitMode === "percent" && splitTotal < 100 ? String(Math.round((100 - splitTotal) * 100) / 100) : "" },
+                  ])
+                }
+                disabled={splitRows.length >= subPlots.length}
+                className="font-medium text-emerald-700 hover:underline disabled:opacity-40"
+              >
+                + เพิ่มแปลง
+              </button>
+              <span className={splitMode === "percent" && Math.abs(splitTotal - 100) > 0.01 ? "font-medium text-rose-700" : "text-emerald-800"}>
+                {splitMode === "percent"
+                  ? `รวม ${formatDecimal(splitTotal, 2)}% (ต้องได้ 100%)`
+                  : `รวม ${formatDecimal(splitTotal, 2)} ตัน · แบ่งเงินตามสัดส่วนตัน`}
+              </span>
+            </div>
+          </fieldset>
+        ) : (
         <Field label="แปลงย่อย / ส่วนกลาง" htmlFor="exp-subplot" required>
           <select
             id="exp-subplot"
@@ -221,7 +355,13 @@ export function ExpenseForm({
               </option>
             ))}
           </select>
+          {subPlots.length > 1 && (
+            <button type="button" onClick={startSplit} className="mt-1 text-xs font-medium text-emerald-700 hover:underline">
+              + แบ่งค่าใช้จ่ายนี้ให้หลายแปลง (ตาม % หรือ ตัน)
+            </button>
+          )}
         </Field>
+        )}
         <Field label="หมวดค่าใช้จ่าย" htmlFor="exp-category" required>
           <select
             id="exp-category"

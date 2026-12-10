@@ -3,7 +3,7 @@ import { Building2 } from "lucide-react";
 import { DualProgress, ProgressLegend } from "@/components/ui/progress";
 import { VarianceBadge } from "@/components/ui/variance-badge";
 import type { PlantTableGroup, Totals } from "@/lib/dashboard";
-import { formatBaht, formatNumber, formatPercent, percentOf } from "@/lib/format";
+import { formatBaht, formatNumber, formatTonNumber, formatPercent, percentOf } from "@/lib/format";
 import { PlotLink } from "@/components/plots/plot-link";
 
 function Money({ value, strong = false }: { value: number; strong?: boolean }) {
@@ -48,7 +48,7 @@ function TotalsRow({
       <td className="px-3 py-3 text-right tabular-nums">{formatNumber(totals.areaRai)}</td>
       <td className="px-3 py-3" />
       <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap">
-        {formatNumber(totals.deliveredTons)} / {formatNumber(totals.targetTons)}
+        {formatTonNumber(totals.deliveredTons)} / {formatTonNumber(totals.targetTons)}
       </td>
       <td className="px-3 py-3 text-right">
         <Money value={totals.totalCost} strong />
@@ -170,7 +170,7 @@ export function SubPlotTable({
                       <VarianceBadge percent={row.variancePercent} label={row.varianceLabel} />
                     </td>
                     <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap text-slate-700">
-                      {formatNumber(row.deliveredTons)} / {formatNumber(row.targetTons)}
+                      {formatTonNumber(row.deliveredTons)} / {formatTonNumber(row.targetTons)}
                       <p className="text-xs text-slate-400">
                         {formatPercent(percentOf(row.deliveredTons, row.targetTons))}
                       </p>

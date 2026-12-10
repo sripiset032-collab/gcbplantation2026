@@ -24,7 +24,7 @@ export function ActivityCard({
 }) {
   const a = activity;
   return (
-    <article className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <article id={`act-${a.key}`} className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       {a.photoUrl ? (
         <button type="button" onClick={onOpenPhoto} className="group relative block aspect-[16/10] w-full overflow-hidden bg-slate-100" aria-label={`ดูรูป ${a.taskName}`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -126,9 +126,15 @@ export function ActivityCard({
             {a.creatorName ?? "ไม่ระบุผู้บันทึก"}
           </span>
           <span className="flex shrink-0 gap-1">
+            {!onEdit && <span className="text-[11px] text-slate-400">แก้ไขได้เฉพาะผู้บันทึก/ฝ่ายบัญชี</span>}
             {onEdit && (
-              <button type="button" onClick={onEdit} className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800" aria-label={`แก้ไข ${a.taskName}`}>
-                <Pencil className="size-4" />
+              <button
+                type="button"
+                onClick={onEdit}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-sm font-medium text-emerald-800 hover:bg-emerald-100"
+                aria-label={`แก้ไข ${a.taskName}`}
+              >
+                <Pencil className="size-4" aria-hidden /> แก้ไข
               </button>
             )}
             {onDelete && (

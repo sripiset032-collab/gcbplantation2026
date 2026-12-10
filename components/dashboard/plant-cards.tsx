@@ -3,7 +3,7 @@ import clsx from "clsx";
 import { Building2, Layers, MapPin, UserRound, X } from "lucide-react";
 import { DualProgress, ProgressBar } from "@/components/ui/progress";
 import type { PlantCardData } from "@/lib/dashboard";
-import { formatBaht, formatNumber, formatPercent, percentOf } from "@/lib/format";
+import { formatBaht, formatNumber, formatPercent, formatTonNumber, percentOf } from "@/lib/format";
 
 export function PlantCards({
   plants,
@@ -117,7 +117,7 @@ export function PlantCards({
                   <p className="flex justify-between text-xs text-slate-500">
                     <span>ตันส่งมอบ</span>
                     <span className="tabular-nums text-slate-700">
-                      {formatNumber(plant.deliveredTons)} / {formatNumber(plant.targetTons)} ตัน (
+                      {formatTonNumber(plant.deliveredTons)} / {formatTonNumber(plant.targetTons)} ตัน (
                       {formatPercent(tonsPct)})
                     </span>
                   </p>

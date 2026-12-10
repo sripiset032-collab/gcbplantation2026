@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Sarabun } from "next/font/google";
+import { Charm, Inter, Sarabun } from "next/font/google";
 import "./globals.css";
 
 const inter = Inter({
@@ -13,6 +13,15 @@ const sarabun = Sarabun({
   weight: ["300", "400", "500", "600", "700"],
   variable: "--font-sarabun",
   display: "swap",
+});
+
+// ลายมือสำหรับลายเซ็นอิเล็กทรอนิกส์ในใบส่งสินค้า (step 24) เมื่อยังไม่ได้อัปโหลดรูปลายเซ็น
+const charm = Charm({
+  subsets: ["thai", "latin"],
+  weight: ["700"],
+  variable: "--font-signature",
+  display: "swap",
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -39,7 +48,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="th" className={`${inter.variable} ${sarabun.variable}`}>
+    <html lang="th" className={`${inter.variable} ${sarabun.variable} ${charm.variable}`}>
       <body className="min-h-dvh font-sans">{children}</body>
     </html>
   );

@@ -14,8 +14,13 @@ export interface DeliveryInput {
   customer_id: string | null;
   customer_name: string;
   product: string;
-  /** Step 20b: tons per sub-plot when one sale comes from several plots (empty/1 = sub_plot_id only) */
-  plots: { sub_plot_id: string; tons: number }[];
+  /** Step 20b: tons per sub-plot when one sale comes from several plots (empty/1 = sub_plot_id only); rai = ไร่ที่ตัด (step 24) */
+  plots: { sub_plot_id: string; tons: number; rai?: number | null }[];
+  /** Step 24: สาขา/ที่อยู่ลูกค้าที่เลือก (พิมพ์ในใบส่งสินค้า) */
+  customer_branch: string;
+  customer_address: string;
+  /** Step 24: จำนวนไร่ที่ตัด (ภายใน ไม่แสดงในใบส่งสินค้า) — split = ผลรวมไร่ของแต่ละแปลง */
+  cut_rai: number | null;
   /** ผู้ตัดหญ้า: 'วิสาหกิจ' | 'SCG' — only for plants with an SCG grass rate (step 20) */
   cut_by: string | null;
   truck_plate: string;
@@ -46,11 +51,14 @@ export type SaveDeliveryResult = { ok: true; id: string; dnNumber: string } | { 
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const CUT_BY = ["วิสาหกิจ", "SCG"];
+const NEEDS_SQL_24 = "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 24 (step24.sql) ใน Supabase ก่อน (ใช้กับสาขาลูกค้า/จำนวนไร่ที่ตัด)";
+const STEP24_COLS = /customer_branch|customer_address|cut_rai/;
 const NEEDS_SQL_20 = "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 20 (step20-multi-plot-cut.sql) ใน Supabase ก่อน";
 
 function refresh() {
   revalidatePath("/deliveries");
   revalidatePath("/dashboard");
+  revalidatePath("/activities");
 }
 
 export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryResult> {
@@ -66,6 +74,8 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
   if (!Number.isFinite(input.net_weight_tons) || input.net_weight_tons <= 0) return { ok: false, error: "น้ำหนักสุทธิต้องมากกว่า 0" };
   if (!Number.isFinite(input.price_per_ton) || input.price_per_ton < 0) return { ok: false, error: "ราคาต่อตันต้องเป็น 0 หรือมากกว่า" };
   if (input.cut_by !== null && !CUT_BY.includes(input.cut_by)) return { ok: false, error: "กรุณาเลือกผู้ตัดหญ้า" };
+  const okRai = (x: number | null | undefined) => x == null || (Number.isFinite(x) && x >= 0 && x < 100000);
+  if (!okRai(input.cut_rai) || input.plots.some((p) => !okRai(p.rai))) return { ok: false, error: "จำนวนไร่ที่ตัดต้องเป็นตัวเลขไม่ติดลบ" };
   const split = input.plots.length > 1;
   if (split) {
     if (input.plots.some((p) => !p.sub_plot_id)) return { ok: false, error: "กรุณาเลือกแปลงให้ครบทุกแถว" };
@@ -76,6 +86,9 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
       return { ok: false, error: `ตันของแต่ละแปลงรวมกันได้ ${sum.toFixed(3)} ตัน ต้องเท่ากับน้ำหนักสุทธิ ${input.net_weight_tons.toFixed(3)} ตัน` };
     // main plot of the sale = the one with the most tons
     input.sub_plot_id = [...input.plots].sort((a, b) => b.tons - a.tons)[0].sub_plot_id;
+    // ไร่ที่ตัดรวม = ผลรวมของแต่ละแปลง (ถ้าใส่)
+    const rais = input.plots.map((p) => p.rai).filter((x): x is number => x != null);
+    if (rais.length) input.cut_rai = Math.round(rais.reduce((a, x) => a + x, 0) * 100) / 100;
   }
 
   const row = {
@@ -101,6 +114,12 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
   };
   // Only sent when chosen, so plants without the SCG option work before the step-20 SQL
   if (input.cut_by) Object.assign(row, { cut_by: input.cut_by });
+  // Step 24 columns: only sent when used, so the form still works before the SQL is run
+  const branch = (input.customer_branch ?? "").trim();
+  const address = (input.customer_address ?? "").trim();
+  const cutRai = input.cut_rai == null ? null : Math.round(input.cut_rai * 100) / 100;
+  if (branch || address || input.id) Object.assign(row, { customer_branch: branch || null, customer_address: address || null });
+  if (cutRai !== null || input.id) Object.assign(row, { cut_rai: cutRai });
 
   const supabase = await createClient();
 
@@ -113,7 +132,16 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
 
   if (input.id) {
     if (profile.role === "staff") return { ok: false, error: "หัวหน้าแปลงแก้ไขรายการส่งมอบไม่ได้ กรุณาแจ้งฝ่ายบัญชี" };
-    const { data, error } = await supabase.from("deliveries").update(row).eq("id", input.id).select("id, dn_number");
+    let { data, error } = await supabase.from("deliveries").update(row).eq("id", input.id).select("id, dn_number");
+    if (error && STEP24_COLS.test(error.message ?? "") && !branch && !address && cutRai === null) {
+      // SQL ขั้นที่ 24 ยังไม่ได้รัน และไม่ได้ใช้ช่องใหม่: บันทึกแบบเดิม
+      const legacy: Record<string, unknown> = { ...row };
+      delete legacy.customer_branch;
+      delete legacy.customer_address;
+      delete legacy.cut_rai;
+      ({ data, error } = await supabase.from("deliveries").update(legacy).eq("id", input.id).select("id, dn_number"));
+    }
+    if (error && STEP24_COLS.test(error.message ?? "")) return { ok: false, error: NEEDS_SQL_24 };
     if (error && /cut_by/.test(error.message ?? "")) return { ok: false, error: NEEDS_SQL_20 };
     if (error && /product|ticket_no|payment_|delivery_photo/.test(error.message ?? ""))
       return { ok: false, error: "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 8 และ 9 ใน Supabase ก่อน" };
@@ -133,6 +161,7 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
     .single();
   if (error || !data) {
     if (error?.code === "42501") return { ok: false, error: "คุณบันทึกการส่งมอบได้เฉพาะ Plant ที่ได้รับมอบหมายเท่านั้น" };
+    if (error && STEP24_COLS.test(error.message ?? "")) return { ok: false, error: NEEDS_SQL_24 };
     if (error && /cut_by/.test(error.message ?? "")) return { ok: false, error: NEEDS_SQL_20 };
     if (error && /product|ticket_no|payment_|delivery_photo/.test(error.message ?? "")) return { ok: false, error: "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 8 และ 9 ใน Supabase ก่อน" };
     return { ok: false, error: error ? thaiDbError(error) : "บันทึกไม่สำเร็จ" };
@@ -155,7 +184,9 @@ async function savePlots(
   if (!split && !editing) return null;
   const { error } = await supabase.rpc("set_delivery_plots", {
     p_delivery: id,
-    p_plots: split ? plots.map((p) => ({ sub_plot_id: p.sub_plot_id, tons: Math.round(p.tons * 1000) / 1000 })) : [],
+    p_plots: split
+      ? plots.map((p) => ({ sub_plot_id: p.sub_plot_id, tons: Math.round(p.tons * 1000) / 1000, rai: p.rai == null ? null : Math.round(p.rai * 100) / 100 }))
+      : [],
   });
   if (!error) return null;
   if (error.code === "PGRST202" || error.code === "42883") {
@@ -196,5 +227,26 @@ export async function deleteDelivery(id: string): Promise<ActionResult> {
   if (!data?.length) return { ok: false, error: NO_PERMISSION };
 
   refresh();
+  return { ok: true };
+}
+
+/** Step 24: เลือกผู้ลงนามอิเล็กทรอนิกส์ (ผู้ส่งสินค้า) ในใบส่งสินค้า · null = ไม่ลงนาม */
+export async function setDnSigner(deliveryId: string, signerId: string | null): Promise<ActionResult> {
+  const { userId, profile } = await requireSession();
+  if (profile.role === "staff") return { ok: false, error: "เฉพาะฝ่ายบัญชีหรือผู้บริหารเท่านั้นที่ลงนามใบส่งสินค้าได้" };
+  const supabase = await createClient();
+  if (signerId) {
+    const { data: signer } = await supabase.from("dn_signers").select("id, active").eq("id", signerId).maybeSingle<{ id: string; active: boolean }>();
+    if (!signer || !signer.active) return { ok: false, error: "ไม่พบผู้ลงนามที่เลือก" };
+  }
+  const { data, error } = await supabase
+    .from("deliveries")
+    .update({ dn_signer_id: signerId, dn_signed_at: signerId ? new Date().toISOString() : null, dn_signed_by: signerId ? userId : null })
+    .eq("id", deliveryId)
+    .select("id");
+  if (error && /dn_sign/.test(error.message ?? "")) return { ok: false, error: NEEDS_SQL_24 };
+  if (error) return { ok: false, error: thaiDbError(error) };
+  if (!data?.length) return { ok: false, error: NO_PERMISSION };
+  revalidatePath(`/dn/${deliveryId}`);
   return { ok: true };
 }

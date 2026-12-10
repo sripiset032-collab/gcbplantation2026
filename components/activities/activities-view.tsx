@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, ClipboardList, Plus, UserRound, Wallet } from "lucide-react";
 import { deleteActivity } from "@/app/(app)/activities/actions";
 import { ActivityCard } from "@/components/activities/activity-card";
 import { ActivityForm, newPlotDraft, type ActivityFormState } from "@/components/activities/activity-form";
 import { SubPlotCard } from "@/components/activities/sub-plot-card";
+import { CutProgress } from "@/components/activities/cut-progress";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button, inputClass } from "@/components/ui/form";
 import { Lightbox, type LightboxImage } from "@/components/ui/lightbox";
@@ -97,6 +98,19 @@ export function ActivitiesView({
   const canEdit = (a: ActivityEntry) =>
     role === "owner" || role === "admin" || (a.createdBy === userId && writablePlantIds.has(a.plantId));
 
+  // Step 24: /activities?edit=<key> (from the plot page) opens that activity's edit form
+  const openedFromLink = useRef(false);
+  useEffect(() => {
+    if (openedFromLink.current) return;
+    const key = new URLSearchParams(window.location.search).get("edit");
+    const target = key ? data.entries.find((a) => a.key === key) : undefined;
+    if (!target) return;
+    openedFromLink.current = true;
+    if (canEdit(target)) openEdit(target);
+    setTimeout(() => document.getElementById(`act-${target.key}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 200);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.entries]);
+
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -147,6 +161,8 @@ export function ActivitiesView({
           </section>
         ),
       )}
+
+      <CutProgress rows={data.cutLog} today={data.today} />
 
       <section aria-labelledby="timeline-title" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3">

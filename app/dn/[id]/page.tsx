@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { notFound } from "next/navigation";
 import { PrintToolbar } from "@/components/dn/print-toolbar";
+import { SignerPicker } from "@/components/dn/signer-picker";
+import { loadDnSigners, signatureText } from "@/lib/dn-signers";
 import { requireSession } from "@/lib/auth";
 import { bahtText } from "@/lib/baht-text";
 import { PRODUCT_DOC } from "@/lib/constants";
@@ -31,6 +33,10 @@ interface Row {
   payment_amount?: number | string | null;
   payment_ref?: string | null;
   payment_memo?: string | null;
+  customer_branch?: string | null;
+  customer_address?: string | null;
+  dn_signer_id?: string | null;
+  dn_signed_at?: string | null;
 }
 
 const NAVY = "#1f3a5f";
@@ -120,15 +126,21 @@ function Evidence({ url, alt, maxH }: { url: string; alt: string; maxH: string }
 export default async function DeliveryNotePage({ params }: { params: Promise<{ id: string }> }) {
   const d = await loadDelivery((await params).id);
   if (!d) notFound();
+  const { profile } = await requireSession();
   const supabase = await createClient();
 
-  const [plantRes, customerRes, doc] = await Promise.all([
+  const [plantRes, customerRes, doc, signerList] = await Promise.all([
     supabase.from("plants").select("*").eq("id", d.plant_id).maybeSingle<{ name: string; dn_label?: string | null; source?: string | null }>(),
     d.customer_id
       ? supabase.from("customers").select("*").eq("id", d.customer_id).maybeSingle<{ notes?: string | null; payment_terms_days?: number | null }>()
       : Promise.resolve({ data: null }),
     loadDocumentSettings(supabase),
+    loadDnSigners(supabase),
   ]);
+  const signer = d.dn_signer_id ? (signerList.signers.find((s) => s.id === d.dn_signer_id) ?? null) : null;
+  const signedDate = d.dn_signed_at
+    ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date(d.dn_signed_at))
+    : null;
   const plant = plantRes.data;
   const customer = customerRes.data;
 
@@ -160,6 +172,14 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
         }
       `}</style>
       <PrintToolbar title={`${d.dn_number} ${d.customer_name}`} />
+      <SignerPicker
+        deliveryId={d.id}
+        canSign={profile.role === "owner" || profile.role === "admin"}
+        current={d.dn_signer_id ?? null}
+        signers={signerList.signers
+          .filter((s) => s.active || s.id === d.dn_signer_id)
+          .map((s) => ({ id: s.id, label: `${s.account} (${s.nameTh})` }))}
+      />
 
       {/* ---------- Page 1: delivery note ---------- */}
       <Sheet last={!hasAttachments && !hasPayment}>
@@ -173,7 +193,16 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
         <section className="mt-4 flex flex-wrap justify-between gap-x-6 gap-y-1 text-[15px]">
           <dl className="grid grid-cols-[auto_1fr] gap-x-6">
             <dt>ลูกค้า :</dt>
-            <dd className="font-medium">{d.customer_name}</dd>
+            <dd className="font-medium">
+              {d.customer_name}
+              {d.customer_branch ? ` (${d.customer_branch})` : ""}
+            </dd>
+            {d.customer_address && (
+              <>
+                <dt>ที่อยู่ :</dt>
+                <dd className="max-w-[95mm] text-[14px] leading-snug whitespace-pre-line">{d.customer_address}</dd>
+              </>
+            )}
             <dt>วันที่ส่งสินค้า :</dt>
             <dd>{thaiDate(date)}</dd>
           </dl>
@@ -275,17 +304,38 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
 
         <p className="mt-6 text-center text-base text-slate-700 italic">ได้รับสินค้าตามรายการข้างต้นไว้ถูกต้องครบถ้วนและอยู่ในสภาพเรียบร้อยแล้ว</p>
         <section className="mt-8 grid grid-cols-2 gap-6 text-center text-[14px]">
-          {[
-            { role: "ผู้ส่งสินค้า", name: "........................................" },
-            { role: "ผู้รับสินค้า", name: ` ${d.customer_name} ` },
-          ].map((s) => (
-            <div key={s.role} className="min-w-0 space-y-1.5">
+          {/* ผู้ส่งสินค้า: ลายเซ็นอิเล็กทรอนิกส์ (step 24) หรือเว้นว่างให้เซ็นมือ */}
+          <div className="min-w-0 space-y-1.5">
+            {signer ? (
+              <div className="relative">
+                <p className="flex items-end justify-center gap-1">
+                  <span className="shrink-0">ลงชื่อ</span>
+                  <span className="relative inline-flex h-14 w-52 items-end justify-center border-b border-dotted border-slate-500">
+                    {signer.signatureUrl ? (
+                      <img src={signer.signatureUrl} alt={`ลายเซ็น ${signer.nameTh}`} className="absolute bottom-0.5 max-h-14 max-w-full object-contain" />
+                    ) : (
+                      <span className="dn-signature absolute bottom-0.5 text-[26px] whitespace-nowrap" style={{ color: NAVY }}>
+                        {signatureText(signer)}
+                      </span>
+                    )}
+                  </span>
+                </p>
+                <p className="mt-0.5 text-[10px] text-slate-500">ลงนามอิเล็กทรอนิกส์{signedDate ? ` ${thaiDate(signedDate)}` : ""}</p>
+              </div>
+            ) : (
               <p>ลงชื่อ ........................................</p>
-              <p className="truncate">({s.name})</p>
-              <p className="font-bold">{s.role}</p>
-              <p>วันที่ ......../......../........</p>
-            </div>
-          ))}
+            )}
+            <p className="truncate">({signer ? signer.nameTh : "........................................"})</p>
+            {signer?.position && <p className="text-xs text-slate-600">{signer.position}</p>}
+            <p className="font-bold">ผู้ส่งสินค้า</p>
+            <p>วันที่ {signer && signedDate ? thaiDate(signedDate) : "......../......../........"}</p>
+          </div>
+          <div className="min-w-0 space-y-1.5">
+            <p>ลงชื่อ ........................................</p>
+            <p className="truncate">( {d.customer_name} )</p>
+            <p className="font-bold">ผู้รับสินค้า</p>
+            <p>วันที่ ......../......../........</p>
+          </div>
         </section>
       </Sheet>
 

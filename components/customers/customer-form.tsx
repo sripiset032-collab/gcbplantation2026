@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition, type FormEvent } from "react";
+import { Plus, X } from "lucide-react";
 import { saveCustomer, type CustomerInput } from "@/app/(app)/customers/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
 import type { Customer } from "@/lib/customers";
@@ -15,6 +16,7 @@ export function customerToInput(c?: Customer | null): CustomerInput {
     tax_id: c?.tax_id ?? "",
     payment_terms_days: c?.payment_terms_days === null || c?.payment_terms_days === undefined ? "" : String(c.payment_terms_days),
     notes: c?.notes ?? "",
+    branches: c?.branches?.length ? c.branches.map((b) => ({ ...b })) : [{ no: 1, name: "สาขา 1", address: "" }],
   };
 }
 
@@ -35,6 +37,8 @@ export function CustomerForm({
   const [v, setV] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const setBranch = (i: number, patch: Partial<CustomerInput["branches"][number]>) =>
+    setV((s) => ({ ...s, branches: s.branches.map((b, j) => (j === i ? { ...b, ...patch } : b)) }));
   const set = (key: keyof CustomerInput) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV((s) => ({ ...s, [key]: e.target.value }));
 
   function submit(e: FormEvent) {
@@ -65,9 +69,49 @@ export function CustomerForm({
       </div>
       {!compact && (
         <>
-          <Field label="ที่อยู่" htmlFor="cus-address">
-            <textarea id="cus-address" rows={2} value={v.address} onChange={set("address")} className={inputClass} />
-          </Field>
+          <fieldset className="space-y-3 rounded-xl border border-slate-200 p-3">
+            <legend className="px-1 text-sm font-medium text-slate-700">
+              ที่อยู่ <span className="font-normal text-slate-500">· มีได้หลายสาขา เลือกสาขาได้ตอนบันทึกการส่งมอบ</span>
+            </legend>
+            {v.branches.map((b, i) => (
+              <div key={i} className="space-y-1.5 rounded-lg bg-slate-50 p-2.5">
+                <div className="flex items-center gap-2">
+                  <input
+                    aria-label={`ชื่อสาขาที่ ${i + 1}`}
+                    value={b.name}
+                    onChange={(e) => setBranch(i, { name: e.target.value })}
+                    className={`${inputClass} h-9 max-w-56`}
+                    placeholder={`สาขา ${i + 1}`}
+                  />
+                  {v.branches.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setV((s) => ({ ...s, branches: s.branches.filter((_, j) => j !== i) }))}
+                      className="ml-auto grid size-8 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      aria-label={`ลบ ${b.name || `สาขา ${i + 1}`}`}
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  aria-label={`ที่อยู่ ${b.name || `สาขา ${i + 1}`}`}
+                  rows={2}
+                  value={b.address}
+                  onChange={(e) => setBranch(i, { address: e.target.value })}
+                  className={inputClass}
+                  placeholder="บ้านเลขที่ ถนน ตำบล อำเภอ จังหวัด รหัสไปรษณีย์"
+                />
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() => setV((s) => ({ ...s, branches: [...s.branches, { no: s.branches.length + 1, name: `สาขา ${s.branches.length + 1}`, address: "" }] }))}
+              className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline"
+            >
+              <Plus className="size-4" aria-hidden /> เพิ่มที่อยู่สาขา
+            </button>
+          </fieldset>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="เลขประจำตัวผู้เสียภาษี" htmlFor="cus-tax" hint="ไม่บังคับ">
               <input id="cus-tax" inputMode="numeric" value={v.tax_id} onChange={set("tax_id")} className={inputClass} />

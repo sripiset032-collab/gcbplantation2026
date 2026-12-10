@@ -8,7 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 const TRUCK_CATEGORY = "ค่าขนส่ง";
 const DAYS_SHOWN = 14;
 
-const tonFmt = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 3 });
+const tonFmt = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const perTon = (cost: number, tons: number) => (tons > 0 ? cost / tons : null);
 
 interface Day {

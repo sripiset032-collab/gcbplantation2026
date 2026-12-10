@@ -11,9 +11,10 @@ export function AppHeader({ session, plants }: { session: Session; plants: Plant
 
   return (
     <header className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:px-6 lg:px-8">
-      <div className="mr-auto">
+      <div className="mr-auto lg:hidden">
         <Brand />
       </div>
+      <div className="mr-auto hidden lg:block" />
 
       <div className="order-last w-full sm:order-none sm:w-auto">
         <Suspense

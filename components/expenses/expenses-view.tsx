@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import {
@@ -53,6 +53,19 @@ export function ExpensesView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
   const [visible, setVisible] = useState(PAGE);
+  // Step 24: /expenses?focus=<id> (from the plot page) highlights one row
+  const [focusId, setFocusId] = useState<string | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const cat = params.get("category");
+    if (cat) setCategory(cat);
+    const f = params.get("focus");
+    if (!f) return;
+    setFocusId(f);
+    const i = data.expenses.findIndex((x) => x.id === f);
+    if (i >= PAGE) setVisible(i + 1);
+    setTimeout(() => document.getElementById(`exp-${f}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 300);
+  }, [data.expenses]);
 
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -79,13 +92,15 @@ export function ExpensesView({
       (e) =>
         (!from || e.expenseDate >= from) &&
         (!to || e.expenseDate <= to) &&
-        (!subPlot || (subPlot === OVERHEAD ? e.subPlotId === null : e.subPlotId === subPlot)) &&
+        (!subPlot ||
+          (subPlot === OVERHEAD ? e.subPlotId === null : e.subPlotId === subPlot || Boolean(e.plotSplit?.plots.some((p) => p.subPlotId === subPlot)))) &&
         (!category || e.category === category) &&
         (!verification || (verification === "verified" ? e.verified : !e.verified)) &&
         (!q ||
           e.description.toLowerCase().includes(q) ||
           (e.creatorName ?? "").toLowerCase().includes(q) ||
-          (e.subPlotName ?? "ส่วนกลาง").toLowerCase().includes(q)),
+          (e.subPlotName ?? "ส่วนกลาง").toLowerCase().includes(q) ||
+          Boolean(e.plotSplit?.plots.some((p) => p.name.toLowerCase().includes(q)))),
     );
   }, [data.expenses, from, to, subPlot, category, verification, search]);
 
@@ -117,6 +132,7 @@ export function ExpensesView({
       fuel_type: null,
       fuel_price_per_liter: null,
       fuel_allocation: [],
+      plot_split: null,
     });
   }
 
@@ -134,6 +150,12 @@ export function ExpensesView({
       fuel_type: e.fuelType,
       fuel_price_per_liter: e.fuelPricePerLiter,
       fuel_allocation: e.fuelAllocation,
+      plot_split: e.plotSplit
+        ? {
+            mode: e.plotSplit.mode,
+            plots: e.plotSplit.plots.map((p) => ({ sub_plot_id: p.subPlotId, value: (e.plotSplit!.mode === "percent" ? p.percent : p.tons) ?? Math.round(p.share * 10000) / 100 })),
+          }
+        : null,
     });
   }
 
@@ -275,7 +297,7 @@ export function ExpensesView({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {shown.map((e) => (
-                    <tr key={e.id} className="align-top hover:bg-slate-50/60">
+                    <tr key={e.id} id={`exp-${e.id}`} className={clsx("align-top hover:bg-slate-50/60", focusId === e.id && "bg-amber-50 ring-2 ring-amber-300 ring-inset")}>
                       <td className="px-4 py-3 whitespace-nowrap text-slate-700">{formatThaiShortDate(e.expenseDate)}</td>
                       <td className="px-3 py-3">
                         <PlotLabel e={e} />
@@ -323,7 +345,7 @@ export function ExpensesView({
             {/* Mobile cards */}
             <ul className="divide-y divide-slate-100 md:hidden">
               {shown.map((e) => (
-                <li key={e.id} className="flex gap-3 p-4">
+                <li key={e.id} id={`exp-${e.id}`} className={clsx("flex gap-3 p-4", focusId === e.id && "bg-amber-50 ring-2 ring-amber-300 ring-inset")}>
                   <ReceiptThumb e={e} onOpen={() => openReceipt(e)} />
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
@@ -333,7 +355,8 @@ export function ExpensesView({
                     {e.description && <p className="text-sm text-slate-600">{e.description}</p>}
                     <FuelDetails e={e} cutters={data.form.cutters} cutCosts={data.form.cutCosts} />
                     <p className="text-xs text-slate-500">
-                      {formatThaiShortDate(e.expenseDate)} · {e.subPlotName ? <PlotLink id={e.subPlotId} name={e.subPlotName} /> : "ส่วนกลาง Plant"} · {e.plantCode}
+                      {formatThaiShortDate(e.expenseDate)} ·{" "}
+                      {e.plotSplit ? <SplitPlots e={e} /> : e.subPlotName ? <PlotLink id={e.subPlotId} name={e.subPlotName} /> : "ส่วนกลาง Plant"} · {e.plantCode}
                       {e.stageName ? ` · ${e.stageName}` : ""}
                     </p>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -442,7 +465,36 @@ function SummaryTile({
   );
 }
 
+/** Step 24: plots of a split bill, e.g. "A1-1 60% (฿600) · A1-2 40% (฿400)" */
+function SplitPlots({ e }: { e: ExpenseItem }) {
+  if (!e.plotSplit) return null;
+  const unit = (p: NonNullable<ExpenseItem["plotSplit"]>["plots"][number]) =>
+    e.plotSplit!.mode === "tons" && p.tons != null
+      ? `${p.tons.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน`
+      : `${(p.percent ?? p.share * 100).toLocaleString("th-TH", { maximumFractionDigits: 2 })}%`;
+  return (
+    <span>
+      {e.plotSplit.plots.map((p, i) => (
+        <span key={p.subPlotId} className="whitespace-nowrap">
+          {i > 0 && " · "}
+          <PlotLink id={p.subPlotId} name={p.name} /> {unit(p)} ({formatBaht(p.amount)})
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function PlotLabel({ e }: { e: ExpenseItem }) {
+  if (e.plotSplit)
+    return (
+      <>
+        <p className="text-xs font-medium text-emerald-800">แบ่ง {e.plotSplit.plots.length} แปลง ({e.plotSplit.mode === "tons" ? "ตามตัน" : "ตาม %"})</p>
+        <p className="text-xs text-slate-700">
+          <SplitPlots e={e} />
+        </p>
+        <p className="text-xs text-slate-500">{e.plantName}</p>
+      </>
+    );
   return e.subPlotName ? (
     <>
       <p className="text-slate-800"><PlotLink id={e.subPlotId} name={e.subPlotName} /></p>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { CircleAlert, CircleCheck, CircleDashed, FileDown, LoaderCircle, Mail, FileText, Pencil, Plus, RotateCcw, Scale, Search, Trash2, Truck } from "lucide-react";
@@ -36,6 +37,9 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
   const [visible, setVisible] = useState(PAGE);
   const [search, setSearch] = useState("");
+  // Step 24: links from other pages — ?customer=<id> filters, ?focus=<id> highlights one row
+  const [customerFilter, setCustomerFilter] = useState("");
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [subPlot, setSubPlot] = useState("");
   const [product, setProduct] = useState("");
@@ -50,6 +54,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
     const q = search.trim().toLowerCase();
     return data.deliveries.filter(
       (d) =>
+        (!customerFilter || d.customerId === customerFilter) &&
         (!status || d.poStatus === status) &&
         (!subPlot || d.plots.some((x) => x.subPlotId === subPlot)) &&
         (!product || d.product === product) &&
@@ -57,7 +62,22 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         (!to || d.deliveryDate <= to) &&
         (!q || [d.dnNumber, d.customerName, d.customerCode ?? "", d.truckPlate, d.poNumber ?? "", d.product].some((v) => v.toLowerCase().includes(q))),
     );
-  }, [data.deliveries, search, status, subPlot, product, from, to]);
+  }, [data.deliveries, search, status, subPlot, product, from, to, customerFilter]);
+
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const c = q.get("customer");
+    const f = q.get("focus");
+    const p = q.get("product");
+    if (c) setCustomerFilter(c);
+    if (p && (PRODUCTS as readonly string[]).includes(p)) setProduct(p);
+    if (f) {
+      setFocusId(f);
+      const i = data.deliveries.findIndex((d) => d.id === f);
+      if (i >= PAGE) setVisible(i + 1);
+      setTimeout(() => document.getElementById(`dl-${f}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 300);
+    }
+  }, [data.deliveries]);
 
   const totals = useMemo(() => {
     const pending = filtered.filter((d) => d.poStatus === "รอหลักฐาน PO");
@@ -114,7 +134,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
     }
   }
 
-  const filtersActive = Boolean(search || status || subPlot || product || from || to);
+  const filtersActive = Boolean(search || status || subPlot || product || from || to || customerFilter);
 
   function openNew() {
     setDialog({
@@ -125,6 +145,9 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         sub_plot_id: "",
         customer_id: null,
         customer_name: "",
+        customer_branch: "",
+        customer_address: "",
+        cut_rai: null,
         product: PRODUCTS[0],
         cut_by: null,
         plots: [],
@@ -156,9 +179,12 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         sub_plot_id: d.subPlotId,
         customer_id: d.customerId,
         customer_name: d.customerName,
+        customer_branch: d.customerBranch ?? "",
+        customer_address: d.customerAddress ?? "",
+        cut_rai: d.cutRai,
         product: d.product,
         cut_by: d.cutBy,
-        plots: d.plots.length > 1 ? d.plots.map((x) => ({ sub_plot_id: x.subPlotId, tons: x.tons })) : [],
+        plots: d.plots.length > 1 ? d.plots.map((x) => ({ sub_plot_id: x.subPlotId, tons: x.tons, rai: x.rai })) : [],
         truck_plate: d.truckPlate,
         net_weight_tons: d.netWeightTons,
         price_per_ton: d.pricePerTon,
@@ -242,6 +268,11 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
             <span className="shrink-0">ถึง</span>
             <input type="date" aria-label="ถึงวันที่" value={to} onChange={(e) => setTo(e.target.value)} className={`${inputClass} min-w-0`} />
           </label>
+          {customerFilter && (
+            <p className="text-sm text-emerald-800 sm:col-span-2 lg:col-span-4">
+              แสดงเฉพาะลูกค้า: <strong>{data.customerList.find((c) => c.id === customerFilter)?.name ?? data.deliveries.find((d) => d.customerId === customerFilter)?.customerName ?? "-"}</strong>
+            </p>
+          )}
           {filtersActive && (
             <button
               type="button"
@@ -252,6 +283,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                 setProduct("");
                 setFrom("");
                 setTo("");
+                setCustomerFilter("");
               }}
               className="inline-flex items-center gap-1 justify-self-start text-sm font-medium text-emerald-700 hover:underline sm:col-span-2 lg:col-span-4"
             >
@@ -281,13 +313,15 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {shown.map((d) => (
-                    <tr key={d.id} className="align-top hover:bg-slate-50/60">
+                    <tr key={d.id} id={`dl-${d.id}`} className={clsx("align-top hover:bg-slate-50/60", focusId === d.id && "bg-amber-50 ring-2 ring-amber-300 ring-inset")}>
                       <td className="px-4 py-3">
-                        <p className="font-medium whitespace-nowrap text-slate-900">{d.dnNumber}</p>
+                        <a href={`/dn/${d.id}`} target="_blank" rel="noreferrer" className="font-medium whitespace-nowrap text-slate-900 underline decoration-slate-300 decoration-dashed underline-offset-4 hover:text-emerald-700">
+                          {d.dnNumber}
+                        </a>
                         <p className="text-xs text-slate-500">{formatThaiShortDate(d.deliveryDate)}</p>
                       </td>
                       <td className="px-3 py-3">
-                        <p className="text-slate-900">{d.customerName}</p>
+                        <CustomerName d={d} />
                         <ProductChip product={d.product} />
                         <CutByChip cutBy={d.cutBy} />
                         {d.truckPlate && (
@@ -303,6 +337,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                       <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap text-slate-700">
                         {tons.format(d.netWeightTons)} ตัน
                         <p className="text-xs text-slate-400">× {formatBahtExact(d.pricePerTon)}</p>
+                        <RaiYield d={d} />
                       </td>
                       <td className="px-3 py-3 text-right font-semibold tabular-nums whitespace-nowrap text-slate-900">{formatBahtExact(d.totalAmount)}</td>
                       <td className="px-3 py-3">
@@ -337,12 +372,15 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
 
             <ul className="divide-y divide-slate-100 md:hidden">
               {shown.map((d) => (
-                <li key={d.id} className="space-y-2 p-4">
+                <li key={d.id} id={`dl-${d.id}`} className={clsx("space-y-2 p-4", focusId === d.id && "bg-amber-50 ring-2 ring-amber-300 ring-inset")}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-medium text-slate-900">{d.customerName}</p>
+                      <CustomerName d={d} />
                       <p className="text-xs text-slate-500">
-                        {d.dnNumber} · {formatThaiShortDate(d.deliveryDate)}
+                        <a href={`/dn/${d.id}`} target="_blank" rel="noreferrer" className="underline decoration-dashed underline-offset-4">
+                          {d.dnNumber}
+                        </a>{" "}
+                        · {formatThaiShortDate(d.deliveryDate)}
                       </p>
                     </div>
                     <p className="font-semibold tabular-nums whitespace-nowrap text-slate-900">{formatBahtExact(d.totalAmount)}</p>
@@ -351,6 +389,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
                     <ProductChip product={d.product} /> <CutByChip cutBy={d.cutBy} /> {tons.format(d.netWeightTons)} ตัน × {formatBahtExact(d.pricePerTon)} · <DeliveryPlots d={d} /> ({d.plantCode})
                     {d.truckPlate ? ` · ${d.truckPlate}` : ""}
                   </p>
+                  <RaiYield d={d} />
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <PoCell d={d} onOpen={openFile} />
                     <Actions
@@ -632,6 +671,32 @@ function Actions({
         </button>
       )}
     </div>
+  );
+}
+
+/** Customer name linking to the customer list (step 24) */
+function CustomerName({ d }: { d: DeliveryItem }) {
+  return (
+    <p className="text-slate-900">
+      {d.customerId ? (
+        <Link href={`/customers?focus=${d.customerId}`} className="font-medium underline decoration-slate-300 decoration-dashed underline-offset-4 hover:text-emerald-700">
+          {d.customerName}
+        </Link>
+      ) : (
+        d.customerName
+      )}
+      {d.customerBranch && <span className="text-xs text-slate-500"> · {d.customerBranch}</span>}
+    </p>
+  );
+}
+
+/** ไร่ที่ตัด + Yield ตัน/ไร่ (ภายใน · step 24) */
+function RaiYield({ d }: { d: DeliveryItem }) {
+  if (d.cutRai == null || d.cutRai <= 0) return null;
+  return (
+    <p className="text-xs text-emerald-700 tabular-nums">
+      {d.cutRai.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่ · {(d.netWeightTons / d.cutRai).toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน/ไร่
+    </p>
   );
 }
 

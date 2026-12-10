@@ -53,19 +53,22 @@ export function DeliveryForm({
 
   const subPlots = useMemo(() => form.subPlots.filter((s) => s.plantId === values.plant_id), [form.subPlots, values.plant_id]);
   // Step 20b: one sale split over several plots (rows of plot + tons); empty = single plot
-  const [split, setSplit] = useState<{ sub_plot_id: string; tons: string }[]>(
-    initial.plots.length > 1 ? initial.plots.map((p) => ({ sub_plot_id: p.sub_plot_id, tons: String(p.tons) })) : [],
+  const [split, setSplit] = useState<{ sub_plot_id: string; tons: string; rai: string }[]>(
+    initial.plots.length > 1 ? initial.plots.map((p) => ({ sub_plot_id: p.sub_plot_id, tons: String(p.tons), rai: p.rai == null ? "" : String(p.rai) })) : [],
   );
+  // Step 24: ไร่ที่ตัด (ภายใน ไม่แสดงในใบส่งสินค้า)
+  const [raiText, setRaiText] = useState(initial.cut_rai == null ? "" : String(initial.cut_rai));
+  const splitRai = split.reduce((a, r) => a + (toNumber(r.rai) || 0), 0);
   const splitSum = split.reduce((a, r) => a + (toNumber(r.tons) || 0), 0);
   const splitDiff = Math.round(((toNumber(weightText) || 0) - splitSum) * 1000) / 1000;
 
   function startSplit() {
     setSplit([
-      { sub_plot_id: values.sub_plot_id, tons: weightText },
-      { sub_plot_id: "", tons: "" },
+      { sub_plot_id: values.sub_plot_id, tons: weightText, rai: raiText },
+      { sub_plot_id: "", tons: "", rai: "" },
     ]);
   }
-  function updateSplit(i: number, patch: Partial<{ sub_plot_id: string; tons: string }>) {
+  function updateSplit(i: number, patch: Partial<{ sub_plot_id: string; tons: string; rai: string }>) {
     setSplit((rows) => rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   }
   function removeSplit(i: number) {
@@ -73,6 +76,7 @@ export function DeliveryForm({
       const next = rows.filter((_, j) => j !== i);
       if (next.length > 1) return next;
       if (next[0]?.sub_plot_id) set({ sub_plot_id: next[0].sub_plot_id });
+      if (next[0]?.rai) setRaiText(next[0].rai);
       return [];
     });
   }
@@ -110,9 +114,12 @@ export function DeliveryForm({
   }
 
   function chooseCustomer(customer: Customer | null) {
+    const branch = customer?.branches[0];
     set({
       customer_id: customer?.id ?? null,
       customer_name: customer?.name ?? "",
+      customer_branch: branch?.name ?? "",
+      customer_address: branch?.address ?? "",
       ...(dueTouched ? {} : { payment_due_date: dueFor(values.delivery_date, customer) }),
     });
     const price = customer ? lastPrice(customer.name, values.product) : 0;
@@ -151,7 +158,11 @@ export function DeliveryForm({
     } else if (!values.sub_plot_id) {
       return setError("กรุณาเลือกแปลงย่อย");
     }
-    const plots = split.length > 1 ? split.map((r) => ({ sub_plot_id: r.sub_plot_id, tons: toNumber(r.tons) })) : [];
+    const raiOf = (t: string) => (t.trim() === "" ? null : toNumber(t));
+    if (split.length > 1 ? split.some((r) => r.rai.trim() !== "" && !(toNumber(r.rai) >= 0)) : raiText.trim() !== "" && !(toNumber(raiText) >= 0))
+      return setError("จำนวนไร่ที่ตัดต้องเป็นตัวเลข");
+    const plots = split.length > 1 ? split.map((r) => ({ sub_plot_id: r.sub_plot_id, tons: toNumber(r.tons), rai: raiOf(r.rai) })) : [];
+    const cutRai = split.length > 1 ? (split.some((r) => r.rai.trim() !== "") ? Math.round(splitRai * 100) / 100 : null) : raiOf(raiText);
     const mainPlot = plots.length ? [...plots].sort((a, b) => b.tons - a.tons)[0].sub_plot_id : values.sub_plot_id;
     startTransition(async () => {
       let ticketUrl = values.weighbridge_ticket_url;
@@ -174,6 +185,7 @@ export function DeliveryForm({
         ...values,
         cut_by: cutBy,
         plots,
+        cut_rai: cutRai,
         sub_plot_id: mainPlot,
         net_weight_tons: toNumber(weightText),
         price_per_ton: toNumber(priceText),
@@ -230,6 +242,29 @@ export function DeliveryForm({
               }}
             />
           </div>
+        )}
+        {selected && selected.branches.length > 0 && (
+          <Field label="สาขา / ที่อยู่จัดส่ง" htmlFor="dl-branch" className="sm:col-span-2" hint={values.customer_address || undefined}>
+            <select
+              id="dl-branch"
+              value={values.customer_branch}
+              onChange={(e) => {
+                const b = selected.branches.find((x) => x.name === e.target.value);
+                set({ customer_branch: b?.name ?? "", customer_address: b?.address ?? "" });
+              }}
+              className={inputClass}
+            >
+              <option value="">ไม่ระบุสาขา</option>
+              {values.customer_branch && !selected.branches.some((b) => b.name === values.customer_branch) && (
+                <option value={values.customer_branch}>{values.customer_branch} (ตามเอกสารเดิม)</option>
+              )}
+              {selected.branches.map((b) => (
+                <option key={b.no} value={b.name}>
+                  {b.name} · {b.address.length > 60 ? `${b.address.slice(0, 60)}…` : b.address}
+                </option>
+              ))}
+            </select>
+          </Field>
         )}
         <Field label="วันที่ส่งมอบ" htmlFor="dl-date" required>
           <input id="dl-date" type="date" required value={values.delivery_date} onChange={(e) => onDate(e.target.value)} className={inputClass} />
@@ -298,8 +333,16 @@ export function DeliveryForm({
                   inputMode="decimal"
                   value={r.tons}
                   onChange={(e) => updateSplit(i, { tons: e.target.value })}
-                  className={`${inputClass} w-24 shrink-0 text-right tabular-nums sm:w-32`}
+                  className={`${inputClass} w-20 shrink-0 text-right tabular-nums sm:w-28`}
                   placeholder="ตัน"
+                />
+                <input
+                  aria-label={`ไร่ที่ตัดของแปลงที่ ${i + 1}`}
+                  inputMode="decimal"
+                  value={r.rai}
+                  onChange={(e) => updateSplit(i, { rai: e.target.value })}
+                  className={`${inputClass} w-16 shrink-0 text-right tabular-nums sm:w-24`}
+                  placeholder="ไร่"
                 />
                 <button
                   type="button"
@@ -314,7 +357,7 @@ export function DeliveryForm({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <button
                 type="button"
-                onClick={() => setSplit((rows) => [...rows, { sub_plot_id: "", tons: splitDiff > 0 ? String(splitDiff) : "" }])}
+                onClick={() => setSplit((rows) => [...rows, { sub_plot_id: "", tons: splitDiff > 0 ? String(splitDiff) : "", rai: "" }])}
                 className="font-medium text-emerald-700 hover:underline"
                 disabled={split.length >= subPlots.length}
               >
@@ -323,6 +366,7 @@ export function DeliveryForm({
               <span className={`tabular-nums ${Math.abs(splitDiff) > 0.001 ? "font-medium text-rose-700" : "text-emerald-800"}`}>
                 รวม {splitSum.toLocaleString("th-TH", { maximumFractionDigits: 3 })} / น้ำหนักสุทธิ {(toNumber(weightText) || 0).toLocaleString("th-TH", { maximumFractionDigits: 3 })} ตัน
                 {Math.abs(splitDiff) > 0.001 && ` (${splitDiff > 0 ? "ขาด" : "เกิน"} ${Math.abs(splitDiff).toLocaleString("th-TH", { maximumFractionDigits: 3 })})`}
+                {splitRai > 0 && ` · ${splitRai.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่ · Yield ${(splitSum / splitRai).toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน/ไร่`}
               </span>
             </div>
           </fieldset>
@@ -396,6 +440,20 @@ export function DeliveryForm({
         <Field label="ราคาต่อตัน (บาท)" htmlFor="dl-price" required>
           <input id="dl-price" required inputMode="decimal" pattern="[0-9,]*\.?[0-9]{0,2}" value={priceText} onChange={(e) => setPriceText(e.target.value)} className={`${inputClass} text-right tabular-nums`} placeholder="0.00" />
         </Field>
+        {split.length === 0 && (
+          <Field
+            label="จำนวนไร่ที่ตัด (ภายใน · ไม่แสดงในใบส่งสินค้า)"
+            htmlFor="dl-rai"
+            className="sm:col-span-2"
+            hint={
+              toNumber(raiText) > 0 && toNumber(weightText) > 0
+                ? `Yield ${(toNumber(weightText) / toNumber(raiText)).toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน/ไร่ · ดูความคืบหน้าการตัดที่หน้า กิจกรรม`
+                : "ใช้คำนวณ Yield ตัน/ไร่ และความคืบหน้าการตัดในหน้า กิจกรรม"
+            }
+          >
+            <input id="dl-rai" inputMode="decimal" value={raiText} onChange={(e) => setRaiText(e.target.value)} className={`${inputClass} text-right tabular-nums sm:max-w-48`} placeholder="เช่น 2.5" />
+          </Field>
+        )}
       </div>
 
       <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-4 py-3">

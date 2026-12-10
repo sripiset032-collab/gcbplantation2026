@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import clsx from "clsx";
 import { useRouter } from "next/navigation";
 import { MapPin, Pencil, Phone, Plus, Search, Trash2, UsersRound } from "lucide-react";
 import { deleteCustomer } from "@/app/(app)/customers/actions";
@@ -21,11 +23,19 @@ export function CustomerManager({ customers, canDelete, ready }: { customers: Cu
   const [editing, setEditing] = useState<CustomerRow | "new" | null>(null);
   const [deleting, setDeleting] = useState<CustomerRow | null>(null);
   const nextCode = nextCustomerCode(customers);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  // Step 24: /customers?focus=<id> (from the delivery list) highlights that customer
+  useEffect(() => {
+    const f = new URLSearchParams(window.location.search).get("focus");
+    if (!f) return;
+    setFocusId(f);
+    setTimeout(() => document.getElementById(`cus-${f}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 200);
+  }, []);
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return customers;
-    return customers.filter((c) => [c.code, c.name, c.phone ?? "", c.tax_id ?? ""].some((v) => v.toLowerCase().includes(q)));
+    return customers.filter((c) => [c.code, c.name, c.phone ?? "", c.tax_id ?? "", ...c.branches.map((b) => `${b.name} ${b.address}`)].some((v) => v.toLowerCase().includes(q)));
   }, [customers, search]);
 
   return (
@@ -62,7 +72,7 @@ export function CustomerManager({ customers, canDelete, ready }: { customers: Cu
         ) : (
           <ul className="divide-y divide-slate-100">
             {shown.map((c) => (
-              <li key={c.id} className="flex flex-wrap items-start justify-between gap-3 p-4">
+              <li key={c.id} id={`cus-${c.id}`} className={clsx("flex flex-wrap items-start justify-between gap-3 p-4", focusId === c.id && "bg-amber-50 ring-2 ring-amber-300 ring-inset")}>
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-2">
                     <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200 ring-inset">{c.code}</span>
@@ -75,23 +85,31 @@ export function CustomerManager({ customers, canDelete, ready }: { customers: Cu
                         <Phone className="size-3.5" aria-hidden /> {c.phone}
                       </a>
                     )}
-                    {c.address && (
-                      <span className="inline-flex min-w-0 items-center gap-1">
-                        <MapPin className="size-3.5 shrink-0" aria-hidden /> <span className="truncate">{c.address}</span>
-                      </span>
-                    )}
+
                     {c.tax_id && <span>เลขผู้เสียภาษี {c.tax_id}</span>}
                     {c.notes && <span>· {c.notes}</span>}
                   </p>
+                  {c.branches.length > 0 && (
+                    <ul className="mt-1.5 space-y-0.5 text-xs text-slate-600">
+                      {c.branches.map((b) => (
+                        <li key={b.no} className="flex min-w-0 items-start gap-1">
+                          <MapPin className="mt-0.5 size-3.5 shrink-0 text-slate-400" aria-hidden />
+                          <span className="min-w-0">
+                            <span className="font-medium text-slate-700">{b.name}</span> · {b.address}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
                 <div className="flex items-center gap-4">
                   <div className="text-right text-xs text-slate-500">
                     {c.stats ? (
                       <>
                         <p className="text-sm font-semibold tabular-nums text-slate-900">{formatBahtExact(c.stats.amount)}</p>
-                        <p>
+                        <Link href={`/deliveries?customer=${c.id}`} className="block font-medium text-emerald-700 underline decoration-dashed underline-offset-4 hover:text-emerald-900">
                           {formatNumber(c.stats.trips)} เที่ยว · {tons.format(c.stats.tons)} ตัน
-                        </p>
+                        </Link>
                         <p>ล่าสุด {formatThaiShortDate(c.stats.last)}</p>
                       </>
                     ) : (

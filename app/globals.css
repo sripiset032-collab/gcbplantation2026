@@ -25,3 +25,10 @@ body {
   outline: none;
 }
 
+
+/* step 24: ลายเซ็นแบบลายมือ (ใบส่งสินค้า) */
+.dn-signature {
+  font-family: var(--font-signature), "Segoe Script", "Brush Script MT", cursive;
+  font-weight: 700;
+  line-height: 1.1;
+}
