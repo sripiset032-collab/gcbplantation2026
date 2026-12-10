@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { loadExpenseCategories } from "@/lib/expense-categories";
+import { buildStageOverview, overallPercent, type StageOverview, type StageRowInput } from "@/lib/dashboard-overview";
 import type {
   ExpenseByCategoryRow,
   Plant,
@@ -52,6 +53,9 @@ export interface PlantCardData {
   avgActualPercent: number;
   avgPlanPercent: number;
   netProfit: number | null;
+  /** Step 25: rai done per activity stage in this plant */
+  stages: StageOverview[];
+  overallPercent: number;
 }
 
 export interface CategoryDatum {
@@ -116,6 +120,11 @@ export interface DashboardData {
   subPlotChart: SubPlotChartDatum[];
   groups: PlantTableGroup[];
   grandTotal: Totals;
+  /** Step 25: rai done per activity stage across every plot in scope */
+  stageOverview: StageOverview[];
+  /** Raw rows so the area page can roll up main plots */
+  stageRows: StageRowInput[];
+  subPlotRows: SubPlotSummaryRow[];
 }
 
 const n = (v: unknown): number => {
@@ -145,11 +154,15 @@ export async function loadDashboard(options: {
   const { plants, selectedPlant, showProfit } = options;
   const supabase = await createClient();
 
-  const [plantRes, subPlotRes, categoryRes, categoryList] = await Promise.all([
+  const [plantRes, subPlotRes, categoryRes, categoryList, stageRes] = await Promise.all([
     supabase.from("v_plant_summary").select("*").order("code"),
     supabase.from("v_sub_plot_summary").select("*").order("plant_code").order("name"),
     supabase.from("v_expense_by_category").select("*"),
     loadExpenseCategories(supabase),
+    supabase
+      .from("v_stage_progress")
+      .select("sub_plot_id, plant_id, stage_index, actual_percent, plan_percent")
+      .range(0, 9999),
   ]);
 
   const firstError = plantRes.error ?? subPlotRes.error ?? categoryRes.error;
@@ -158,6 +171,8 @@ export async function loadDashboard(options: {
   const plantRows = (plantRes.data ?? []) as PlantSummaryRow[];
   const subPlotRows = (subPlotRes.data ?? []) as SubPlotSummaryRow[];
   const categoryRows = (categoryRes.data ?? []) as ExpenseByCategoryRow[];
+  // Stage progress is optional: if the view fails the page still loads (bars show 0)
+  const stageRows = (stageRes.error ? [] : stageRes.data ?? []) as StageRowInput[];
 
   const profit = (revenue: number, cost: number) => (showProfit ? revenue - cost : null);
 
@@ -179,7 +194,16 @@ export async function loadDashboard(options: {
     avgActualPercent: n(p.avg_actual_percent),
     avgPlanPercent: n(p.avg_plan_percent),
     netProfit: profit(n(p.actual_revenue), n(p.total_cost)),
+    stages: [],
+    overallPercent: 0,
   }));
+  for (const card of plantCards) {
+    card.stages = buildStageOverview(
+      subPlotRows.filter((s) => s.plant_id === card.plantId),
+      stageRows,
+    );
+    card.overallPercent = overallPercent(card.stages);
+  }
 
   const inScope = <T extends { plant_id: string }>(row: T) =>
     !selectedPlant || row.plant_id === selectedPlant.id;
@@ -311,5 +335,8 @@ export async function loadDashboard(options: {
     subPlotChart,
     groups,
     grandTotal,
+    stageOverview: buildStageOverview(scopedSubPlots, stageRows),
+    stageRows,
+    subPlotRows: scopedSubPlots,
   };
 }
