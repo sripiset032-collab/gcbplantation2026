@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Image as ImageIcon,
   Map as MapIcon,
+  Pencil,
   Ruler,
   Scissors,
   Sprout,
@@ -420,12 +421,22 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
                     </p>
                   )}
                 </div>
-                <p className="text-right text-sm tabular-nums text-slate-700">
-                  <b className="text-slate-900">{fmtTons(d.tons)} ตัน</b>
-                  {d.tons < d.netTons - 0.0005 && <span className="text-xs text-slate-500"> จาก {fmtTons(d.netTons)}</span>}
-                  {" · "}
-                  {formatBaht(d.amount)}
-                </p>
+                <div className="text-right text-sm tabular-nums text-slate-700">
+                  <p>
+                    <b className="text-slate-900">{fmtTons(d.tons)} ตัน</b>
+                    {d.tons < d.netTons - 0.0005 && <span className="text-xs text-slate-500"> จาก {fmtTons(d.netTons)}</span>}
+                    {" · "}
+                    {formatBaht(d.amount)}
+                  </p>
+                  {d.rai != null && d.rai > 0 && (
+                    <p className="text-xs text-emerald-700">
+                      ตัด {formatRai(d.rai)} ไร่ · Yield {(d.tons / d.rai).toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน/ไร่
+                    </p>
+                  )}
+                  <Link href={`/deliveries?focus=${d.id}`} className="text-xs text-emerald-700 underline decoration-dashed underline-offset-4">
+                    ดูในหน้าส่งมอบ
+                  </Link>
+                </div>
               </li>
             )}
           />
@@ -465,6 +476,7 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
                     </p>
                     <p className="text-xs text-slate-500">
                       {fmtDate(e.date)}
+                      {e.splitNote && ` · ${e.splitNote}`}
                       {isGroup && (
                         <>
                           {" · "}
@@ -484,7 +496,12 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
                       )}
                     </p>
                   </div>
-                  <p className="shrink-0 font-medium tabular-nums text-slate-900">{formatBaht(e.amount)}</p>
+                  <div className="shrink-0 text-right">
+                    <p className="font-medium tabular-nums text-slate-900">{formatBaht(e.amount)}</p>
+                    <Link href={`/expenses?focus=${e.id}`} className="text-xs text-emerald-700 underline decoration-dashed underline-offset-4">
+                      ดูในหน้าค่าใช้จ่าย
+                    </Link>
+                  </div>
                 </li>
               )}
             />
@@ -827,7 +844,15 @@ function ActivityRow({ a, showPlot }: { a: PlotActivity; showPlot: boolean }) {
           </p>
         )}
       </div>
-      <ActivityStatusBadge status={a.status} />
+      <div className="flex shrink-0 flex-col items-end gap-1">
+        <ActivityStatusBadge status={a.status} />
+        <Link
+          href={`/activities?edit=${encodeURIComponent(a.editKey)}`}
+          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+        >
+          <Pencil className="size-3" aria-hidden /> แก้ไข
+        </Link>
+      </div>
     </li>
   );
 }
