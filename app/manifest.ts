@@ -17,15 +17,15 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: "#ffffff",
     categories: ["business", "productivity"],
     icons: [
-      { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-      { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-      { src: "/icons/maskable-192.png", sizes: "192x192", type: "image/png", purpose: "maskable" },
-      { src: "/icons/maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: "/icons/icon-192.png?v=2", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icons/icon-512.png?v=2", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/icons/maskable-192.png?v=2", sizes: "192x192", type: "image/png", purpose: "maskable" },
+      { src: "/icons/maskable-512.png?v=2", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
     shortcuts: [
-      { name: "บันทึกการส่งมอบ", short_name: "ส่งมอบ", url: "/deliveries", icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }] },
-      { name: "บันทึกค่าใช้จ่าย", short_name: "ค่าใช้จ่าย", url: "/expenses", icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }] },
-      { name: "บันทึกกิจกรรม", short_name: "กิจกรรม", url: "/activities", icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }] },
+      { name: "บันทึกการส่งมอบ", short_name: "ส่งมอบ", url: "/deliveries", icons: [{ src: "/icons/icon-192.png?v=2", sizes: "192x192" }] },
+      { name: "บันทึกค่าใช้จ่าย", short_name: "ค่าใช้จ่าย", url: "/expenses", icons: [{ src: "/icons/icon-192.png?v=2", sizes: "192x192" }] },
+      { name: "บันทึกกิจกรรม", short_name: "กิจกรรม", url: "/activities", icons: [{ src: "/icons/icon-192.png?v=2", sizes: "192x192" }] },
     ],
   };
 }
