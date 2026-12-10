@@ -35,10 +35,10 @@ export function OverviewTop({
         monthTons={hasMonthTons ? { target: t.targetTons, actual: t.actualTons } : null}
       />
 
-      <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-[1.15fr_1.2fr_1fr]">
+      <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-[1.15fr_1.2fr_1fr]">
         <CostCategoryPanel categories={data.categories} total={data.kpi.totalCost} href={`/expenses${q}`} />
         <TrendPanel months={months} />
-        <div className="lg:col-span-2 2xl:col-span-1">
+        <div className="lg:col-span-2 xl:col-span-1">
           <DeliveryDonut
             target={hasMonthTons ? t.targetTons : data.kpi.targetTons}
             delivered={hasMonthTons ? t.actualTons : data.kpi.deliveredTons}
