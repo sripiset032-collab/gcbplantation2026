@@ -98,6 +98,7 @@ export function ActivitiesView({
         planPct: text(p.planPercent),
         actualPct: text(p.actualPercent),
         tons: text(p.tons),
+        ...(p.workAreas ? { circles: p.workAreas } : {}),
       })),
     });
   }

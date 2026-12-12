@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import clsx from "clsx";
-import { Copy, ImageIcon, Pencil, Trash2 } from "lucide-react";
+import { Copy, ImageIcon, Pencil, Trash2, MapPinned } from "lucide-react";
 import { ActivityStatusBadge } from "@/components/activities/status-badge";
 import { PlotLink } from "@/components/plots/plot-link";
 import type { ActivityEntry } from "@/lib/activities";
@@ -106,6 +106,17 @@ export function ActivityList({
                 ทำแล้ว {fmt(a.actualPercent, 1)}% · แผน {fmt(a.planPercent, 1)}%
                 {a.totalArea > 0 && ` · ${fmt(a.doneRai)}/${fmt(a.totalArea)} ไร่`}
                 {a.creatorName && ` · บันทึกโดย ${a.creatorName}`}
+                {(() => {
+                  const drawn = a.plots.find((p) => p.workAreas?.length);
+                  return drawn ? (
+                    <Link
+                      href={`/map?focus=${drawn.subPlotId}&layer=work`}
+                      className="ml-2 inline-flex items-center gap-0.5 text-orange-700 underline"
+                    >
+                      <MapPinned className="size-3" aria-hidden /> ดูพื้นที่บนแผนที่
+                    </Link>
+                  ) : null;
+                })()}
                 {a.photoUrl && (
                   <button type="button" onClick={() => onPhoto(a)} className="ml-2 inline-flex items-center gap-0.5 text-emerald-700 underline">
                     <ImageIcon className="size-3" aria-hidden /> รูป

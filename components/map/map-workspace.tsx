@@ -64,6 +64,8 @@ import {
   type PlotStatus,
 } from "@/lib/geo";
 import { formatThaiShortDate } from "@/lib/format";
+import { STAGES } from "@/lib/constants";
+import { STAGE_COLORS, circlesAreaRai } from "@/lib/work-areas";
 import type { MapPlot, MapWorkspaceProps, NdviSceneMeta } from "@/components/map/types";
 
 // Free satellite imagery from Esri (no API key). Labels are an optional overlay.
@@ -80,7 +82,14 @@ const LABEL_MIN_ZOOM = 15;
 const VIEW_KEY = "gcb-map-view";
 
 type Mode = "view" | "draw" | "survey";
-type Layer = "status" | "ndvi" | "height";
+type Layer = "status" | "ndvi" | "height" | "work";
+
+const WORK_RANGES: { days: number; label: string }[] = [
+  { days: 1, label: "วันนี้" },
+  { days: 7, label: "7 วัน" },
+  { days: 30, label: "30 วัน" },
+  { days: 120, label: "120 วัน" },
+];
 
 interface NdviTileData {
   bbox: [number, number, number, number];
@@ -111,6 +120,7 @@ const LAYERS: { id: Layer; label: string; short: string }[] = [
   { id: "status", label: "สถานะแปลง", short: "สถานะ" },
   { id: "ndvi", label: "ความเขียว (ดาวเทียม)", short: "NDVI" },
   { id: "height", label: "ความสูงต้น (วัดจริง)", short: "ความสูง" },
+  { id: "work", label: "งานที่ทำ (วงกลม)", short: "งาน" },
 ];
 type Filter = "all" | "drawn" | "missing";
 
@@ -149,6 +159,8 @@ export default function MapWorkspace({
   surveySummary,
   writablePlantIds,
   focusId = null,
+  initialLayer = null,
+  workItems = [],
 }: MapWorkspaceProps) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -174,7 +186,10 @@ export default function MapWorkspace({
   const [myLocation, setMyLocation] = useState<LngLat | null>(null);
 
   // --- growth layers (step 22) ---
-  const [layer, setLayer] = useState<Layer>("status");
+  const [layer, setLayer] = useState<Layer>(
+    initialLayer && ["status", "ndvi", "height", "work"].includes(initialLayer) ? (initialLayer as Layer) : "status",
+  );
+  const [workDays, setWorkDays] = useState(initialLayer === "work" ? 30 : 7);
   const [ndviPick, setNdviPick] = useState<string>("latest");
   const [sceneCache, setSceneCache] = useState<Record<string, SceneData>>({});
   const [ndviBusy, setNdviBusy] = useState<string | null>(null);
@@ -199,6 +214,7 @@ export default function MapWorkspace({
   const draftLayerRef = useRef<L.LayerGroup | null>(null);
   const gpsLayerRef = useRef<L.LayerGroup | null>(null);
   const growthLayerRef = useRef<L.LayerGroup | null>(null);
+  const workLayerRef = useRef<L.LayerGroup | null>(null);
   const surveyLayerRef = useRef<L.LayerGroup | null>(null);
   const followedGps = useRef(false);
   const polysRef = useRef(new Map<string, L.Polygon>());
@@ -239,6 +255,7 @@ export default function MapWorkspace({
     // Growth images sit under the plot outlines so plots stay clickable.
     map.createPane("growth").style.zIndex = "350";
     growthLayerRef.current = L.layerGroup().addTo(map);
+    workLayerRef.current = L.layerGroup().addTo(map);
     plotLayerRef.current = L.featureGroup().addTo(map);
     surveyLayerRef.current = L.layerGroup().addTo(map);
     draftLayerRef.current = L.layerGroup().addTo(map);
@@ -485,6 +502,41 @@ export default function MapWorkspace({
         : [],
     [plotSurveys, selected?.boundary, plotArea],
   );
+
+  // =====================================================================
+  // Step 27: worked areas (circles drawn with each activity)
+  // =====================================================================
+  const plotById = useMemo(() => new Map(plots.map((p) => [p.id, p])), [plots]);
+  const shownWork = useMemo(() => {
+    const from = new Date(Date.parse(`${today}T00:00:00Z`) - (workDays - 1) * 86_400_000).toISOString().slice(0, 10);
+    return workItems
+      .filter((w) => plotById.has(w.subPlotId) && (w.date ?? "") >= from && (w.date ?? "") <= today)
+      .filter((w) => !selectedId || w.subPlotId === selectedId)
+      .sort((a, b) => ((a.date ?? "") < (b.date ?? "") ? 1 : -1));
+  }, [workItems, plotById, workDays, today, selectedId]);
+
+  useEffect(() => {
+    const wl = workLayerRef.current;
+    if (!wl) return;
+    wl.clearLayers();
+    if (layer !== "work") return;
+    for (const w of shownWork) {
+      const color = STAGE_COLORS[w.stageIndex] ?? "#f97316";
+      const plotName = plotById.get(w.subPlotId)?.name ?? "";
+      for (const c of w.circles) {
+        L.circle([c.lat, c.lng], { radius: c.r, color, weight: 2, fillColor: color, fillOpacity: 0.35, pane: "growth" })
+          .bindTooltip(`${w.date ? formatThaiShortDate(w.date) : ""} · ${w.taskName} · ${plotName}`, { direction: "top" })
+          .addTo(wl);
+      }
+    }
+  }, [layer, shownWork, plotById]);
+
+  function zoomToWork(w: (typeof workItems)[number]) {
+    const map = mapRef.current;
+    if (!map || !w.circles.length) return;
+    const fg = L.featureGroup(w.circles.map((c) => L.circle([c.lat, c.lng], { radius: c.r })));
+    map.fitBounds(fg.getBounds(), { padding: [40, 40], maxZoom: 18 });
+  }
 
   // Draw the active growth layer (NDVI tiles or the interpolated height grid + sample points).
   useEffect(() => {
@@ -1150,7 +1202,14 @@ export default function MapWorkspace({
               <Maximize2 className="size-4" aria-hidden />
             </button>
             <div className="pointer-events-none absolute bottom-7 left-2 z-[1000] flex max-w-[calc(100%-120px)] flex-wrap gap-x-3 gap-y-1 rounded-lg bg-white/90 px-2.5 py-1.5 text-[11px] text-slate-700 shadow">
-              {layer === "ndvi" ? (
+              {layer === "work" ? (
+                STAGES.map((name, i) => (
+                  <span key={name} className="flex items-center gap-1">
+                    <span className="inline-block size-2.5 rounded-full" style={{ backgroundColor: STAGE_COLORS[i] }} aria-hidden />
+                    {name}
+                  </span>
+                ))
+              ) : layer === "ndvi" ? (
                 <GrowthLegend labels={NDVI_LABEL} />
               ) : layer === "height" || mode === "survey" ? (
                 <GrowthLegend labels={HEIGHT_LABEL} />
@@ -1164,6 +1223,66 @@ export default function MapWorkspace({
               )}
             </div>
           </div>
+
+          {/* Step 27: worked areas */}
+          {layer === "work" && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold text-slate-900">
+                  งานที่ทำ{selected ? ` · ${selected.name}` : ` · ${scopeName}`}
+                </h2>
+                <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-sm">
+                  {WORK_RANGES.map((r) => (
+                    <button
+                      key={r.days}
+                      type="button"
+                      onClick={() => setWorkDays(r.days)}
+                      className={clsx(
+                        "rounded-md px-2.5 py-1",
+                        workDays === r.days ? "bg-emerald-700 text-white" : "text-slate-600 hover:bg-slate-100",
+                      )}
+                    >
+                      {r.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {!shownWork.length ? (
+                <p className="mt-2 text-sm text-slate-600">
+                  ยังไม่มีงานที่วาดวงกลมไว้ในช่วงนี้ · วาดได้ตอนบันทึกกิจกรรม กดปุ่ม “วาดพื้นที่ที่ทำบนแผนที่” ใต้ชื่อแปลง
+                </p>
+              ) : (
+                <ul className="mt-3 divide-y divide-slate-100 text-sm">
+                  {shownWork.map((w) => {
+                    const p = plotById.get(w.subPlotId);
+                    const rai = circlesAreaRai(w.circles, p?.boundary ?? null);
+                    return (
+                      <li key={w.id}>
+                        <button
+                          type="button"
+                          onClick={() => zoomToWork(w)}
+                          className="flex w-full items-center gap-2 py-2 text-left hover:bg-slate-50"
+                        >
+                          <span
+                            className="size-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: STAGE_COLORS[w.stageIndex] ?? "#f97316" }}
+                            aria-hidden
+                          />
+                          <span className="w-20 shrink-0 tabular-nums text-slate-500">
+                            {w.date ? formatThaiShortDate(w.date) : "–"}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">
+                            <b className="font-medium text-slate-900">{w.taskName}</b> · {p?.name}
+                          </span>
+                          <span className="shrink-0 tabular-nums text-slate-600">≈ {formatRai(rai)} ไร่</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
 
           {/* Growth details */}
           {layer === "ndvi" && (

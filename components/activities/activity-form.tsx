@@ -10,6 +10,8 @@ import { compressImage, formatFileSize } from "@/lib/image-compression";
 import { uploadEvidence } from "@/lib/storage";
 import type { FormOptions } from "@/lib/activities";
 import { isWateringTask, wateringStatus, type WateringRecord } from "@/lib/watering";
+import { WorkAreaPicker } from "@/components/activities/work-area-picker";
+import type { WorkCircle } from "@/lib/work-areas";
 
 /** Quick picks for the task name (step 24c) */
 const TASK_PRESETS: { label: string; stage: number }[] = [
@@ -34,6 +36,10 @@ export interface PlotDraft {
   planPct: string;
   actualPct: string;
   tons: string;
+  /** Step 27: circles drawn on the map (undefined = not touched while editing) */
+  circles?: WorkCircle[];
+  /** area of those circles (ไร่), known once drawn in this form */
+  circlesArea?: number;
 }
 
 export interface ActivityFormState {
@@ -231,7 +237,15 @@ export function ActivityForm({
       return `${name}: ไร่ที่ทำจริง (${fmt(actualRai)}) มากกว่าพื้นที่แปลง (${fmt(area)} ไร่)`;
     }
     const pct = plotPercents(d, area);
-    return { sub_plot_id: d.sub_plot_id, plan_rai: planRai, actual_rai: actualRai, plan_percent: pct.plan, actual_percent: pct.actual, tons };
+    return {
+      sub_plot_id: d.sub_plot_id,
+      plan_rai: planRai,
+      actual_rai: actualRai,
+      plan_percent: pct.plan,
+      actual_percent: pct.actual,
+      tons,
+      ...(d.circles !== undefined ? { work_areas: d.circles } : {}),
+    };
   }
 
   function submit(e: FormEvent) {
@@ -277,7 +291,11 @@ export function ActivityForm({
       });
       setPhase("idle");
       if (result.ok) onDone();
-      else setError(result.error);
+      else {
+        // The activity itself was saved (only the map part failed): further saves edit it.
+        if (result.groupId) update({ group_id: result.groupId, legacy_id: null });
+        setError(result.error);
+      }
     });
   }
 
@@ -446,11 +464,31 @@ export function ActivityForm({
                     )}
                     {isHarvest && <SmallNum id={`t-${id}`} label="ตัน" value={d.tons} onChange={(v) => updatePlot(id, { tons: v })} />}
                   </div>
-                  {area > 0 && (
+                  {(area > 0 || options.workAreasReady) && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
+                      {options.workAreasReady && (
+                        <WorkAreaPicker
+                          subPlotId={id}
+                          plotName={nameOf.get(id) ?? ""}
+                          groupId={values.group_id}
+                          circles={d.circles ?? []}
+                          areaRai={d.circlesArea ?? null}
+                          onChange={(circles, drawn, useAsRai) =>
+                            updatePlot(id, {
+                              circles,
+                              circlesArea: drawn,
+                              ...(useAsRai && area > 0 && circles.length
+                                ? { actualRai: String(r2(Math.min(area, drawn))) }
+                                : {}),
+                            })
+                          }
+                        />
+                      )}
+                      {area > 0 && (
                       <button type="button" onClick={() => updatePlot(id, { planRai: String(r2(area)), actualRai: String(r2(area)) })} className="rounded-md border border-slate-300 px-2 py-0.5 text-slate-600 hover:bg-slate-50">
                         ทำครบทั้งแปลง ({fmt(area)} ไร่)
                       </button>
+                      )}
                       {water && (() => {
                         const w = water.get(id);
                         const done = w?.currentRai ?? 0;

@@ -5,6 +5,7 @@ import { requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { ACTIVITY_STATUSES } from "@/lib/constants";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
+import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
 
 /** One sub-plot inside an activity (step 20: an activity can cover many plots) */
 export interface ActivityPlotInput {
@@ -17,6 +18,8 @@ export interface ActivityPlotInput {
   actual_percent: number;
   /** ตันที่ตัดได้ (harvest) */
   tons: number | null;
+  /** Step 27: circles drawn on the map · undefined = not touched (keep what is saved) */
+  work_areas?: WorkCircle[];
 }
 
 export interface ActivityInput {
@@ -83,7 +86,11 @@ async function linkedToDelivery(
 
 const rpcMissing = (code?: string) => code === "PGRST202" || code === "42883";
 
-export async function saveActivity(input: ActivityInput): Promise<ActionResult> {
+export type SaveActivityResult = { ok: true; groupId: string | null } | { ok: false; error: string; groupId?: string };
+
+const WORK_AREAS_SQL = "ยังไม่ได้รัน SQL ของ step 27 (step27-activity-areas.sql) ใน Supabase";
+
+export async function saveActivity(input: ActivityInput): Promise<SaveActivityResult> {
   const { userId } = await requireSession();
   const problem = validate(input);
   if (problem) return { ok: false, error: problem };
@@ -101,21 +108,46 @@ export async function saveActivity(input: ActivityInput): Promise<ActionResult> 
   const supabase = await createClient();
   if (await linkedToDelivery(supabase, input.group_id, input.legacy_id))
     return { ok: false, error: LINKED };
-  const { error } = await supabase.rpc("save_activity_group", {
+  const withAreas = input.plots.filter((p) => p.work_areas !== undefined);
+  const { data: groupId, error } = await supabase.rpc("save_activity_group", {
     p_group: input.group_id,
     p_legacy_id: input.legacy_id,
     p_header: header,
-    p_plots: input.plots,
+    p_plots: input.plots.map((p) => {
+      const rest: Partial<ActivityPlotInput> = { ...p };
+      delete rest.work_areas;
+      return rest;
+    }),
   });
   if (!error) {
+    const gid = (groupId as string | null) ?? input.group_id;
+    if (withAreas.length && gid) {
+      const { error: e } = await supabase.rpc("set_activity_work_areas", {
+        p_group: gid,
+        p_areas: withAreas.map((p) => ({ sub_plot_id: p.sub_plot_id, circles: cleanCircles(p.work_areas) })),
+      });
+      if (e) {
+        refresh();
+        const why = rpcMissing(e.code) ? WORK_AREAS_SQL : thaiDbError(e);
+        return { ok: false, groupId: gid, error: `บันทึกกิจกรรมแล้ว แต่บันทึกพื้นที่ที่วาดไม่สำเร็จ: ${why}` };
+      }
+    }
     refresh();
-    return { ok: true };
+    revalidatePath("/map");
+    return { ok: true, groupId: gid };
   }
   if (!rpcMissing(error.code)) return { ok: false, error: thaiDbError(error) };
 
   // Before the step-20 SQL: a plain single-plot activity still saves the old way
   const [plot] = input.plots;
-  if (input.plots.length > 1 || input.group_id || plot.tons !== null || plot.actual_rai !== null || plot.plan_rai !== null) {
+  if (
+    input.plots.length > 1 ||
+    input.group_id ||
+    plot.tons !== null ||
+    plot.actual_rai !== null ||
+    plot.plan_rai !== null ||
+    plot.work_areas?.length
+  ) {
     return { ok: false, error: NEEDS_SQL };
   }
   const row = {
@@ -137,7 +169,7 @@ export async function saveActivity(input: ActivityInput): Promise<ActionResult> 
     }
   }
   refresh();
-  return { ok: true };
+  return { ok: true, groupId: null };
 }
 
 /** Deletes the whole activity (every plot in it) */

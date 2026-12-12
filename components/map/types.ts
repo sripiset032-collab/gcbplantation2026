@@ -1,3 +1,4 @@
+import type { WorkCircle } from "@/lib/work-areas";
 import type { PolygonGeometry } from "@/lib/geo";
 
 export interface MapPlot {
@@ -14,6 +15,15 @@ export interface MapPlot {
   /** area measured from the drawn boundary */
   boundaryAreaRai: number | null;
   boundaryUpdatedAt: string | null;
+}
+
+export interface WorkItem {
+  id: string;
+  subPlotId: string;
+  date: string | null;
+  taskName: string;
+  stageIndex: number;
+  circles: WorkCircle[];
 }
 
 export interface NdviSceneMeta {
@@ -40,4 +50,8 @@ export interface MapWorkspaceProps {
   writablePlantIds: string[];
   /** step 23: sub-plot to select and zoom to when the page opens (?focus=<id>) */
   focusId?: string | null;
+  /** ?layer=… to open a layer directly (e.g. "work" from the activities page) */
+  initialLayer?: string | null;
+  /** step 27: activity rows that have circles drawn (last 120 days) */
+  workItems?: WorkItem[];
 }

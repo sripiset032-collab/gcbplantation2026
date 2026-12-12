@@ -7,6 +7,7 @@ import { MapLoader } from "@/components/map/map-loader";
 import type { MapPlot } from "@/components/map/types";
 import type { PolygonGeometry } from "@/lib/geo";
 import { ndviConfigured } from "@/lib/ndvi-server";
+import { cleanCircles } from "@/lib/work-areas";
 
 export const metadata: Metadata = { title: "แผนที่แปลง" };
 
@@ -26,9 +27,9 @@ interface SubPlotRow {
 export default async function MapPage({
   searchParams,
 }: {
-  searchParams: Promise<{ plant?: string | string[]; focus?: string | string[] }>;
+  searchParams: Promise<{ plant?: string | string[]; focus?: string | string[]; layer?: string | string[] }>;
 }) {
-  const [{ plant: plantParam, focus }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  const [{ plant: plantParam, focus, layer }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
   const selectedPlant = resolvePlant(plants, plantParam);
   const supabase = await createClient();
 
@@ -60,7 +61,8 @@ export default async function MapPage({
   const plantIds = selectedPlant ? [selectedPlant.id] : plants.map((p) => p.id);
 
   // Step-22 data (growth layers). Small lists only; images and points load on demand.
-  const [scenesRes, surveysRes] = await Promise.all([
+  const workSince = new Date(Date.now() - 125 * 86_400_000).toISOString().slice(0, 10);
+  const [scenesRes, surveysRes, workRes] = await Promise.all([
     supabase
       .from("ndvi_scenes")
       .select("id, plant_id, scene_date, valid_ratio")
@@ -68,7 +70,23 @@ export default async function MapPage({
       .order("scene_date", { ascending: false })
       .limit(200),
     supabase.from("height_surveys").select("sub_plot_id, survey_date").in("plant_id", plantIds).limit(5000),
+    // Step 27: circles drawn with activities (column missing before its SQL → just empty)
+    supabase
+      .from("activities")
+      .select("id, sub_plot_id, task_name, stage_index, actual_date, plan_date, work_areas")
+      .in("plant_id", plantIds)
+      .not("work_areas", "is", null)
+      .or(`actual_date.gte.${workSince},and(actual_date.is.null,plan_date.gte.${workSince})`)
+      .limit(2000),
   ]);
+  const workItems = (workRes.error ? [] : (workRes.data ?? [])).map((a) => ({
+    id: a.id as string,
+    subPlotId: a.sub_plot_id as string,
+    date: (a.actual_date ?? a.plan_date) as string | null,
+    taskName: a.task_name as string,
+    stageIndex: Number(a.stage_index),
+    circles: cleanCircles(a.work_areas),
+  }));
   const growthReady = !scenesRes.error && !surveysRes.error;
   const surveySummary: Record<string, { lastDate: string; rounds: number }> = {};
   for (const s of surveysRes.data ?? []) {
@@ -104,6 +122,8 @@ export default async function MapPage({
       surveySummary={surveySummary}
       writablePlantIds={writablePlantIds}
       focusId={typeof focus === "string" ? focus : null}
+      initialLayer={typeof layer === "string" ? layer : null}
+      workItems={workItems}
     />
   );
 }

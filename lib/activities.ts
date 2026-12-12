@@ -3,6 +3,7 @@ import { STAGES } from "@/lib/constants";
 import { daysBetween, todayInBangkok } from "@/lib/format";
 import { loadCutCosts, type CutCostMap } from "@/lib/cut-cost";
 import type { Plant, Profile, SubPlotSummaryRow } from "@/lib/types";
+import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
 
 export interface StageProgress {
   index: number;
@@ -75,6 +76,8 @@ export interface ActivityItem {
   actualRai: number | null;
   /** Area of the sub-plot (ไร่) */
   areaRai: number;
+  /** Step 27: circles drawn on the map for this plot */
+  workAreas: WorkCircle[] | null;
 }
 
 /** One activity as the user sees it: one or more sub-plots saved together */
@@ -127,6 +130,8 @@ export interface CutLogRow {
 export interface FormOptions {
   plants: { id: string; name: string }[];
   subPlots: { id: string; plantId: string; name: string; areaRai: number }[];
+  /** Step 27 SQL has been run: activities can carry circles drawn on the map */
+  workAreasReady?: boolean;
 }
 
 export interface ActivitiesData {
@@ -268,7 +273,7 @@ export async function loadActivities(options: {
   const { plants, selectedPlant, profile } = options;
   const supabase = await createClient();
 
-  const [plantRes, subPlotRes, stageRes, activityRes, profileRes, cut] = await Promise.all([
+  const [plantRes, subPlotRes, stageRes, activityRes, profileRes, cut, areaRes] = await Promise.all([
     supabase.from("v_plant_summary").select("plant_id, overhead_cost"),
     supabase.from("v_sub_plot_summary").select("*").order("name"),
     supabase.from("v_stage_progress").select("sub_plot_id, stage_index, stage_name, actual_percent, plan_percent, activity_count"),
@@ -280,7 +285,11 @@ export async function loadActivities(options: {
       .limit(1000),
     supabase.from("profiles").select("id, full_name"),
     loadCutCosts(supabase),
+    // Step 27 (separate query: the view above was created before the column existed)
+    supabase.from("activities").select("id, work_areas").not("work_areas", "is", null).limit(2000),
   ]);
+  const workAreasReady = !areaRes.error;
+  const workAreasById = new Map((areaRes.data ?? []).map((r) => [r.id as string, cleanCircles(r.work_areas)]));
 
   const firstError = plantRes.error ?? subPlotRes.error ?? stageRes.error ?? activityRes.error ?? profileRes.error;
   if (firstError) throw new Error(`โหลดข้อมูลกิจกรรมไม่สำเร็จ: ${firstError.message}`);
@@ -369,6 +378,7 @@ export async function loadActivities(options: {
       planRai: nullable(a.plan_rai),
       actualRai: nullable(a.actual_rai),
       areaRai: n(subPlotById.get(a.sub_plot_id)?.area_rai),
+      workAreas: workAreasById.get(a.id) ?? null,
     }));
 
   // Staff tied to one plant can only log activities there (matches RLS)
@@ -382,6 +392,7 @@ export async function loadActivities(options: {
     subPlots: subPlotRows
       .filter((s) => writablePlants.some((p) => p.id === s.plant_id))
       .map((s) => ({ id: s.sub_plot_id, plantId: s.plant_id, name: s.name, areaRai: n(s.area_rai) })),
+    workAreasReady,
   };
 
   const entries = groupActivities(activities).sort((x, y) => (x.createdAt < y.createdAt ? 1 : -1));
