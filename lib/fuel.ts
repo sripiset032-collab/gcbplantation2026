@@ -20,7 +20,10 @@ export interface FuelAllocation {
 }
 
 /** ประเภทรถ (step 30, must match fuel_machines_vehicle_type_check) */
-export const VEHICLE_TYPES = ["รถตัด", "แทรคเตอร์", "รถบรรทุก/ขนส่ง", "ปั๊มน้ำ", "เครื่องตัดหญ้า", "อื่นๆ"] as const;
+export const VEHICLE_TYPES = ["รถตัด", "แทรคเตอร์", "รถบรรทุก/ขนส่ง", "ปั๊มน้ำ", "เครื่องตัดหญ้า", "อื่นๆ", "แกลลอน/สต็อก"] as const;
+/** Step 30b: เงินที่แบ่งให้ "เครื่อง" ประเภทนี้ = ซื้อเก็บเข้าแกลลอน ยังไม่นับว่าใช้ จนกว่าจะบันทึกเบิกให้รถ */
+export const STOCK_TYPE = "แกลลอน/สต็อก";
+export const isStockType = (t: string) => t === STOCK_TYPE;
 export type VehicleType = (typeof VEHICLE_TYPES)[number];
 
 export const VEHICLE_ICON: Record<VehicleType, string> = {
@@ -30,10 +33,12 @@ export const VEHICLE_ICON: Record<VehicleType, string> = {
   ปั๊มน้ำ: "💧",
   เครื่องตัดหญ้า: "✂️",
   อื่นๆ: "⚙️",
+  "แกลลอน/สต็อก": "🛢️",
 };
 
 /** เดาประเภทรถจากชื่อ ใช้ก่อนรัน SQL ขั้นที่ 30 หรือเมื่อยังไม่ได้ตั้ง (same rules as the SQL backfill) */
 export function guessVehicleType(name: string, isCutter = false): VehicleType {
+  if (/แกลลอน|สต็อก|สต๊อก|gallon/i.test(name) || name.trim() === "อื่นๆ") return "แกลลอน/สต็อก";
   if (isCutter || name.includes("รถตัด")) return "รถตัด";
   if (/แทร[คก]|tractor|รถไถ/i.test(name)) return "แทรคเตอร์";
   if (/ปั๊ม|ปั้ม|สูบน้ำ|pump/i.test(name)) return "ปั๊มน้ำ";

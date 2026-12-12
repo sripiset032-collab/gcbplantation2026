@@ -75,6 +75,7 @@ export function FuelView({
   weeksN,
   plants,
   plantCode,
+  drawPanel,
 }: {
   data: FuelReportData;
   today: string;
@@ -85,6 +86,7 @@ export function FuelView({
   weeksN: number;
   plants: { code: string; name: string }[];
   plantCode: string | null;
+  drawPanel?: React.ReactNode;
 }) {
   const params = { plant: plantCode, weeks: String(weeksN), unit, week: selectedWeek, scope };
   const href = (patch: Partial<Record<keyof typeof params, string | null>>) => {
@@ -181,9 +183,11 @@ export function FuelView({
             <Fuel className="size-6 text-emerald-700" aria-hidden /> น้ำมัน ÷ ตันที่ตัด
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            ซื้อ · ใช้ตามประเภทรถ · ใช้ทำงานอะไร · เทียบกับตันที่ตัดได้ (สัปดาห์ จันทร์–อาทิตย์ / เดือน / ทั้งปี)
+            ซื้อ · เบิกจากแกลลอน · ใช้ตามประเภทรถ · ใช้ทำงานอะไร · เทียบกับตันที่ตัดได้ (สัปดาห์ จันทร์–อาทิตย์ / เดือน / ทั้งปี)
           </p>
         </div>
+        <div className="flex flex-col items-end gap-2">
+        {drawPanel}
         <nav className="flex flex-wrap gap-1.5 text-sm" aria-label="ตัวเลือกการแสดงผล">
           {[4, 8, 13].map((n) => (
             <Chip key={n} on={weeksN === n} href={href({ weeks: String(n) })}>
@@ -211,6 +215,7 @@ export function FuelView({
             </>
           )}
         </nav>
+        </div>
       </div>
 
       {!data.typesReady && (
@@ -254,6 +259,18 @@ export function FuelView({
           sub="บาท/ตัน งานตัด"
         />
       </div>
+
+      {data.stock && (data.stock.inLiters > 0 || data.stock.outLiters > 0) && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span className="font-semibold">🛢️ น้ำมันในแกลลอน/สต็อก</span>
+          <span>ซื้อเข้า {n0.format(data.stock.inLiters)} ล. ({baht(data.stock.inBaht)})</span>
+          <span>เบิกไปเติมรถแล้ว {n0.format(data.stock.outLiters)} ล. ({baht(data.stock.outBaht)})</span>
+          <span className="font-semibold">
+            คงเหลือ {n0.format(Math.max(0, data.stock.liters))} ล. ({baht(Math.max(0, data.stock.baht))})
+          </span>
+          {data.stock.avgPrice != null && <span>เฉลี่ย {n2.format(data.stock.avgPrice)} บาท/ลิตร</span>}
+        </div>
+      )}
 
       {/* Table 1 */}
       <Card
@@ -317,8 +334,12 @@ export function FuelView({
                 value={(p) => fmt2(perTon(sumUses(usesIn(p, cut)).liters, tonsIn(tons, p))) ?? NA} />
               <FooterRow label="น้ำมันทั้งหมด บาท/ตัน" className="bg-yellow-50/60" weeks={weeks} all={allWeeks}
                 value={(p) => fmt2(perTon(sumUses(usesIn(p)).baht, tonsIn(tons, p))) ?? NA} />
-              <FooterRow label="ซื้อน้ำมัน" className="text-xs text-slate-500" weeks={weeks} all={allWeeks}
+              <FooterRow label="ซื้อน้ำมัน (รวม)" className="text-xs text-slate-500" weeks={weeks} all={allWeeks}
                 value={(p) => showMain(pick(purchasesIn(data.purchases, p)))} />
+              {Object.keys(data.stockIn).length > 0 && (
+                <FooterRow label="🛢️ ซื้อเข้าแกลลอน (ยังไม่ใช้)" className="text-xs text-amber-800" weeks={weeks} all={allWeeks}
+                  value={(p) => showMain(pick(purchasesIn(data.stockIn, p)))} />
+              )}
             </tbody>
           </table>
         </div>
@@ -481,11 +502,18 @@ export function FuelView({
                 {daily.map((u, i) => (
                   <tr key={`${u.expenseId}-${u.machine}-${i}`}>
                     <td className={td}>
-                      <Link href={`/expenses?focus=${u.expenseId}`} className="hover:underline">
-                        {dayLabel(u.date)}
-                      </Link>
+                      {u.source === "bill" ? (
+                        <Link href={`/expenses?focus=${u.expenseId}`} className="hover:underline">
+                          {dayLabel(u.date)}
+                        </Link>
+                      ) : (
+                        dayLabel(u.date)
+                      )}
                     </td>
-                    <td className={clsx(td, "!text-left")}>{u.machine}</td>
+                    <td className={clsx(td, "!text-left")}>
+                      {u.machine}
+                      {u.source === "draw" && <small className="block text-[11px] text-amber-700">🛢️ เบิกจากแกลลอน</small>}
+                    </td>
                     <td className={td}>{u.liters == null ? "–" : n0.format(u.liters)}</td>
                     <td className={td}>{baht(u.baht)}</td>
                     <td className={clsx(td, "!text-left")}>

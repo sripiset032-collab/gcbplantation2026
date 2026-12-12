@@ -12,10 +12,11 @@ alter table public.fuel_machines add column if not exists is_cutter boolean not 
 
 alter table public.fuel_machines drop constraint if exists fuel_machines_vehicle_type_check;
 alter table public.fuel_machines add constraint fuel_machines_vehicle_type_check
-  check (vehicle_type is null or vehicle_type in ('รถตัด', 'แทรคเตอร์', 'รถบรรทุก/ขนส่ง', 'ปั๊มน้ำ', 'เครื่องตัดหญ้า', 'อื่นๆ'));
+  check (vehicle_type is null or vehicle_type in ('รถตัด', 'แทรคเตอร์', 'รถบรรทุก/ขนส่ง', 'ปั๊มน้ำ', 'เครื่องตัดหญ้า', 'อื่นๆ', 'แกลลอน/สต็อก'));
 
 -- เดาประเภทรถจากชื่อ (เฉพาะคันที่ยังไม่ได้ตั้ง)
 update public.fuel_machines set vehicle_type = case
+    when name ~* '(แกลลอน|สต็อก|สต๊อก|gallon)' or btrim(name) = 'อื่นๆ' then 'แกลลอน/สต็อก'
     when is_cutter or name ilike '%รถตัด%'                          then 'รถตัด'
     when name ~* '(แทร[คก]|tractor|รถไถ)'                          then 'แทรคเตอร์'
     when name ~* '(ปั๊ม|ปั้ม|สูบน้ำ|pump)'                          then 'ปั๊มน้ำ'

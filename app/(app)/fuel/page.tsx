@@ -6,6 +6,8 @@ import { getPlants, resolvePlant } from "@/lib/plants";
 import { createClient } from "@/lib/supabase/server";
 import { addDays, lastWeeks, loadFuelReport, mondayOf } from "@/lib/fuel-report";
 import { FuelView } from "@/components/fuel/fuel-view";
+import { FuelDrawPanel } from "@/components/fuel/fuel-draw-panel";
+import { loadDrawOptions } from "@/lib/fuel-draws";
 
 export const metadata: Metadata = { title: "น้ำมัน ÷ ตันที่ตัด" };
 
@@ -30,7 +32,10 @@ export default async function FuelPage({ searchParams }: { searchParams: Search 
 
   const plant = resolvePlant(plants, sp.plant);
   const supabase = await createClient();
-  const data = await loadFuelReport(supabase, { since, plantId: plant?.id ?? null });
+  const [data, drawOptions] = await Promise.all([
+    loadFuelReport(supabase, { since, plantId: plant?.id ?? null }),
+    loadDrawOptions(supabase, { plants: plants.map((p) => ({ id: p.id, name: p.name })), today }),
+  ]);
 
   return (
     <FuelView
@@ -43,6 +48,7 @@ export default async function FuelPage({ searchParams }: { searchParams: Search 
       weeksN={weeksN}
       plants={plants.map((p) => ({ code: p.code, name: p.name }))}
       plantCode={plant?.code ?? null}
+      drawPanel={<FuelDrawPanel options={drawOptions} userId={session.userId} canManage />}
     />
   );
 }

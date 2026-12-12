@@ -38,11 +38,14 @@ export function ExpensesView({
   scopeName,
   role,
   userId,
+  extraAction,
 }: {
   data: ExpensesData;
   scopeName: string;
   role: Role;
   userId: string;
+  /** step 30b: ปุ่มเบิกน้ำมันจากแกลลอน */
+  extraAction?: React.ReactNode;
 }) {
   const router = useRouter();
   const nowMs = useMemo(() => Date.parse(data.now), [data.now]);
@@ -198,9 +201,12 @@ export function ExpensesView({
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">บันทึกค่าใช้จ่าย</h1>
           <p className="mt-1 text-sm text-slate-500">{scopeName}</p>
         </div>
-        <Button type="button" onClick={openNew} disabled={data.form.plants.length === 0} className="w-full sm:w-auto">
-          <Plus className="size-4" aria-hidden /> บันทึกค่าใช้จ่าย
-        </Button>
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+          {extraAction}
+          <Button type="button" onClick={openNew} disabled={data.form.plants.length === 0} className="w-full sm:w-auto">
+            <Plus className="size-4" aria-hidden /> บันทึกค่าใช้จ่าย
+          </Button>
+        </div>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">

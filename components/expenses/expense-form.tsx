@@ -10,7 +10,7 @@ import { uploadEvidence } from "@/lib/storage";
 import type { ExpenseFormOptions } from "@/lib/expenses";
 import { formatThaiShortDate } from "@/lib/format";
 import { computeShares, mainPlotOf, type SplitMode } from "@/lib/expense-split";
-import { defaultPurpose, FUEL_PURPOSES, FUEL_TYPES, isFuelCategory, isTractor, purposeOf, round2, vehicleTypeOf } from "@/lib/fuel";
+import { defaultPurpose, FUEL_PURPOSES, FUEL_TYPES, isFuelCategory, isStockType, isTractor, purposeOf, round2, vehicleTypeOf } from "@/lib/fuel";
 
 export const OVERHEAD = "__overhead";
 
@@ -51,7 +51,8 @@ export function ExpenseForm({
       (initial.fuel_allocation ?? []).map((a) => [a.machine, purposeOf(a, vehicleTypeOf(options.machineTypes ?? {}, a.machine))]),
     ),
   );
-  const purposeFor = (m: string) => purposeText[m] || defaultPurpose(vehicleTypeOf(options.machineTypes ?? {}, m)) || "";
+  const isStock = (m: string) => isStockType(vehicleTypeOf(options.machineTypes ?? {}, m));
+  const purposeFor = (m: string) => (isStock(m) ? "" : purposeText[m] || defaultPurpose(vehicleTypeOf(options.machineTypes ?? {}, m)) || "");
   // Step 24: แบ่งบิลให้หลายแปลง ตาม % หรือ ตันโดยประมาณ
   const [splitMode, setSplitMode] = useState<SplitMode>(initial.plot_split?.mode ?? "percent");
   const [splitRows, setSplitRows] = useState<{ sub_plot_id: string; value: string }[]>(
@@ -166,7 +167,7 @@ export function ExpenseForm({
       }
     }
     if (isFuel) {
-      const missing = machines.find((m) => parseMoney(allocText[m] ?? "") > 0 && !purposeFor(m));
+      const missing = machines.find((m) => parseMoney(allocText[m] ?? "") > 0 && !isStock(m) && !purposeFor(m));
       if (missing) {
         setError(`กรุณาเลือกว่าใช้น้ำมัน ${missing} ทำอะไร`);
         return;
@@ -503,6 +504,9 @@ export function ExpenseForm({
                     />
                     {val > 0 && (
                       <div className="basis-full space-y-1.5 pb-1">
+                        {isStock(m) ? (
+                          <p className="text-xs text-amber-800">🛢️ เก็บเข้าแกลลอน/สต็อก · ยังไม่นับว่าใช้ จนกว่าจะกด &quot;เบิกน้ำมันจากแกลลอน&quot; ไปเติมรถ</p>
+                        ) : (
                         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`ใช้ ${m} ทำอะไร`}>
                           <span className="text-xs text-slate-600">ใช้ทำอะไร:</span>
                           {FUEL_PURPOSES.map((p) => {
@@ -520,6 +524,7 @@ export function ExpenseForm({
                             );
                           })}
                         </div>
+                        )}
                         <input
                           aria-label={`หมายเหตุ ${m}`}
                           value={noteText[m] ?? ""}

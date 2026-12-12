@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { loadStock, type StockBalance } from "@/lib/fuel-draws";
 import {
+  isStockType,
   loadFuelMachines,
   parseAllocation,
   purposeInfo,
@@ -24,6 +26,9 @@ export const VEHICLE_ROWS: string[] = [...VEHICLE_TYPES, NO_MACHINE];
 
 export interface FuelUse {
   date: string;
+  /** bill = filled straight from a fuel expense; draw = taken from the gallon stock (step 30b) */
+  source: "bill" | "draw";
+  /** expense id (bill) or fuel_draws id (draw) */
   expenseId: string;
   machine: string;
   vehicleType: string;
@@ -54,6 +59,11 @@ export interface FuelReportData {
   plansReady: boolean;
   /** false = vehicle_type column missing */
   typesReady: boolean;
+  /** step 30b: gallon stock of the shown plant(s) */
+  stock: StockBalance | null;
+  /** date → baht/liters bought into the gallon stock */
+  stockIn: Record<string, { baht: number; liters: number }>;
+  drawsReady: boolean;
   since: string;
 }
 
@@ -91,13 +101,14 @@ export async function loadFuelReport(
     act = act.eq("plant_id", plantId);
   }
 
-  const [machineList, expRes, delRes, actRes, plotRes, planRes] = await Promise.all([
+  const [machineList, expRes, delRes, actRes, plotRes, planRes, st] = await Promise.all([
     loadFuelMachines(supabase),
     exp,
     del,
     act,
     supabase.from("sub_plots").select("id, name"),
     supabase.from("fuel_plans").select("vehicle_type, purpose, baht_per_ton, liters_per_ton"),
+    loadStock(supabase, plantId),
   ]);
   if (expRes.error) throw new Error(`โหลดค่าน้ำมันไม่สำเร็จ: ${expRes.error.message}`);
 
@@ -106,6 +117,7 @@ export async function loadFuelReport(
 
   const uses: FuelUse[] = [];
   const purchases: FuelReportData["purchases"] = {};
+  const stockIn: FuelReportData["stockIn"] = {};
   type Row = {
     id: string;
     expense_date: string;
@@ -127,9 +139,16 @@ export async function loadFuelReport(
     const plot = e.sub_plot_id ? (plotName.get(e.sub_plot_id) ?? null) : null;
     for (const a of alloc) {
       const vt = vehicleTypeOf(types, a.machine);
+      if (isStockType(vt)) {
+        const si = (stockIn[date] ??= { baht: 0, liters: 0 });
+        si.baht += a.amount;
+        si.liters += lit(a.amount) ?? 0;
+        continue;
+      }
       const purpose = purposeOf(a, vt);
       uses.push({
         date,
+        source: "bill",
         expenseId: e.id,
         machine: a.machine,
         vehicleType: vt,
@@ -145,6 +164,7 @@ export async function loadFuelReport(
     if (rest > 0.009) {
       uses.push({
         date,
+        source: "bill",
         expenseId: e.id,
         machine: NO_MACHINE,
         vehicleType: NO_MACHINE,
@@ -157,6 +177,26 @@ export async function loadFuelReport(
       });
     }
   }
+
+  for (const d of st.draws) {
+    if (d.date < since) continue;
+    const vt = vehicleTypeOf(types, d.machine);
+    const purpose = d.purpose && purposeInfo(d.purpose).key !== UNKNOWN_PURPOSE ? d.purpose : purposeOf({ machine: d.machine, amount: d.baht, note: d.note ?? undefined }, vt);
+    uses.push({
+      date: d.date,
+      source: "draw",
+      expenseId: d.id,
+      machine: d.machine,
+      vehicleType: vt,
+      purpose,
+      forCut: purposeInfo(purpose).forCut,
+      baht: d.baht,
+      liters: d.liters,
+      plotName: d.subPlotId ? (plotName.get(d.subPlotId) ?? null) : null,
+      note: d.note,
+    });
+  }
+  uses.sort((a, b) => a.date.localeCompare(b.date));
 
   const delivered = new Map<string, number>();
   const harvest = new Map<string, number>();
@@ -199,6 +239,9 @@ export async function loadFuelReport(
     plans,
     plansReady,
     typesReady: machineList.machines.some((m) => m.vehicleTypeSet),
+    stock: plantId ? (st.stock[plantId] ?? null) : sumStock(Object.values(st.stock)),
+    stockIn,
+    drawsReady: st.ready,
     since,
   };
 }
@@ -351,4 +394,15 @@ export function occurrences(uses: FuelUse[], tons: Record<string, number>, p: { 
         tonsPer: forCut && t > 0 ? t / count : null,
       };
     });
+}
+
+function sumStock(list: StockBalance[]): StockBalance | null {
+  if (!list.length) return null;
+  const t = list.reduce(
+    (a, s) => ({ inLiters: a.inLiters + s.inLiters, inBaht: a.inBaht + s.inBaht, outLiters: a.outLiters + s.outLiters, outBaht: a.outBaht + s.outBaht }),
+    { inLiters: 0, inBaht: 0, outLiters: 0, outBaht: 0 },
+  );
+  const liters = t.inLiters - t.outLiters;
+  const baht = t.inBaht - t.outBaht;
+  return { ...t, liters, baht, avgPrice: liters > 0.5 && baht > 0 ? baht / liters : null };
 }
