@@ -28,6 +28,8 @@ export interface ExpenseItem {
   createdAt: string;
   /** Set when this is the automatic ค่าหญ้า row of a sale (step 16) */
   deliveryId: string | null;
+  /** Step 31: เลขที่ใบส่งสินค้า (DN) ของรายการอัตโนมัติ */
+  dnNumber: string | null;
   /** Fuel details (step 19), null for other categories */
   fuelType: string | null;
   fuelPricePerLiter: number | null;
@@ -119,6 +121,14 @@ export async function loadExpenses(options: {
   const firstError = expenseRes.error ?? subPlotRes.error ?? profileRes.error;
   if (firstError) throw new Error(`โหลดข้อมูลค่าใช้จ่ายไม่สำเร็จ: ${firstError.message}`);
 
+  // Step 31: เลขที่ DN ของรายการค่าหญ้าอัตโนมัติ (โหลดครั้งเดียว ไม่ยิงต่อแถว)
+  const deliveryIds = [...new Set(((expenseRes.data ?? []) as ExpenseRow[]).map((e) => e.delivery_id).filter((x): x is string => Boolean(x)))];
+  const dnById = new Map<string, string>();
+  for (let i = 0; i < deliveryIds.length; i += 200) {
+    const { data: dns } = await supabase.from("deliveries").select("id, dn_number").in("id", deliveryIds.slice(i, i + 200));
+    for (const d of (dns ?? []) as { id: string; dn_number: string | null }[]) if (d.dn_number) dnById.set(d.id, d.dn_number);
+  }
+
   const plantById = new Map(plants.map((p) => [p.id, p]));
   const subPlots = (subPlotRes.data ?? []) as { id: string; plant_id: string; name: string }[];
   const subPlotById = new Map(subPlots.map((s) => [s.id, s]));
@@ -146,6 +156,7 @@ export async function loadExpenses(options: {
     creatorName: e.created_by ? (names.get(e.created_by) ?? null) : null,
     createdAt: e.created_at,
     deliveryId: e.delivery_id ?? null,
+    dnNumber: e.delivery_id ? (dnById.get(e.delivery_id) ?? null) : null,
     fuelType: e.fuel_type ?? null,
     fuelPricePerLiter: e.fuel_price_per_liter == null ? null : Number(e.fuel_price_per_liter) || null,
     fuelAllocation: parseAllocation(e.fuel_allocation),

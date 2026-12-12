@@ -174,3 +174,28 @@ export async function setExpenseVerified(id: string, verified: boolean): Promise
   refresh();
   return { ok: true };
 }
+
+/**
+ * Step 31: ยืนยันบิลหลายรายการพร้อมกัน (ฝ่ายบัญชี/ผู้บริหารเท่านั้น)
+ * ข้ามรายการอัตโนมัติจากการขาย และรายการที่ยืนยันแล้ว · RLS ของฐานข้อมูลยังตรวจสิทธิ์ซ้ำอีกชั้น
+ */
+export async function verifyExpensesBulk(ids: string[]): Promise<ActionResult & { count?: number }> {
+  const { profile } = await requireSession();
+  if (profile.role === "staff") return { ok: false, error: "เฉพาะฝ่ายบัญชีหรือผู้บริหารเท่านั้นที่ยืนยันบิลได้" };
+  const clean = [...new Set(ids.filter((x) => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 500);
+  if (clean.length === 0) return { ok: false, error: "ยังไม่ได้เลือกรายการ" };
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("expenses")
+    .update({ verified: true })
+    .in("id", clean)
+    .eq("verified", false)
+    .is("delivery_id", null)
+    .select("id");
+  if (error) return { ok: false, error: thaiDbError(error) };
+  if (!data?.length) return { ok: false, error: NO_PERMISSION };
+
+  refresh();
+  return { ok: true, count: data.length };
+}

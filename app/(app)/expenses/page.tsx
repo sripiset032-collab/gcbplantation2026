@@ -8,7 +8,7 @@ import { FuelDrawPanel } from "@/components/fuel/fuel-draw-panel";
 import { loadDrawOptions } from "@/lib/fuel-draws";
 import { createClient } from "@/lib/supabase/server";
 
-export const metadata: Metadata = { title: "บันทึกค่าใช้จ่าย" };
+export const metadata: Metadata = { title: "ค่าใช้จ่าย (Expense Management)" };
 
 export default async function ExpensesPage({
   searchParams,
@@ -38,6 +38,8 @@ export default async function ExpensesPage({
       scopeName={selectedPlant ? selectedPlant.name : "ทุก Plant (ภาพรวมทั้งหมด)"}
       role={session.profile.role}
       userId={session.userId}
+      plants={plants.map((p) => ({ code: p.code, name: p.name }))}
+      plantCode={selectedPlant?.code ?? ""}
       extraAction={<FuelDrawPanel options={drawOptions} userId={session.userId} canManage={session.profile.role !== "staff"} />}
     />
   );

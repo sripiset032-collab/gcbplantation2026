@@ -196,11 +196,11 @@ export function SideNav({ role }: { role: Role }) {
                 className={clsx(
                   "relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition sb-collapsed:justify-center sb-collapsed:px-0",
                   active
-                    ? "bg-[#E8F5EE] font-semibold text-[#064E3B] before:absolute before:top-2 before:bottom-2 before:-left-3 before:w-1 before:rounded-r-full before:bg-[#007F5F]"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+                    ? "bg-gradient-to-r from-[#D9F99D] to-[#A3E635] font-bold text-[#064E3B] shadow-[0_6px_16px_-8px_rgba(163,230,53,0.9)]"
+                    : "text-white/90 hover:bg-white/10 hover:text-white",
                 )}
               >
-                <Icon className={clsx("size-[18px] shrink-0", active ? "text-[#007F5F]" : "text-slate-400")} aria-hidden />
+                <Icon className={clsx("size-[18px] shrink-0", active ? "text-[#064E3B]" : "text-white/85")} aria-hidden />
                 <span className="leading-snug sb-collapsed:sr-only">{tab.label}</span>
               </Link>
             </li>
