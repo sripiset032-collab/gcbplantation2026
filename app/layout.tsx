@@ -48,7 +48,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="th" className={`${inter.variable} ${sarabun.variable} ${charm.variable}`}>
+    <html lang="th" suppressHydrationWarning className={`${inter.variable} ${sarabun.variable} ${charm.variable}`}>
       <body className="min-h-dvh font-sans">{children}</body>
     </html>
   );

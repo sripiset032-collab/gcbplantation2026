@@ -66,6 +66,8 @@ export interface DeliveriesData {
   customerList: Customer[];
   /** Default days from delivery to payment due date (document settings) */
   paymentTermsDays: number;
+  /** Step 28: monthly sales targets (step 25b) from last year on; empty if the table is missing */
+  salesTargets: { month: string; plantId: string; product: string; tons: number; amount: number }[];
 }
 
 interface DeliveryRow {
@@ -120,7 +122,7 @@ export async function loadDeliveries(options: {
     .limit(LIMIT);
   if (selectedPlant) query = query.eq("plant_id", selectedPlant.id);
 
-  const [deliveryRes, subPlotRes, profileRes, docSettings, customerList, cut, splitRes] = await Promise.all([
+  const [deliveryRes, subPlotRes, profileRes, docSettings, customerList, cut, splitRes, targetRes] = await Promise.all([
     query,
     supabase.from("sub_plots").select("id, plant_id, name").order("name"),
     supabase.from("profiles").select("id, full_name"),
@@ -128,6 +130,10 @@ export async function loadDeliveries(options: {
     loadCustomers(supabase),
     loadCutCosts(supabase),
     supabase.from("delivery_plots").select("*"),
+    supabase
+      .from("sales_targets")
+      .select("month, plant_id, product, target_tons, target_amount")
+      .gte("month", `${Number(todayInBangkok().slice(0, 4)) - 1}-01-01`),
   ]);
   const customerById = new Map(customerList.map((c) => [c.id, c]));
   const firstError = deliveryRes.error ?? subPlotRes.error ?? profileRes.error;
@@ -227,5 +233,14 @@ export async function loadDeliveries(options: {
     paymentTermsDays: docSettings.payment_terms_days,
     cutCosts: cut.days,
     customerList,
+    salesTargets: (targetRes.error ? [] : (targetRes.data ?? []))
+      .map((t) => ({
+        month: String(t.month).slice(0, 7),
+        plantId: t.plant_id as string,
+        product: t.product as string,
+        tons: num(t.target_tons),
+        amount: num(t.target_amount),
+      }))
+      .filter((t) => !selectedPlant || t.plantId === selectedPlant.id),
   };
 }

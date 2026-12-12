@@ -1,28 +1,32 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
-import { CircleAlert, CircleCheck, CircleDashed, FileDown, LoaderCircle, Mail, FileText, Pencil, Plus, RotateCcw, Scale, Search, Trash2, Truck } from "lucide-react";
+import { Banknote, ChartNoAxesCombined, CircleAlert, CircleCheck, Coins, FileClock, FileDown, FileSpreadsheet, Inbox, ListChecks, LoaderCircle, Mail, Plus, Printer, Scale, Truck, WalletCards } from "lucide-react";
 import { deleteDelivery, type DeliveryInput } from "@/app/(app)/deliveries/actions";
+import { AlertCenter, isIncomplete } from "@/components/deliveries/alert-center";
+import { DeliveryAnalyticsLazy } from "@/components/deliveries/delivery-analytics-lazy";
 import { DeliveryForm } from "@/components/deliveries/delivery-form";
-import { PoStatusBadge } from "@/components/deliveries/po-status-badge";
+import { DeliveryDataTable, type DeliveryRow } from "@/components/deliveries/delivery-table";
+import { EMPTY_FILTERS, FilterPanel, type DeliveryFilters } from "@/components/deliveries/filter-panel";
+import { KpiCard } from "@/components/deliveries/kpi-card";
+import { PageHeader } from "@/components/deliveries/page-header";
 import { PoUpdateForm } from "@/components/deliveries/po-update-form";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Button, inputClass } from "@/components/ui/form";
+import { Button } from "@/components/ui/form";
 import { Lightbox, type LightboxImage } from "@/components/ui/lightbox";
 import { Modal } from "@/components/ui/modal";
-import { PO_STATUSES, PRODUCTS } from "@/lib/constants";
+import { PRODUCTS } from "@/lib/constants";
 import type { DeliveriesData, DeliveryItem } from "@/lib/deliveries";
+import { paidAmountOf, paymentStatusOf, presetRange, type DatePreset } from "@/lib/delivery-status";
 import { addDays } from "@/lib/document-settings";
-import { formatBahtExact, formatNumber, formatThaiShortDate, isoToBangkokInput } from "@/lib/format";
+import { deliveriesCsv, downloadCsv } from "@/lib/delivery-export";
+import { formatBahtExact, formatNumber, isoToBangkokInput } from "@/lib/format";
 import type { Role } from "@/lib/types";
-import { PlotLink } from "@/components/plots/plot-link";
 
-const PAGE = 100;
 const isPdf = (url: string) => url.toLowerCase().split("?")[0].endsWith(".pdf");
-const tons = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 3 });
+const tonFmt = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 type Dialog =
   | { kind: "form"; initial: DeliveryInput }
@@ -31,64 +35,136 @@ type Dialog =
   | { kind: "delete"; delivery: DeliveryItem }
   | null;
 
+/** หน้า ส่งมอบลูกค้า & ใบสั่งซื้อ PO (ออกแบบใหม่ step 28 — ฟังก์ชันเดิมทั้งหมดคงไว้) */
 export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData; scopeName: string; role: Role }) {
   const router = useRouter();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
-  const [visible, setVisible] = useState(PAGE);
-  const [search, setSearch] = useState("");
-  // Step 24: links from other pages — ?customer=<id> filters, ?focus=<id> highlights one row
-  const [customerFilter, setCustomerFilter] = useState("");
+  const [filters, setFilters] = useState<DeliveryFilters>(EMPTY_FILTERS);
   const [focusId, setFocusId] = useState<string | null>(null);
-  const [status, setStatus] = useState("");
-  const [subPlot, setSubPlot] = useState("");
-  const [product, setProduct] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
   const [notify, setNotify] = useState<{ state: "sending" | "sent" | "warn"; text: string } | null>(null);
   const closeLightbox = useCallback(() => setLightbox(null), []);
   const openedFromLink = useRef(false);
   const isAdminLike = role === "owner" || role === "admin";
+  const patch = useCallback((p: Partial<DeliveryFilters>) => setFilters((f) => ({ ...f, ...p })), []);
+  // step 28 (Phase 2): แท็บ — ผู้บริหาร/บัญชีเริ่มที่ภาพรวม, พนักงานเริ่มที่รายการ
+  const [tab, setTab] = useState<"overview" | "list" | "profit">(isAdminLike ? "overview" : "list");
+  const tableTop = useRef<HTMLDivElement>(null);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return data.deliveries.filter(
+  /** กดกราฟ / การแจ้งเตือน → เปิดแท็บรายการพร้อมตัวกรอง */
+  const drill = useCallback(
+    (p: Partial<DeliveryFilters>) => {
+      patch(p);
+      setTab("list");
+      setTimeout(() => tableTop.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    },
+    [patch],
+  );
+
+  // สถานะชำระเงิน (คำนวณจากข้อมูลการโอนที่มีอยู่) ติดไปกับทุกแถว
+  const rows: DeliveryRow[] = useMemo(
+    () => data.deliveries.map((d) => ({ ...d, pay: paymentStatusOf(d, data.today), paid: paidAmountOf(d) })),
+    [data.deliveries, data.today],
+  );
+
+  const customerKey = (d: DeliveryItem) => d.customerId ?? `name:${d.customerName}`;
+
+  const filterOptions = useMemo(() => {
+    const plants = new Map<string, string>();
+    const customers = new Map<string, string>();
+    for (const d of data.deliveries) {
+      plants.set(d.plantId, d.plantName);
+      if (!customers.has(customerKey(d))) customers.set(customerKey(d), d.customerName);
+    }
+    for (const c of data.customerList) if (!customers.has(c.id)) customers.set(c.id, c.name);
+    return {
+      plants: [...plants].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "th")),
+      customers: [...customers].map(([key, name]) => ({ key, name })).sort((a, b) => a.name.localeCompare(b.name, "th")),
+    };
+  }, [data.deliveries, data.customerList]);
+
+  const subPlotOptions = useMemo(() => {
+    if (!filters.plant) return data.filterSubPlots;
+    const ids = new Set(data.deliveries.filter((d) => d.plantId === filters.plant).flatMap((d) => d.plots.map((p) => p.subPlotId)));
+    return data.filterSubPlots.filter((s) => ids.has(s.id));
+  }, [data.filterSubPlots, data.deliveries, filters.plant]);
+
+  // ตัวกรองทุกอย่าง ยกเว้นสถานะ PO / ชำระเงิน (ใช้ทำตัวเลขสรุปที่ไม่หายเมื่อกดการ์ด)
+  const baseFiltered = useMemo(() => {
+    const f = filters;
+    const q = f.search.trim().toLowerCase();
+    return rows.filter(
       (d) =>
-        (!customerFilter || d.customerId === customerFilter) &&
-        (!status || d.poStatus === status) &&
-        (!subPlot || d.plots.some((x) => x.subPlotId === subPlot)) &&
-        (!product || d.product === product) &&
-        (!from || d.deliveryDate >= from) &&
-        (!to || d.deliveryDate <= to) &&
+        (!f.customer || customerKey(d) === f.customer) &&
+        (!f.plant || d.plantId === f.plant) &&
+        (!f.subPlot || d.plots.some((x) => x.subPlotId === f.subPlot)) &&
+        (!f.product || d.product === f.product) &&
+        (!f.from || d.deliveryDate >= f.from) &&
+        (!f.to || d.deliveryDate <= f.to) &&
         (!q || [d.dnNumber, d.customerName, d.customerCode ?? "", d.truckPlate, d.poNumber ?? "", d.product].some((v) => v.toLowerCase().includes(q))),
     );
-  }, [data.deliveries, search, status, subPlot, product, from, to, customerFilter]);
+  }, [rows, filters]);
+
+  const filtered = useMemo(
+    () =>
+      baseFiltered.filter(
+        (d) =>
+          (!filters.po || (filters.po === "__no_po_number" ? !d.poNumber : d.poStatus === filters.po)) &&
+          (!filters.payment || (filters.payment === "__unpaid" ? d.pay !== "ชำระแล้ว" : d.pay === filters.payment)) &&
+          (!filters.flag || (filters.flag === "no_ticket" ? !d.ticketUrl : filters.flag === "incomplete" ? isIncomplete(d) : true)),
+      ),
+    [baseFiltered, filters.po, filters.payment, filters.flag],
+  );
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const c = q.get("customer");
     const f = q.get("focus");
     const p = q.get("product");
-    if (c) setCustomerFilter(c);
-    if (p && (PRODUCTS as readonly string[]).includes(p)) setProduct(p);
-    if (f) {
-      setFocusId(f);
-      const i = data.deliveries.findIndex((d) => d.id === f);
-      if (i >= PAGE) setVisible(i + 1);
-      setTimeout(() => document.getElementById(`dl-${f}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 300);
-    }
-  }, [data.deliveries]);
+    const next: Partial<DeliveryFilters> = {};
+    if (c) next.customer = c;
+    if (p && (PRODUCTS as readonly string[]).includes(p)) next.product = p;
+    if (c || next.product) patch(next);
+    if (f) setFocusId(f);
+    if (c || f || p || q.get("po") || q.get("tab") === "list") setTab("list");
+  }, [patch]);
 
   const totals = useMemo(() => {
-    const pending = filtered.filter((d) => d.poStatus === "รอหลักฐาน PO");
+    const sum = (list: DeliveryRow[], pick: (d: DeliveryRow) => number) => list.reduce((a, d) => a + pick(d), 0);
+    const pendingPo = filtered.filter((d) => d.poStatus === "รอหลักฐาน PO");
+    const paidRows = filtered.filter((d) => d.paid > 0);
+    const unpaid = filtered.filter((d) => d.pay !== "ชำระแล้ว");
+    const tons = sum(filtered, (d) => d.netWeightTons);
+    const amount = sum(filtered, (d) => d.totalAmount);
     return {
-      tons: filtered.reduce((a, d) => a + d.netWeightTons, 0),
-      amount: filtered.reduce((a, d) => a + d.totalAmount, 0),
+      tons,
+      amount,
       count: filtered.length,
-      pendingCount: pending.length,
-      pendingAmount: pending.reduce((a, d) => a + d.totalAmount, 0),
+      avgPrice: tons > 0 ? amount / tons : null,
+      pendingCount: pendingPo.length,
+      pendingAmount: sum(pendingPo, (d) => d.totalAmount),
+      paidCount: filtered.filter((d) => d.pay === "ชำระแล้ว").length,
+      paidAmount: sum(paidRows, (d) => d.paid),
+      outstandingCount: unpaid.length,
+      outstandingAmount: sum(unpaid, (d) => d.totalAmount - d.paid),
+      overdueCount: unpaid.filter((d) => d.pay === "เกินกำหนดชำระ").length,
     };
   }, [filtered]);
+
+  const filtersActive = JSON.stringify(filters) !== JSON.stringify(EMPTY_FILTERS);
+
+  function setPreset(preset: DatePreset) {
+    const r = presetRange(preset, data.today);
+    if (preset === "custom") patch({ preset });
+    else patch({ preset, from: r?.from ?? "", to: r?.to ?? "" });
+  }
+
+  /** กดการ์ดสรุป = กรองตาราง (กดซ้ำ = ยกเลิก) */
+  function toggleCard(p: Partial<DeliveryFilters>) {
+    const same = Object.entries(p).every(([k, v]) => filters[k as keyof DeliveryFilters] === v);
+    patch(same ? { po: "", payment: "" } : { po: "", payment: "", ...p });
+  }
+
 
   // Email links point to /deliveries?po=<id>: open that delivery's PO form directly.
   useEffect(() => {
@@ -134,7 +210,6 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
     }
   }
 
-  const filtersActive = Boolean(search || status || subPlot || product || from || to || customerFilter);
 
   function openNew() {
     setDialog({
@@ -208,214 +283,189 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
     else setLightbox({ url, caption });
   }
 
-  const shown = filtered.slice(0, visible);
   const formInitial = dialog?.kind === "form" ? dialog.initial : null;
-
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">ส่งมอบลูกค้า & ใบสั่งซื้อ PO</h1>
-          <p className="mt-1 text-sm text-slate-500">{scopeName}</p>
-        </div>
-        <Button type="button" onClick={openNew} disabled={data.form.plants.length === 0} className="w-full sm:w-auto">
-          <Plus className="size-4" aria-hidden /> บันทึกการส่งมอบ
-        </Button>
+    <div className="space-y-5">
+      <PageHeader
+        icon={Truck}
+        title="ส่งมอบลูกค้า & ใบสั่งซื้อ PO"
+        subtitle={scopeName}
+        actions={
+          <button
+            type="button"
+            onClick={openNew}
+            disabled={data.form.plants.length === 0}
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#064E3B] px-5 text-[15px] font-semibold text-white shadow-[0_6px_16px_-6px_rgba(6,78,59,0.6)] transition hover:bg-[#007F5F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#064E3B] disabled:opacity-60 sm:w-auto"
+          >
+            <Plus className="size-5" aria-hidden /> บันทึกการส่งมอบ
+          </button>
+        }
+      />
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <KpiCard
+          icon={Scale}
+          title={filtersActive ? "น้ำหนักส่งมอบ (ตามตัวกรอง)" : "น้ำหนักส่งมอบรวม"}
+          value={tonFmt.format(totals.tons)}
+          unit="ตัน"
+          sub={`${formatNumber(totals.count)} เที่ยว`}
+          tone="green"
+          className="lg:col-span-2"
+        />
+        <KpiCard
+          icon={Banknote}
+          title="มูลค่าส่งมอบรวม"
+          value={formatBahtExact(totals.amount)}
+          sub={totals.avgPrice === null ? "ยังไม่มีรายการ" : `ราคาเฉลี่ย ${formatBahtExact(totals.avgPrice)}/ตัน`}
+          tone="dark"
+          className="lg:col-span-2"
+        />
+        <KpiCard
+          icon={FileClock}
+          title="รอหลักฐาน PO"
+          value={formatBahtExact(totals.pendingAmount)}
+          sub={`${formatNumber(totals.pendingCount)} รายการ`}
+          tone="amber"
+          active={filters.po === "รอหลักฐาน PO"}
+          onClick={() => toggleCard({ po: "รอหลักฐาน PO" })}
+          className="sm:col-span-2"
+        />
+        <KpiCard
+          icon={CircleCheck}
+          title="ชำระเงินแล้ว"
+          value={formatBahtExact(totals.paidAmount)}
+          sub={`${formatNumber(totals.paidCount)} รายการชำระครบ`}
+          tone="green"
+          active={filters.payment === "ชำระแล้ว"}
+          onClick={() => toggleCard({ payment: "ชำระแล้ว" })}
+          className="lg:col-span-3"
+          compact
+        />
+        <KpiCard
+          icon={WalletCards}
+          title="ยอดค้างชำระ"
+          value={formatBahtExact(totals.outstandingAmount)}
+          sub={
+            <>
+              {formatNumber(totals.outstandingCount)} รายการ
+              {totals.overdueCount > 0 && <span className="font-semibold text-[#DC2626]"> · เกินกำหนด {formatNumber(totals.overdueCount)}</span>}
+            </>
+          }
+          tone={totals.overdueCount > 0 ? "red" : "amber"}
+          active={filters.payment === "__unpaid"}
+          onClick={() => toggleCard({ payment: "__unpaid" })}
+          className="lg:col-span-3"
+          compact
+        />
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Tile icon={Scale} label={filtersActive ? "น้ำหนักรวม (ตามตัวกรอง)" : "น้ำหนักส่งมอบรวม"} value={`${tons.format(totals.tons)} ตัน`} sub={`${formatNumber(totals.count)} เที่ยว`} />
-        <Tile icon={CircleCheck} label="มูลค่าส่งมอบรวม" value={formatBahtExact(totals.amount)} sub="น้ำหนัก × ราคาต่อตัน" />
-        <Tile icon={CircleDashed} label="รอหลักฐาน PO" value={formatBahtExact(totals.pendingAmount)} sub={`${formatNumber(totals.pendingCount)} รายการ`} tone="amber" />
-      </div>
-
-      <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="grid gap-2 border-b border-slate-100 p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="relative sm:col-span-2">
-            <span className="sr-only">ค้นหา</span>
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหาเลขที่ DN / ลูกค้า / ทะเบียนรถ / เลขที่ PO" className={`${inputClass} pl-9`} />
-          </label>
-          <select aria-label="กรองสถานะ PO" value={status} onChange={(e) => setStatus(e.target.value)} className={inputClass}>
-            <option value="">ทุกสถานะ PO</option>
-            {PO_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <select aria-label="กรองแปลงย่อย" value={subPlot} onChange={(e) => setSubPlot(e.target.value)} className={inputClass}>
-            <option value="">ทุกแปลงย่อย</option>
-            {data.filterSubPlots.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-          <select aria-label="กรองสินค้า" value={product} onChange={(e) => setProduct(e.target.value)} className={inputClass}>
-            <option value="">ทุกสินค้า</option>
-            {PRODUCTS.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-          <label className="flex min-w-0 items-center gap-2 text-sm text-slate-500">
-            <span className="shrink-0">ตั้งแต่</span>
-            <input type="date" aria-label="ตั้งแต่วันที่" value={from} onChange={(e) => setFrom(e.target.value)} className={`${inputClass} min-w-0`} />
-          </label>
-          <label className="flex min-w-0 items-center gap-2 text-sm text-slate-500">
-            <span className="shrink-0">ถึง</span>
-            <input type="date" aria-label="ถึงวันที่" value={to} onChange={(e) => setTo(e.target.value)} className={`${inputClass} min-w-0`} />
-          </label>
-          {customerFilter && (
-            <p className="text-sm text-emerald-800 sm:col-span-2 lg:col-span-4">
-              แสดงเฉพาะลูกค้า: <strong>{data.customerList.find((c) => c.id === customerFilter)?.name ?? data.deliveries.find((d) => d.customerId === customerFilter)?.customerName ?? "-"}</strong>
-            </p>
-          )}
-          {filtersActive && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearch("");
-                setStatus("");
-                setSubPlot("");
-                setProduct("");
-                setFrom("");
-                setTo("");
-                setCustomerFilter("");
-              }}
-              className="inline-flex items-center gap-1 justify-self-start text-sm font-medium text-emerald-700 hover:underline sm:col-span-2 lg:col-span-4"
-            >
-              <RotateCcw className="size-3.5" aria-hidden /> ล้างตัวกรอง
-            </button>
-          )}
-        </div>
-
-        {filtered.length === 0 ? (
-          <p className="p-10 text-center text-sm text-slate-500">
-            {data.deliveries.length === 0 ? "ยังไม่มีการบันทึกการส่งมอบ" : "ไม่มีรายการที่ตรงกับตัวกรอง"}
-          </p>
-        ) : (
-          <>
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[1000px] text-sm">
-                <thead className="bg-slate-50 text-xs text-slate-500">
-                  <tr>
-                    <th scope="col" className="px-4 py-3 text-left font-medium">เลขที่ / วันที่</th>
-                    <th scope="col" className="px-3 py-3 text-left font-medium">ลูกค้า / ทะเบียนรถ</th>
-                    <th scope="col" className="px-3 py-3 text-left font-medium">แปลง</th>
-                    <th scope="col" className="px-3 py-3 text-right font-medium">น้ำหนัก × ราคา</th>
-                    <th scope="col" className="px-3 py-3 text-right font-medium">ยอดเงิน</th>
-                    <th scope="col" className="px-3 py-3 text-left font-medium">PO</th>
-                    <th scope="col" className="px-4 py-3 text-right font-medium">จัดการ</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {shown.map((d) => (
-                    <tr key={d.id} id={`dl-${d.id}`} className={clsx("align-top hover:bg-slate-50/60", focusId === d.id && "bg-amber-50 ring-2 ring-amber-300 ring-inset")}>
-                      <td className="px-4 py-3">
-                        <a href={`/dn/${d.id}`} target="_blank" rel="noreferrer" className="font-medium whitespace-nowrap text-slate-900 underline decoration-slate-300 decoration-dashed underline-offset-4 hover:text-emerald-700">
-                          {d.dnNumber}
-                        </a>
-                        <p className="text-xs text-slate-500">{formatThaiShortDate(d.deliveryDate)}</p>
-                      </td>
-                      <td className="px-3 py-3">
-                        <CustomerName d={d} />
-                        <ProductChip product={d.product} />
-                        <CutByChip cutBy={d.cutBy} />
-                        {d.truckPlate && (
-                          <p className="inline-flex items-center gap-1 text-xs text-slate-500">
-                            <Truck className="size-3.5" aria-hidden /> {d.truckPlate}
-                          </p>
-                        )}
-                      </td>
-                      <td className="px-3 py-3">
-                        <p className="text-slate-800"><DeliveryPlots d={d} /></p>
-                        <p className="text-xs text-slate-500">{d.plantName}</p>
-                      </td>
-                      <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap text-slate-700">
-                        {tons.format(d.netWeightTons)} ตัน
-                        <p className="text-xs text-slate-400">× {formatBahtExact(d.pricePerTon)}</p>
-                        <RaiYield d={d} />
-                      </td>
-                      <td className="px-3 py-3 text-right font-semibold tabular-nums whitespace-nowrap text-slate-900">{formatBahtExact(d.totalAmount)}</td>
-                      <td className="px-3 py-3">
-                        <PoCell d={d} onOpen={openFile} />
-                      </td>
-                      <td className="px-4 py-2">
-                        <Actions
-                          d={d}
-                          isAdminLike={isAdminLike}
-                          isOwner={role === "owner"}
-                          onTicket={() => d.ticketUrl && openFile(d.ticketUrl, `ใบชั่ง ${d.dnNumber}`)}
-                          onPo={() => setDialog({ kind: "po", delivery: d })}
-                          onEdit={() => openEdit(d)}
-                          onDelete={() => setDialog({ kind: "delete", delivery: d })}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  <tr className="bg-slate-900 text-white">
-                    <th scope="row" colSpan={3} className="px-4 py-3 text-left font-semibold">
-                      รวม {formatNumber(totals.count)} รายการ
-                    </th>
-                    <td className="px-3 py-3 text-right tabular-nums">{tons.format(totals.tons)} ตัน</td>
-                    <td className="px-3 py-3 text-right font-semibold tabular-nums">{formatBahtExact(totals.amount)}</td>
-                    <td colSpan={2} />
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-
-            <ul className="divide-y divide-slate-100 md:hidden">
-              {shown.map((d) => (
-                <li key={d.id} id={`dl-${d.id}`} className={clsx("space-y-2 p-4", focusId === d.id && "bg-amber-50 ring-2 ring-amber-300 ring-inset")}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <CustomerName d={d} />
-                      <p className="text-xs text-slate-500">
-                        <a href={`/dn/${d.id}`} target="_blank" rel="noreferrer" className="underline decoration-dashed underline-offset-4">
-                          {d.dnNumber}
-                        </a>{" "}
-                        · {formatThaiShortDate(d.deliveryDate)}
-                      </p>
-                    </div>
-                    <p className="font-semibold tabular-nums whitespace-nowrap text-slate-900">{formatBahtExact(d.totalAmount)}</p>
-                  </div>
-                  <p className="text-xs text-slate-500">
-                    <ProductChip product={d.product} /> <CutByChip cutBy={d.cutBy} /> {tons.format(d.netWeightTons)} ตัน × {formatBahtExact(d.pricePerTon)} · <DeliveryPlots d={d} /> ({d.plantCode})
-                    {d.truckPlate ? ` · ${d.truckPlate}` : ""}
-                  </p>
-                  <RaiYield d={d} />
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <PoCell d={d} onOpen={openFile} />
-                    <Actions
-                      d={d}
-                      isAdminLike={isAdminLike}
-                      isOwner={role === "owner"}
-                      onTicket={() => d.ticketUrl && openFile(d.ticketUrl, `ใบชั่ง ${d.dnNumber}`)}
-                      onPo={() => setDialog({ kind: "po", delivery: d })}
-                      onEdit={() => openEdit(d)}
-                      onDelete={() => setDialog({ kind: "delete", delivery: d })}
-                    />
-                  </div>
-                </li>
-              ))}
-            </ul>
-
-            {filtered.length > visible && (
-              <div className="border-t border-slate-100 p-4 text-center">
-                <Button type="button" variant="secondary" onClick={() => setVisible((v) => v + PAGE)}>
-                  แสดงเพิ่ม ({formatNumber(filtered.length - visible)} รายการ)
-                </Button>
-              </div>
+      {/* แท็บ */}
+      <div role="tablist" aria-label="มุมมอง" className="flex gap-1 overflow-x-auto rounded-2xl border border-[#E2E8F0] bg-white p-1.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] [scrollbar-width:none] print:hidden">
+        {(
+          [
+            ["overview", "ภาพรวมผู้บริหาร", ChartNoAxesCombined],
+            ["list", `รายการส่งมอบ (${formatNumber(filtered.length)})`, ListChecks],
+            ["profit", "ต้นทุน & กำไร", Coins],
+          ] as const
+        ).map(([key, label, Icon]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            onClick={() => setTab(key)}
+            className={clsx(
+              "inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold whitespace-nowrap transition",
+              tab === key ? "bg-[#007F5F] text-white shadow-sm" : "text-[#64748B] hover:bg-[#F4F7F6] hover:text-[#064E3B]",
             )}
-          </>
+          >
+            <Icon className="size-4" aria-hidden /> {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="print:hidden">
+        <FilterPanel
+          value={filters}
+          onChange={patch}
+          onPreset={setPreset}
+          onClear={() => setFilters(EMPTY_FILTERS)}
+          active={filtersActive}
+          resultCount={filtered.length}
+          totalCount={rows.length}
+          plants={filterOptions.plants}
+          subPlots={subPlotOptions}
+          customers={filterOptions.customers}
+        />
+      </div>
+
+      {tab === "overview" && (
+        <div className="space-y-4">
+          <style>{"@media print { @page { size: A4 landscape; margin: 10mm; } }"}</style>
+          <AlertCenter rows={filtered} allRows={rows} targets={data.salesTargets} today={data.today} filters={filters} onOpen={drill} onShowTarget={() => document.getElementById("target-card")?.scrollIntoView({ behavior: "smooth" })} />
+          <div id="target-card">
+            <DeliveryAnalyticsLazy rows={filtered} allRows={rows} targets={data.salesTargets} today={data.today} filters={filters} plants={filterOptions.plants} onDrill={drill} />
+          </div>
+          <div className="flex justify-end print:hidden">
+            <Button type="button" variant="secondary" onClick={() => window.print()}>
+              <Printer className="size-4" aria-hidden /> พิมพ์ / บันทึก PDF สรุปผู้บริหาร
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {tab === "profit" && (
+        <div className="rounded-2xl border border-dashed border-[#CBD5E1] bg-white px-6 py-12 text-center">
+          <Coins className="mx-auto size-10 text-[#007F5F]" aria-hidden />
+          <p className="mt-3 text-base font-semibold text-[#0F172A]">ต้นทุน & กำไร อยู่ระหว่างพัฒนา (Phase 3)</p>
+          <p className="mx-auto mt-1 max-w-xl text-sm text-[#64748B]">
+            จะเชื่อมค่าใช้จ่ายรายแปลง รอบตัด และยอดส่งมอบ เพื่อคำนวณต้นทุนต่อตัน กำไรขั้นต้น และกำไรต่อไร่ ระหว่างนี้ดูต้นทุนได้ที่หน้า “ภาพรวม”
+          </p>
+        </div>
+      )}
+
+      {tab === "list" && (
+        <div ref={tableTop} className="scroll-mt-24 space-y-3">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={filtered.length === 0}
+              onClick={() => downloadCsv(`deliveries-${data.today}.csv`, deliveriesCsv(filtered))}
+            >
+              <FileSpreadsheet className="size-4" aria-hidden /> Export Excel (CSV) · {formatNumber(filtered.length)} รายการ
+            </Button>
+          </div>
+        {filtered.length === 0 ? (
+          <EmptyState
+            title={data.deliveries.length === 0 ? "ยังไม่มีการบันทึกการส่งมอบ" : "ไม่มีรายการที่ตรงกับตัวกรอง"}
+            hint={data.deliveries.length === 0 ? "กด “บันทึกการส่งมอบ” เพื่อเริ่มบันทึกเที่ยวแรก" : "ลองเปลี่ยนช่วงเวลาหรือกด “ล้างตัวกรอง”"}
+            action={
+              filtersActive ? (
+                <Button type="button" variant="secondary" onClick={() => setFilters(EMPTY_FILTERS)}>
+                  ล้างตัวกรอง
+                </Button>
+              ) : null
+            }
+          />
+        ) : (
+          <DeliveryDataTable
+            rows={filtered}
+            totals={totals}
+            focusId={focusId}
+            resetKey={JSON.stringify(filters)}
+            handlers={{
+              isAdminLike,
+              isOwner: role === "owner",
+              onFile: openFile,
+              onPo: (d) => setDialog({ kind: "po", delivery: d }),
+              onEdit: openEdit,
+              onDelete: (d) => setDialog({ kind: "delete", delivery: d }),
+            }}
+          />
         )}
-      </section>
+        </div>
+      )}
 
       {data.truncated && <p className="text-center text-xs text-slate-400">แสดง 2,000 รายการล่าสุด เลือก Plant ที่หัวเว็บเพื่อดูเฉพาะ Plant นั้น</p>}
 
@@ -540,178 +590,15 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
   );
 }
 
-function Tile({
-  icon: Icon,
-  label,
-  value,
-  sub,
-  tone = "emerald",
-}: {
-  icon: typeof Scale;
-  label: string;
-  value: string;
-  sub: string;
-  tone?: "emerald" | "amber";
-}) {
+function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <span className={clsx("grid size-10 shrink-0 place-items-center rounded-xl", tone === "emerald" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700")}>
-        <Icon className="size-5" aria-hidden />
+    <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-[#CBD5E1] bg-white px-6 py-14 text-center">
+      <span className="grid size-14 place-items-center rounded-full bg-[#E8F5EE] text-[#007F5F]">
+        <Inbox className="size-7" aria-hidden />
       </span>
-      <div className="min-w-0">
-        <p className="text-xs text-slate-500">{label}</p>
-        <p className="text-lg font-semibold tabular-nums text-slate-900">{value}</p>
-        <p className="text-xs text-slate-400">{sub}</p>
-      </div>
+      <p className="text-base font-semibold text-[#0F172A]">{title}</p>
+      {hint && <p className="text-sm text-[#64748B]">{hint}</p>}
+      {action}
     </div>
-  );
-}
-
-const PRODUCT_TONE: Record<string, string> = {
-  หญ้าสดสับ: "bg-lime-50 text-lime-800 ring-lime-200",
-  หญ้าแห้ง: "bg-amber-50 text-amber-800 ring-amber-200",
-  หญ้าหมัก: "bg-teal-50 text-teal-800 ring-teal-200",
-};
-
-function CutByChip({ cutBy }: { cutBy: string | null }) {
-  if (!cutBy) return null;
-  return (
-    <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200 ring-inset">
-      ตัดโดย{cutBy === "SCG" ? " SCG" : "วิสาหกิจ"}
-    </span>
-  );
-}
-
-function ProductChip({ product }: { product: string }) {
-  return (
-    <span className={clsx("mr-1 inline-block rounded-md px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset", PRODUCT_TONE[product] ?? "bg-slate-50 text-slate-700 ring-slate-200")}>
-      {product}
-    </span>
-  );
-}
-
-function PoCell({ d, onOpen }: { d: DeliveryItem; onOpen: (url: string, caption: string) => void }) {
-  const paid = Boolean(d.paymentSlipUrl || d.paymentPaidAt);
-  return (
-    <div className="space-y-1">
-      <div className="flex flex-wrap items-center gap-1">
-        <PoStatusBadge status={d.poStatus} />
-        {paid && (
-          <button
-            type="button"
-            disabled={!d.paymentSlipUrl}
-            onClick={() => d.paymentSlipUrl && onOpen(d.paymentSlipUrl, `สลิปโอนเงิน ${d.dnNumber}`)}
-            className="inline-flex items-center rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white enabled:hover:bg-emerald-700"
-            aria-label={`ชำระเงินแล้ว ${d.dnNumber}${d.paymentSlipUrl ? " ดูสลิป" : ""}`}
-          >
-            ชำระแล้ว
-          </button>
-        )}
-      </div>
-      {(d.poNumber || d.poDocumentUrl) && (
-        <p className="flex items-center gap-1.5 text-xs text-slate-600">
-          {d.poNumber ?? "ไม่มีเลขที่"}
-          {d.poDocumentUrl && (
-            <button
-              type="button"
-              onClick={() => onOpen(d.poDocumentUrl as string, `PO ${d.poNumber ?? ""} · ${d.dnNumber}`)}
-              className="inline-flex items-center gap-0.5 font-medium text-emerald-700 hover:underline"
-              aria-label={`ดูหลักฐาน PO ${d.dnNumber}`}
-            >
-              <FileText className="size-3.5" aria-hidden /> ดูหลักฐาน
-            </button>
-          )}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function Actions({
-  d,
-  isAdminLike,
-  isOwner,
-  onTicket,
-  onPo,
-  onEdit,
-  onDelete,
-}: {
-  d: DeliveryItem;
-  isAdminLike: boolean;
-  isOwner: boolean;
-  onTicket: () => void;
-  onPo: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
-}) {
-  const iconBtn = "grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800";
-  return (
-    <div className="flex items-center justify-end gap-1">
-      <a href={`/dn/${d.id}?print=1`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50" aria-label={`ดาวน์โหลดใบส่งของ ${d.dnNumber}`}>
-        <FileDown className="size-3.5" aria-hidden /> PDF
-      </a>
-      {isAdminLike && (
-        <button type="button" onClick={onPo} className="rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-800" aria-label={`อัปเดต PO ${d.dnNumber}`}>
-          PO
-        </button>
-      )}
-      {d.ticketUrl && (
-        <button type="button" onClick={onTicket} className={iconBtn} aria-label={`ดูใบชั่ง ${d.dnNumber}`}>
-          <Scale className="size-4" />
-        </button>
-      )}
-      {isAdminLike && (
-        <button type="button" onClick={onEdit} className={iconBtn} aria-label={`แก้ไข ${d.dnNumber}`}>
-          <Pencil className="size-4" />
-        </button>
-      )}
-      {isOwner && (
-        <button type="button" onClick={onDelete} className="grid size-8 place-items-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label={`ลบ ${d.dnNumber}`}>
-          <Trash2 className="size-4" />
-        </button>
-      )}
-    </div>
-  );
-}
-
-/** Customer name linking to the customer list (step 24) */
-function CustomerName({ d }: { d: DeliveryItem }) {
-  return (
-    <p className="text-slate-900">
-      {d.customerId ? (
-        <Link href={`/customers?focus=${d.customerId}`} className="font-medium underline decoration-slate-300 decoration-dashed underline-offset-4 hover:text-emerald-700">
-          {d.customerName}
-        </Link>
-      ) : (
-        d.customerName
-      )}
-      {d.customerBranch && <span className="text-xs text-slate-500"> · {d.customerBranch}</span>}
-    </p>
-  );
-}
-
-/** ไร่ที่ตัด + Yield ตัน/ไร่ (ภายใน · step 24) */
-function RaiYield({ d }: { d: DeliveryItem }) {
-  if (d.cutRai == null || d.cutRai <= 0) return null;
-  return (
-    <p className="text-xs text-emerald-700 tabular-nums">
-      {d.cutRai.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่ · {(d.netWeightTons / d.cutRai).toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน/ไร่
-    </p>
-  );
-}
-
-/** Plot name(s) of a sale, each linking to its plot page (tons shown when the sale is split). */
-function DeliveryPlots({ d }: { d: DeliveryItem }) {
-  const tonFmt = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 3 });
-  return (
-    <>
-      {d.plots.map((p, i) => (
-        <span key={p.subPlotId}>
-          {i > 0 && ", "}
-          <PlotLink id={p.subPlotId} name={p.name} />
-          {d.plots.length > 1 && ` (${tonFmt.format(p.tons)} ตัน)`}
-        </span>
-      ))}
-    </>
   );
 }

@@ -183,15 +183,16 @@ export function SideNav({ role }: { role: Role }) {
               <Link
                 href={`${tab.href}${query}`}
                 aria-current={active ? "page" : undefined}
+                title={tab.label}
                 className={clsx(
-                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition",
+                  "relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition sb-collapsed:justify-center sb-collapsed:px-0",
                   active
-                    ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                    ? "bg-[#E8F5EE] font-semibold text-[#064E3B] before:absolute before:top-2 before:bottom-2 before:-left-3 before:w-1 before:rounded-r-full before:bg-[#007F5F]"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
                 )}
               >
-                <Icon className={clsx("size-4 shrink-0", active ? "text-emerald-700" : "text-slate-400")} aria-hidden />
-                <span className="leading-snug">{tab.label}</span>
+                <Icon className={clsx("size-[18px] shrink-0", active ? "text-[#007F5F]" : "text-slate-400")} aria-hidden />
+                <span className="leading-snug sb-collapsed:sr-only">{tab.label}</span>
               </Link>
             </li>
           );

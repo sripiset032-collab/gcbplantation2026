@@ -32,3 +32,6 @@ body {
   font-weight: 700;
   line-height: 1.1;
 }
+
+/* step 28: ย่อเมนูด้านซ้าย (html[data-sidebar="collapsed"]) */
+@custom-variant sb-collapsed (&:where([data-sidebar="collapsed"] *));
