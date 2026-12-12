@@ -6,7 +6,7 @@ import { Fuel, Trash2 } from "lucide-react";
 import { deleteFuelDraw, saveFuelDraw } from "@/app/(app)/fuel/draw-actions";
 import { Modal } from "@/components/ui/modal";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
-import { defaultPurpose, FUEL_PURPOSES, purposeInfo, VEHICLE_ICON } from "@/lib/fuel";
+import { defaultPurpose, purposeInfo, VEHICLE_ICON } from "@/lib/fuel";
 import type { DrawOptions } from "@/lib/fuel-draws";
 
 const n0 = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 0 });
@@ -81,7 +81,7 @@ export function FuelDrawPanel({ options, userId, canManage, initialOpen = false 
       <Modal open={open} onClose={() => setOpen(false)} title="เบิกน้ำมันจากแกลลอนไปเติมรถ" description="ต้นทุนคิดจากราคาเฉลี่ยของน้ำมันในแกลลอน แล้วไปนับเป็นน้ำมันของรถคันนั้น" size="lg">
         {!options.ready ? (
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            ต้องรัน SQL ขั้นที่ 30b (step30-30b-fuel.sql) ใน Supabase ก่อน จึงจะบันทึกการเบิกได้
+            ต้องรัน SQL ขั้นที่ 30b (step30-fuel-all.sql) ใน Supabase ก่อน จึงจะบันทึกการเบิกได้
           </p>
         ) : (
           <form onSubmit={submit} className="space-y-4">
@@ -139,7 +139,7 @@ export function FuelDrawPanel({ options, userId, canManage, initialOpen = false 
                 ใช้ทำอะไร<span className="ml-0.5 text-rose-600">*</span>
               </p>
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="ใช้ทำอะไร">
-                {FUEL_PURPOSES.map((p) => (
+                {options.purposes.map((p) => (
                   <button
                     key={p.key}
                     type="button"
@@ -191,7 +191,7 @@ export function FuelDrawPanel({ options, userId, canManage, initialOpen = false 
                   <span className="min-w-0 flex-1">
                     {d.machine} · {n2.format(d.liters)} ล. · ฿{n0.format(d.baht)}
                     <span className="block text-xs text-slate-500">
-                      {d.purpose ? purposeInfo(d.purpose).label : "ไม่ระบุ"}
+                      {d.purpose ? purposeInfo(d.purpose, options.purposes).label : "ไม่ระบุ"}
                       {d.plotName ? ` · ${d.plotName}` : ""}
                       {d.note ? ` · ${d.note}` : ""}
                     </span>

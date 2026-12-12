@@ -10,7 +10,7 @@ import { uploadEvidence } from "@/lib/storage";
 import type { ExpenseFormOptions } from "@/lib/expenses";
 import { formatThaiShortDate } from "@/lib/format";
 import { computeShares, mainPlotOf, type SplitMode } from "@/lib/expense-split";
-import { defaultPurpose, FUEL_PURPOSES, FUEL_TYPES, isFuelCategory, isStockType, isTractor, purposeOf, round2, vehicleTypeOf } from "@/lib/fuel";
+import { defaultPurpose, FUEL_TYPES, isFuelCategory, isStockType, isTractor, purposeOf, round2, vehicleTypeOf } from "@/lib/fuel";
 
 export const OVERHEAD = "__overhead";
 
@@ -509,7 +509,7 @@ export function ExpenseForm({
                         ) : (
                         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`ใช้ ${m} ทำอะไร`}>
                           <span className="text-xs text-slate-600">ใช้ทำอะไร:</span>
-                          {FUEL_PURPOSES.map((p) => {
+                          {(options.purposes ?? []).map((p) => {
                             const on = purposeFor(m) === p.key;
                             return (
                               <button

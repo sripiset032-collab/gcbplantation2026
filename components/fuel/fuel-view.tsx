@@ -2,7 +2,7 @@ import Link from "next/link";
 import clsx from "clsx";
 import { Fuel } from "lucide-react";
 import { Card } from "@/components/ui/card";
-import { FUEL_PURPOSES, purposeInfo, UNKNOWN_PURPOSE, VEHICLE_ICON, type VehicleType } from "@/lib/fuel";
+import { purposeInfo, UNKNOWN_PURPOSE, VEHICLE_ICON, type FuelPurpose, type VehicleType } from "@/lib/fuel";
 import {
   addDays,
   DEFAULT_PLAN_KEYS,
@@ -23,6 +23,7 @@ import {
   type Period,
 } from "@/lib/fuel-report";
 import { FuelPlanEditor } from "@/components/fuel/fuel-plan-editor";
+import { PurposeSelect } from "@/components/fuel/purpose-select";
 
 type Unit = "l" | "b";
 
@@ -42,8 +43,8 @@ function vehicleLabel(v: string) {
   return v === NO_MACHINE ? `❔ ${v}` : `${VEHICLE_ICON[v as VehicleType] ?? "⚙️"} ${v}`;
 }
 
-function PurposeTag({ purpose }: { purpose: string }) {
-  const p = purposeInfo(purpose);
+function PurposeTag({ purpose, list }: { purpose: string; list: FuelPurpose[] }) {
+  const p = purposeInfo(purpose, list);
   return <span className={clsx("inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs", p.tone)}>{p.label}</span>;
 }
 
@@ -55,7 +56,7 @@ const td = "whitespace-nowrap border-t border-slate-100 px-2.5 py-1.5 text-right
 const NA = <span className="text-xs font-normal text-slate-400">ไม่มีตัด</span>;
 
 function Diff({ actual, plan }: { actual: number | null; plan: number | null | undefined }) {
-  if (actual == null || plan == null || plan <= 0) return <span className="text-slate-400">–</span>;
+  if (actual == null || actual <= 0 || plan == null || plan <= 0) return <span className="text-slate-400">–</span>;
   const pct = ((actual - plan) / plan) * 100;
   const over = pct > 0.5;
   return (
@@ -96,6 +97,7 @@ export function FuelView({
   };
 
   const { uses, tons } = data;
+  const P = data.purposes;
   const thisWeek = weeks[weeks.length - 1];
   const prevWeek = { from: addDays(thisWeek.from, -7), to: addDays(thisWeek.from, -1) };
   const thisMonth = { from: `${today.slice(0, 7)}-01`, to: today };
@@ -117,7 +119,7 @@ export function FuelView({
   const cutPerTonW = perTon(cutW.baht, tonsW);
   const cutPerTonPrev = perTon(cutPrev.baht, tonsPrev);
   const change = cutPerTonW != null && cutPerTonPrev ? ((cutPerTonW - cutPerTonPrev) / cutPerTonPrev) * 100 : null;
-  const planAll = totalCutPlan(data.plans);
+  const planAll = totalCutPlan(data.plans, P);
   const deliveriesW = Object.keys(tons).filter((d) => inPeriod(d, thisWeek)).length;
 
   // ---------- Table 1: vehicle × week ----------
@@ -143,16 +145,16 @@ export function FuelView({
     if (planFor(data.plans, vt, p) && !combos.has(`${vt}|${p}`)) combos.set(`${vt}|${p}`, { vehicleType: vt, purpose: p, machines: new Set() });
   const comboRows = [...combos.values()].sort(
     (a, b) =>
-      Number(purposeInfo(b.purpose).forCut) - Number(purposeInfo(a.purpose).forCut) ||
+      Number(purposeInfo(b.purpose, P).forCut) - Number(purposeInfo(a.purpose, P).forCut) ||
       VEHICLE_ROWS.indexOf(a.vehicleType) - VEHICLE_ROWS.indexOf(b.vehicleType) ||
-      FUEL_PURPOSES.findIndex((x) => x.key === a.purpose) - FUEL_PURPOSES.findIndex((x) => x.key === b.purpose),
+      P.findIndex((x) => x.key === a.purpose) - P.findIndex((x) => x.key === b.purpose),
   );
   const tonsMonth = tonsIn(tons, thisMonth);
   const tonsYtd = tonsIn(tons, ytd);
   const comboOf = (c: Combo) => (u: FuelUse) => u.vehicleType === c.vehicleType && u.purpose === c.purpose;
 
   // ---------- Table 3: job × week ----------
-  const purposeRows = [...FUEL_PURPOSES.map((p) => p.key as string), UNKNOWN_PURPOSE].filter((p) =>
+  const purposeRows = [...P.map((p) => p.key), ...new Set(uses.map((u) => u.purpose).filter((k) => !P.some((x) => x.key === k) && k !== UNKNOWN_PURPOSE)), UNKNOWN_PURPOSE].filter((p) =>
     uses.some((u) => u.purpose === p && inPeriod(u.date, allWeeks)),
   );
   const shownWeeks = weeks.slice(-4);
@@ -170,9 +172,10 @@ export function FuelView({
   });
   const ytdCut = sumUses(usesIn(ytd, cut));
   const ytdAll = sumUses(usesIn(ytd));
-  const occ = occurrences(uses, tons, scopePeriod);
+  const occ = occurrences(uses, tons, scopePeriod, P);
 
   const noData = uses.length === 0;
+  const unknown = uses.filter((u) => u.purpose === UNKNOWN_PURPOSE && u.machine !== NO_MACHINE).sort((a, b) => b.date.localeCompare(a.date));
 
   return (
     <div className="space-y-6">
@@ -272,6 +275,31 @@ export function FuelView({
         </div>
       )}
 
+      {unknown.length > 0 && (
+        <Card
+          className="border-rose-200"
+          title={`⚠️ น้ำมัน ${unknown.length} รายการยังไม่ระบุว่าใช้ทำอะไร`}
+          description="เลือกงานให้แต่ละรายการ (บันทึกทันที) · เฉพาะงานที่ติ๊ก “หารตัน” เช่น ทอยในแปลง และขนส่งไปหาลูกค้า จะถูกนำไปหารตันของวันนั้น · เพิ่มงานใหม่ได้ที่ตั้งค่า → งานที่ใช้น้ำมัน"
+        >
+          <ul className="-my-2 divide-y divide-slate-100 text-sm">
+            {unknown.map((u, i) => (
+              <li key={`${u.expenseId}-${u.machine}-${i}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+                <span className="w-24 shrink-0 text-slate-500">{dayLabel(u.date)}</span>
+                <span className="min-w-0 flex-1">
+                  {vehicleLabel(u.vehicleType)} · {u.machine}
+                  <span className="ml-2 text-slate-500">
+                    {u.liters == null ? "" : `${n0.format(u.liters)} ล. · `}
+                    {baht(u.baht)}
+                    {tons[u.date] ? ` · วันนั้นตัด ${n2.format(tons[u.date])} ตัน` : " · วันนั้นไม่มีตัด"}
+                  </span>
+                </span>
+                <PurposeSelect source={u.source} id={u.expenseId} machine={u.machine} purpose={u.purpose} purposes={P} />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
       {/* Table 1 */}
       <Card
         title="ตาราง 1 · การใช้น้ำมันตามประเภทรถ × สัปดาห์"
@@ -349,7 +377,7 @@ export function FuelView({
       <Card
         title="บาท/ตัน แยกตามประเภทรถ และงานที่ทำ · เทียบแผน"
         description="งานตัด ทอยหญ้าขึ้นรถ (ในแปลง) และขนส่งไปหาลูกค้า หารด้วยตันที่ตัดในช่วงเดียวกัน · งานที่ไม่เกี่ยวกับการตัดไม่หาร"
-        action={<FuelPlanEditor plans={data.plans} ready={data.plansReady} extraKeys={comboRows.filter((c) => purposeInfo(c.purpose).forCut).map((c) => [c.vehicleType, c.purpose] as [string, string])} />}
+        action={<FuelPlanEditor purposes={P} plans={data.plans} ready={data.plansReady} extraKeys={comboRows.filter((c) => purposeInfo(c.purpose, P).forCut).map((c) => [c.vehicleType, c.purpose] as [string, string])} />}
       >
         <div className="-mx-5 overflow-x-auto">
           <table className="w-full min-w-[820px] text-sm">
@@ -371,24 +399,32 @@ export function FuelView({
                 const w = sumUses(usesIn(thisWeek, f));
                 const m = sumUses(usesIn(thisMonth, f));
                 const y = sumUses(usesIn(ytd, f));
-                const forCut = purposeInfo(c.purpose).forCut;
+                const forCut = purposeInfo(c.purpose, P).forCut;
                 const plan = planFor(data.plans, c.vehicleType, c.purpose);
-                const mPer = perTon(m.baht, tonsMonth);
+                const mPer = m.baht > 0 ? perTon(m.baht, tonsMonth) : null;
                 const notDiv = <span className="text-xs text-slate-400">ไม่หาร</span>;
+                const dash = <span className="text-slate-300">–</span>;
+                const per = (v: number, t: number) => (v > 0 ? (fmt2(perTon(v, t)) ?? NA) : dash);
                 return (
                   <tr key={`${c.vehicleType}|${c.purpose}`}>
                     <td className={td}>
-                      <span className="mr-1.5">{vehicleLabel(c.vehicleType)}</span> <PurposeTag purpose={c.purpose} />
+                      <span className="mr-1.5">{vehicleLabel(c.vehicleType)}</span> <PurposeTag list={P} purpose={c.purpose} />
                       {c.machines.size > 0 && <small className="block text-[11px] text-slate-500">{[...c.machines].join(", ")}</small>}
                     </td>
                     <td className={td}>
-                      {liters(w.liters)}
-                      <small className="block text-[11px] text-slate-500">{baht(w.baht)}</small>
+                      {w.baht > 0 ? (
+                        <>
+                          {liters(w.liters)}
+                          <small className="block text-[11px] text-slate-500">{baht(w.baht)}</small>
+                        </>
+                      ) : (
+                        dash
+                      )}
                     </td>
-                    <td className={td}>{forCut ? (fmt2(perTon(w.baht, tonsW)) ?? NA) : notDiv}</td>
-                    <td className={clsx(td, forCut && "font-semibold")}>{forCut ? (fmt2(mPer) ?? NA) : notDiv}</td>
-                    <td className={td}>{forCut ? (fmt2(perTon(y.baht, tonsYtd)) ?? NA) : notDiv}</td>
-                    <td className={td}>{forCut ? (fmt2(perTon(m.liters, tonsMonth)) ?? NA) : notDiv}</td>
+                    <td className={td}>{forCut ? per(w.baht, tonsW) : notDiv}</td>
+                    <td className={clsx(td, forCut && "font-semibold")}>{forCut ? per(m.baht, tonsMonth) : notDiv}</td>
+                    <td className={td}>{forCut ? per(y.baht, tonsYtd) : notDiv}</td>
+                    <td className={td}>{forCut ? per(m.liters, tonsMonth) : notDiv}</td>
                     <td className={td}>
                       {plan?.bahtPerTon != null ? n2.format(plan.bahtPerTon) : <span className="text-slate-400">–</span>}
                       {plan?.litersPerTon != null && <small className="block text-[11px] text-slate-500">{n2.format(plan.litersPerTon)} ล./ตัน</small>}
@@ -448,7 +484,7 @@ export function FuelView({
                 {purposeRows.map((p) => (
                   <tr key={p}>
                     <td className={td}>
-                      <PurposeTag purpose={p} />
+                      <PurposeTag list={P} purpose={p} />
                     </td>
                     {shownWeeks.map((w) => {
                       const s = sumUses(usesIn(w, (u) => u.purpose === p));
@@ -459,7 +495,7 @@ export function FuelView({
                       );
                     })}
                     <td className={td}>
-                      {purposeInfo(p).forCut ? (
+                      {purposeInfo(p, P).forCut ? (
                         (fmt2(perTon(sumUses(usesIn(thisWeek, (u) => u.purpose === p)).baht, tonsW)) ?? NA)
                       ) : (
                         <span className="text-xs text-slate-400">ไม่หาร</span>
@@ -517,7 +553,11 @@ export function FuelView({
                     <td className={td}>{u.liters == null ? "–" : n0.format(u.liters)}</td>
                     <td className={td}>{baht(u.baht)}</td>
                     <td className={clsx(td, "!text-left")}>
-                      <PurposeTag purpose={u.purpose} />
+                      {u.machine === NO_MACHINE ? (
+                        <PurposeTag list={P} purpose={u.purpose} />
+                      ) : (
+                        <PurposeSelect source={u.source} id={u.expenseId} machine={u.machine} purpose={u.purpose} purposes={P} />
+                      )}
                       {(u.plotName || u.note) && (
                         <span className="ml-1 text-xs text-slate-500">{[u.plotName, u.note].filter(Boolean).join(" · ")}</span>
                       )}
@@ -623,7 +663,7 @@ export function FuelView({
                 {occ.map((o) => (
                   <tr key={o.purpose}>
                     <td className={td}>
-                      <PurposeTag purpose={o.purpose} />
+                      <PurposeTag list={P} purpose={o.purpose} />
                     </td>
                     <td className={td}>{o.count}</td>
                     <td className={td}>{n0.format(o.liters)}</td>

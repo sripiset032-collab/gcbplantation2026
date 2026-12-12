@@ -188,6 +188,7 @@ export function ExpensesView({
           fuelMachines: data.form.fuelMachines,
           cutters: data.form.cutters,
           machineTypes: data.form.machineTypes,
+          purposes: data.form.purposes,
           cutCosts: data.form.cutCosts,
         }
       : data.form;

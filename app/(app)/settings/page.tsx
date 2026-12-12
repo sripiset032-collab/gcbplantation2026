@@ -5,7 +5,8 @@ import { ExpenseCategoryManager } from "@/components/settings/expense-category-m
 import { FuelMachineManager } from "@/components/settings/fuel-machine-manager";
 import { DnSignerManager } from "@/components/settings/dn-signer-manager";
 import { loadDnSigners } from "@/lib/dn-signers";
-import { loadFuelMachines } from "@/lib/fuel";
+import { loadFuelMachines, loadFuelPurposes } from "@/lib/fuel";
+import { FuelPurposeManager } from "@/components/settings/fuel-purpose-manager";
 import { LineSettings } from "@/components/settings/line-settings";
 import { loadLineLink, type LineLink } from "@/lib/delivery-line";
 import { lineConfig } from "@/lib/line";
@@ -39,12 +40,13 @@ export default async function SettingsPage() {
   const cfg = emailConfig();
   const appUrlEnv = process.env.NEXT_PUBLIC_APP_URL?.trim() || null;
 
-  const [docSettings, categoryList, usageRes, machineList, signerList] = await Promise.all([
+  const [docSettings, categoryList, usageRes, machineList, signerList, purposeList] = await Promise.all([
     loadDocumentSettings(supabase),
     loadExpenseCategories(supabase),
     supabase.from("v_expense_by_category").select("category, expense_count"),
     loadFuelMachines(supabase),
     loadDnSigners(supabase),
+    loadFuelPurposes(supabase),
   ]);
   const lineCfg = lineConfig();
   const emptyLink: LineLink = { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false, taskReminders: null };
@@ -99,6 +101,7 @@ export default async function SettingsPage() {
       managed={machineList.managed}
       canEdit={profile.role === "owner" || profile.role === "admin"}
     />
+    <FuelPurposeManager purposes={purposeList} canEdit={profile.role === "owner" || profile.role === "admin"} />
     <DocumentSettingsForm initial={docSettings} canEdit={profile.role === "owner"} />
     <DnSignerManager signers={signerList.signers} managed={signerList.managed} canEdit={profile.role === "owner" || profile.role === "admin"} />
     </div>

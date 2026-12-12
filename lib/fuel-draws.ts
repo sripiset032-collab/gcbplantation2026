@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isStockType, loadFuelMachines, parseAllocation, vehicleTypeMap, vehicleTypeOf, type VehicleType } from "@/lib/fuel";
+import { isStockType, loadFuelMachines, loadFuelPurposes, parseAllocation, vehicleTypeMap, vehicleTypeOf, type FuelPurpose, type VehicleType } from "@/lib/fuel";
 
 /**
  * Step 30b — น้ำมันในแกลลอน/สต็อก.
@@ -38,6 +38,7 @@ export interface DrawOptions {
   subPlots: { id: string; plantId: string; name: string }[];
   machines: { name: string; type: VehicleType }[];
   stock: Record<string, StockBalance>;
+  purposes: FuelPurpose[];
   recent: (FuelDraw & { plotName: string | null; plantName: string })[];
 }
 
@@ -109,10 +110,11 @@ export async function loadDrawOptions(
   supabase: SupabaseClient,
   opts: { plants: { id: string; name: string }[]; today: string },
 ): Promise<DrawOptions> {
-  const [machineList, plotRes, st] = await Promise.all([
+  const [machineList, plotRes, st, purposeList] = await Promise.all([
     loadFuelMachines(supabase),
     supabase.from("sub_plots").select("id, plant_id, name").order("name"),
     loadStock(supabase),
+    loadFuelPurposes(supabase),
   ]);
   const plots = (plotRes.data ?? []) as { id: string; plant_id: string; name: string }[];
   const plotName = new Map(plots.map((p) => [p.id, p.name]));
@@ -124,6 +126,7 @@ export async function loadDrawOptions(
     subPlots: plots.filter((s) => plantName.has(s.plant_id)).map((s) => ({ id: s.id, plantId: s.plant_id, name: s.name })),
     machines: machineList.machines.filter((m) => m.active && !isStockType(m.vehicleType)).map((m) => ({ name: m.name, type: m.vehicleType })),
     stock: st.stock,
+    purposes: purposeList.list,
     recent: st.draws
       .filter((d) => plantName.has(d.plantId))
       .slice(-15)

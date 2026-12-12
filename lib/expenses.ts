@@ -2,7 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { activeCategoryNames, loadExpenseCategories } from "@/lib/expense-categories";
 import { todayInBangkok } from "@/lib/format";
 import { loadCutCosts, type CutCostMap } from "@/lib/cut-cost";
-import { cutterNames, loadFuelMachines, parseAllocation, vehicleTypeMap, type FuelAllocation, type VehicleType } from "@/lib/fuel";
+import { cutterNames, loadFuelMachines, loadFuelPurposes, parseAllocation, vehicleTypeMap, type FuelAllocation, type FuelPurpose, type VehicleType } from "@/lib/fuel";
 import type { Plant, Profile } from "@/lib/types";
 import { parsePlotSplit, type SplitMode } from "@/lib/expense-split";
 
@@ -47,6 +47,8 @@ export interface ExpenseFormOptions {
   cutters: string[];
   /** machine → ประเภทรถ, used to pre-pick "ใช้ทำอะไร" (step 30) */
   machineTypes: Record<string, VehicleType>;
+  /** งานที่ใช้น้ำมัน (step 30c, editable in settings) */
+  purposes: FuelPurpose[];
   /** ค่าตัด บาท/ตัน by date (step 20) */
   cutCosts: CutCostMap;
 }
@@ -105,13 +107,14 @@ export async function loadExpenses(options: {
     .limit(LIMIT);
   if (selectedPlant) query = query.eq("plant_id", selectedPlant.id);
 
-  const [expenseRes, subPlotRes, profileRes, categoryList, machineList, cut] = await Promise.all([
+  const [expenseRes, subPlotRes, profileRes, categoryList, machineList, cut, purposeList] = await Promise.all([
     query,
     supabase.from("sub_plots").select("id, plant_id, name").order("name"),
     supabase.from("profiles").select("id, full_name"),
     loadExpenseCategories(supabase),
     loadFuelMachines(supabase),
     loadCutCosts(supabase),
+    loadFuelPurposes(supabase),
   ]);
   const firstError = expenseRes.error ?? subPlotRes.error ?? profileRes.error;
   if (firstError) throw new Error(`โหลดข้อมูลค่าใช้จ่ายไม่สำเร็จ: ${firstError.message}`);
@@ -187,6 +190,7 @@ export async function loadExpenses(options: {
       fuelMachines: machineList.machines.filter((m) => m.active).map((m) => m.name),
       cutters: cutterNames(machineList),
       machineTypes: vehicleTypeMap(machineList),
+      purposes: purposeList.list,
       cutCosts: cut.days,
     },
     filterSubPlots,

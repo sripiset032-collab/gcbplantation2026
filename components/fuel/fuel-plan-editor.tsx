@@ -6,7 +6,7 @@ import { Target } from "lucide-react";
 import { saveFuelPlans } from "@/app/(app)/fuel/actions";
 import { Modal } from "@/components/ui/modal";
 import { Button, FormActions, FormError, inputClass } from "@/components/ui/form";
-import { purposeInfo, VEHICLE_ICON, type VehicleType } from "@/lib/fuel";
+import { purposeInfo, VEHICLE_ICON, type FuelPurpose, type VehicleType } from "@/lib/fuel";
 import { DEFAULT_PLAN_KEYS, type FuelPlan } from "@/lib/fuel-report";
 
 const parse = (s: string): number | null => {
@@ -16,7 +16,7 @@ const parse = (s: string): number | null => {
   return Number.isFinite(n) ? n : NaN;
 };
 
-export function FuelPlanEditor({ plans, ready, extraKeys }: { plans: FuelPlan[]; ready: boolean; extraKeys: [string, string][] }) {
+export function FuelPlanEditor({ plans, ready, extraKeys, purposes }: { plans: FuelPlan[]; ready: boolean; extraKeys: [string, string][]; purposes: FuelPurpose[] }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +70,7 @@ export function FuelPlanEditor({ plans, ready, extraKeys }: { plans: FuelPlan[];
       <Modal open={open} onClose={() => setOpen(false)} title="แผนน้ำมันต่อตันที่ตัด" description="ใส่เป็นบาทต่อตัน และ/หรือ ลิตรต่อตัน · เว้นว่าง = ไม่มีแผน" size="lg">
         {!ready ? (
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            ต้องรัน SQL ขั้นที่ 30 (step30-fuel-per-ton.sql) ใน Supabase ก่อน จึงจะบันทึกแผนได้
+            ต้องรัน SQL ขั้นที่ 30 (step30-fuel-all.sql) ใน Supabase ก่อน จึงจะบันทึกแผนได้
           </p>
         ) : (
           <form onSubmit={submit} className="space-y-4">
@@ -82,7 +82,7 @@ export function FuelPlanEditor({ plans, ready, extraKeys }: { plans: FuelPlan[];
               </div>
               {keys.map((k) => {
                 const v = values[id(k)] ?? { baht: "", liters: "" };
-                const label = `${k[0]} · ${purposeInfo(k[1]).label}`;
+                const label = `${k[0]} · ${purposeInfo(k[1], purposes).label}`;
                 return (
                   <div key={id(k)} className="grid grid-cols-[1fr_7rem_7rem] items-center gap-2 border-t border-slate-100 px-3 py-2">
                     <span className="text-sm text-slate-800">

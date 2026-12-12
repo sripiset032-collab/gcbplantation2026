@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
-import { PURPOSE_KEYS, VEHICLE_TYPES } from "@/lib/fuel";
+import { validPurposeName, VEHICLE_TYPES } from "@/lib/fuel";
 import { createClient } from "@/lib/supabase/server";
 
 export interface FuelPlanInput {
@@ -20,7 +20,7 @@ export async function saveFuelPlans(rows: FuelPlanInput[]): Promise<ActionResult
   const { userId, profile } = await requireSession();
   if (profile.role === "staff") return { ok: false, error: NO_PERMISSION };
   for (const r of rows) {
-    if (!(VEHICLE_TYPES as readonly string[]).includes(r.vehicleType) || !PURPOSE_KEYS.includes(r.purpose))
+    if (!(VEHICLE_TYPES as readonly string[]).includes(r.vehicleType) || !validPurposeName(r.purpose))
       return { ok: false, error: "ประเภทรถหรืองานไม่ถูกต้อง" };
     if (!ok(r.bahtPerTon) || !ok(r.litersPerTon)) return { ok: false, error: `แผนของ ${r.vehicleType} · ${r.purpose} ไม่ถูกต้อง` };
   }
@@ -41,7 +41,7 @@ export async function saveFuelPlans(rows: FuelPlanInput[]): Promise<ActionResult
       { onConflict: "vehicle_type,purpose" },
     );
     if (error) {
-      if (error.code === "42P01" || error.code === "PGRST205") return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 30 (step30-fuel-per-ton.sql) ใน Supabase" };
+      if (error.code === "42P01" || error.code === "PGRST205") return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 30 (step30-fuel-all.sql) ใน Supabase" };
       return { ok: false, error: thaiDbError(error) };
     }
   }

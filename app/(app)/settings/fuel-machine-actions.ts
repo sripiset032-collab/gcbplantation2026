@@ -98,7 +98,7 @@ export async function setFuelMachineType(id: string, vehicleType: string): Promi
   if (!(VEHICLE_TYPES as readonly string[]).includes(vehicleType)) return { ok: false, error: "ประเภทรถไม่ถูกต้อง" };
   const { data, error } = await supabase.from("fuel_machines").update({ vehicle_type: vehicleType }).eq("id", id).select("id");
   if (error) {
-    if (error.code === "42703" || error.code === "PGRST204") return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 30 (step30-fuel-per-ton.sql) ใน Supabase" };
+    if (error.code === "42703" || error.code === "PGRST204") return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 30 (step30-fuel-all.sql) ใน Supabase" };
     return { ok: false, error: machineError(error) };
   }
   if (!data?.length) return { ok: false, error: NO_PERMISSION };

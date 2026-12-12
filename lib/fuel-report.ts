@@ -3,6 +3,8 @@ import { loadStock, type StockBalance } from "@/lib/fuel-draws";
 import {
   isStockType,
   loadFuelMachines,
+  loadFuelPurposes,
+  type FuelPurpose,
   parseAllocation,
   purposeInfo,
   purposeOf,
@@ -11,7 +13,6 @@ import {
   vehicleTypeMap,
   vehicleTypeOf,
   VEHICLE_TYPES,
-  FUEL_PURPOSES,
 } from "@/lib/fuel";
 
 /**
@@ -64,6 +65,8 @@ export interface FuelReportData {
   /** date → baht/liters bought into the gallon stock */
   stockIn: Record<string, { baht: number; liters: number }>;
   drawsReady: boolean;
+  /** step 30c: active jobs (editable in settings) */
+  purposes: FuelPurpose[];
   since: string;
 }
 
@@ -101,7 +104,7 @@ export async function loadFuelReport(
     act = act.eq("plant_id", plantId);
   }
 
-  const [machineList, expRes, delRes, actRes, plotRes, planRes, st] = await Promise.all([
+  const [machineList, expRes, delRes, actRes, plotRes, planRes, st, purposeList] = await Promise.all([
     loadFuelMachines(supabase),
     exp,
     del,
@@ -109,7 +112,9 @@ export async function loadFuelReport(
     supabase.from("sub_plots").select("id, name"),
     supabase.from("fuel_plans").select("vehicle_type, purpose, baht_per_ton, liters_per_ton"),
     loadStock(supabase, plantId),
+    loadFuelPurposes(supabase),
   ]);
+  const purposes = purposeList.list;
   if (expRes.error) throw new Error(`โหลดค่าน้ำมันไม่สำเร็จ: ${expRes.error.message}`);
 
   const types = vehicleTypeMap(machineList);
@@ -153,7 +158,7 @@ export async function loadFuelReport(
         machine: a.machine,
         vehicleType: vt,
         purpose,
-        forCut: purposeInfo(purpose).forCut,
+        forCut: purposeInfo(purpose, purposes).forCut,
         baht: a.amount,
         liters: lit(a.amount),
         plotName: plot,
@@ -181,7 +186,7 @@ export async function loadFuelReport(
   for (const d of st.draws) {
     if (d.date < since) continue;
     const vt = vehicleTypeOf(types, d.machine);
-    const purpose = d.purpose && purposeInfo(d.purpose).key !== UNKNOWN_PURPOSE ? d.purpose : purposeOf({ machine: d.machine, amount: d.baht, note: d.note ?? undefined }, vt);
+    const purpose = d.purpose && d.purpose !== UNKNOWN_PURPOSE ? d.purpose : purposeOf({ machine: d.machine, amount: d.baht, note: d.note ?? undefined }, vt);
     uses.push({
       date: d.date,
       source: "draw",
@@ -189,7 +194,7 @@ export async function loadFuelReport(
       machine: d.machine,
       vehicleType: vt,
       purpose,
-      forCut: purposeInfo(purpose).forCut,
+      forCut: purposeInfo(purpose, purposes).forCut,
       baht: d.baht,
       liters: d.liters,
       plotName: d.subPlotId ? (plotName.get(d.subPlotId) ?? null) : null,
@@ -242,6 +247,7 @@ export async function loadFuelReport(
     stock: plantId ? (st.stock[plantId] ?? null) : sumStock(Object.values(st.stock)),
     stockIn,
     drawsReady: st.ready,
+    purposes,
     since,
   };
 }
@@ -345,8 +351,8 @@ export function planFor(plans: FuelPlan[], vehicleType: string, purpose: string)
 }
 
 /** Combined plan บาท/ตัน for all cutting work (sum of the cut-related plan rows that have a value) */
-export function totalCutPlan(plans: FuelPlan[]): { baht: number | null; liters: number | null } {
-  const rows = plans.filter((p) => purposeInfo(p.purpose).forCut);
+export function totalCutPlan(plans: FuelPlan[], purposes: FuelPurpose[]): { baht: number | null; liters: number | null } {
+  const rows = plans.filter((p) => purposeInfo(p.purpose, purposes).forCut);
   const b = rows.filter((p) => p.bahtPerTon != null);
   const l = rows.filter((p) => p.litersPerTon != null);
   return {
@@ -365,7 +371,7 @@ export interface OccurrenceRow {
   tonsPer: number | null;
 }
 
-export function occurrences(uses: FuelUse[], tons: Record<string, number>, p: { from: string; to: string }): OccurrenceRow[] {
+export function occurrences(uses: FuelUse[], tons: Record<string, number>, p: { from: string; to: string }, purposes: FuelPurpose[]): OccurrenceRow[] {
   const groups = new Map<string, { purpose: string; keys: Set<string>; dates: string[]; baht: number; liters: number }>();
   for (const u of uses) {
     if (!inPeriod(u.date, p) || u.machine === NO_MACHINE) continue;
@@ -379,12 +385,12 @@ export function occurrences(uses: FuelUse[], tons: Record<string, number>, p: { 
     g.liters += u.liters ?? 0;
     groups.set(u.purpose, g);
   }
-  const order = [...FUEL_PURPOSES.map((x) => x.key as string), UNKNOWN_PURPOSE];
+  const order = [...purposes.map((x) => x.key), UNKNOWN_PURPOSE];
   return [...groups.values()]
     .sort((a, b) => order.indexOf(a.purpose) - order.indexOf(b.purpose))
     .map((g) => {
       const count = g.keys.size;
-      const forCut = purposeInfo(g.purpose).forCut;
+      const forCut = purposeInfo(g.purpose, purposes).forCut;
       const t = g.dates.reduce((s, d) => s + (tons[d] ?? 0), 0);
       return {
         purpose: g.purpose,
