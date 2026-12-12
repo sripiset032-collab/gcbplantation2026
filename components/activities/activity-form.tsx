@@ -12,6 +12,16 @@ import type { FormOptions } from "@/lib/activities";
 import { isWateringTask, wateringStatus, type WateringRecord } from "@/lib/watering";
 import { WorkAreaPicker } from "@/components/activities/work-area-picker";
 import type { WorkCircle } from "@/lib/work-areas";
+import {
+  ActivityExtraFields,
+  detailsDraftOf,
+  detailsInputOf,
+  isFertilizerTask,
+  type DetailsDraft,
+  type ExpenseOption,
+  type PendingEvidence,
+} from "@/components/activities/activity-extra-fields";
+import type { ActivityExpense, EvidenceStage } from "@/lib/activities";
 
 /** Quick picks for the task name (step 24c) */
 const TASK_PRESETS: { label: string; stage: number }[] = [
@@ -53,6 +63,9 @@ export interface ActivityFormState {
   status: string;
   photo_url: string | null;
   plots: PlotDraft[];
+  /** Step 29b */
+  details?: DetailsDraft;
+  expense_ids?: string[];
 }
 
 const num = (s: string): number | null => {
@@ -106,9 +119,19 @@ export function ActivityForm({
   options,
   cutCosts,
   watering = [],
+  extra,
   onDone,
   onCancel,
 }: {
+  /** Step 29b: ข้อมูลสำหรับส่วนรายละเอียด/ผูกบิล */
+  extra?: {
+    expenses: ActivityExpense[];
+    /** expense id → group key ที่ผูกอยู่ */
+    links: Record<string, string>;
+    linksReady: boolean;
+    people: string[];
+    contractors: string[];
+  };
   initial: ActivityFormState;
   options: FormOptions;
   cutCosts: CutCostMap;
@@ -125,6 +148,11 @@ export function ActivityForm({
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [phase, setPhase] = useState<"idle" | "uploading" | "saving">("idle");
+  // Step 29b
+  const detailsOn = Boolean(options.detailsReady);
+  const [details, setDetails] = useState<DetailsDraft>(initial.details ?? detailsDraftOf(null));
+  const [expenseIds, setExpenseIds] = useState<string[]>(initial.expense_ids ?? []);
+  const [pendingEvidence, setPendingEvidence] = useState<PendingEvidence[]>([]);
 
   const subPlots = useMemo(
     () => options.subPlots.filter((s) => s.plantId === values.plant_id),
@@ -194,6 +222,41 @@ export function ActivityForm({
   useEffect(() => () => {
     if (photo) URL.revokeObjectURL(photo.preview);
   }, [photo]);
+
+  const myKey = initial.group_id ?? initial.legacy_id;
+  const expenseOptions = useMemo<ExpenseOption[]>(() => {
+    if (!extra || !values.plant_id) return [];
+    const center = values.actual_date ?? values.plan_date ?? new Date().toISOString().slice(0, 10);
+    const t = Date.parse(`${center}T00:00:00Z`);
+    return extra.expenses
+      .filter((x) => x.plantId === values.plant_id && !x.deliveryId)
+      .filter((x) => expenseIds.includes(x.id) || Math.abs(Date.parse(`${x.date}T00:00:00Z`) - t) <= 30 * 86_400_000)
+      .map((x) => ({
+        id: x.id,
+        date: x.date,
+        category: x.category,
+        amount: x.amount,
+        subPlotName: x.subPlotId ? (nameOf.get(x.subPlotId) ?? null) : "ส่วนกลาง",
+        takenByOther: Boolean(extra.links[x.id] && extra.links[x.id] !== myKey),
+      }))
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+  }, [extra, values.plant_id, values.actual_date, values.plan_date, expenseIds, nameOf, myKey]);
+
+  async function addEvidence(stage: EvidenceStage, files: FileList | null) {
+    if (!files?.length) return;
+    setCompressing(true);
+    try {
+      const add: PendingEvidence[] = [];
+      for (const f of Array.from(files).slice(0, 10)) {
+        const isImg = f.type.startsWith("image/");
+        const file = isImg ? await compressImage(f) : f;
+        add.push({ key: crypto.randomUUID(), stage, file, preview: isImg ? URL.createObjectURL(file) : null });
+      }
+      setPendingEvidence((prev) => [...prev, ...add]);
+    } finally {
+      setCompressing(false);
+    }
+  }
 
   function update(patch: Partial<ActivityFormState>) {
     setValues((prev) => ({ ...prev, ...patch }));
@@ -276,6 +339,22 @@ export function ActivityForm({
           return;
         }
       }
+      let evidence = details.evidence;
+      if (detailsOn && pendingEvidence.length) {
+        setPhase("uploading");
+        try {
+          const uploaded: { stage: EvidenceStage; url: string }[] = [];
+          for (const p of pendingEvidence) uploaded.push({ stage: p.stage, url: await uploadEvidence(p.file, "activities") });
+          evidence = [...evidence, ...uploaded];
+          // อัปแล้วไม่ต้องอัปซ้ำถ้ากดบันทึกอีกครั้ง
+          setDetails((d) => ({ ...d, evidence }));
+          setPendingEvidence([]);
+        } catch (err) {
+          setPhase("idle");
+          setError(err instanceof Error ? err.message : "อัปโหลดหลักฐานไม่สำเร็จ");
+          return;
+        }
+      }
       setPhase("saving");
       const result = await saveActivity({
         group_id: values.group_id,
@@ -288,6 +367,12 @@ export function ActivityForm({
         status,
         photo_url: photoUrl,
         plots,
+        ...(detailsOn
+          ? {
+              details: detailsInputOf(details, { watering: isWatering, fertilizer: isFertilizerTask(values.task_name) }, evidence),
+              ...(extra?.linksReady ? { expense_ids: expenseIds } : {}),
+            }
+          : {}),
       });
       setPhase("idle");
       if (result.ok) onDone();
@@ -562,8 +647,29 @@ export function ActivityForm({
         </select>
       </Field>
 
+      {detailsOn && (
+        <ActivityExtraFields
+          value={details}
+          onChange={(patch) => setDetails((d) => ({ ...d, ...patch }))}
+          pending={pendingEvidence}
+          onAddEvidence={addEvidence}
+          onRemovePending={(key) => setPendingEvidence((prev) => prev.filter((p) => p.key !== key))}
+          compressing={compressing}
+          taskName={values.task_name}
+          isHarvest={isHarvest}
+          doneRai={totals.doneRai}
+          machines={options.machines ?? []}
+          people={extra?.people ?? []}
+          contractors={extra?.contractors ?? []}
+          expenseOptions={expenseOptions}
+          expenseIds={expenseIds}
+          onExpenseIds={setExpenseIds}
+          linksReady={Boolean(extra?.linksReady)}
+        />
+      )}
+
       <div className="space-y-2">
-        <p className="text-sm font-medium text-slate-700">รูปถ่ายหน้างาน</p>
+        <p className="text-sm font-medium text-slate-700">รูปถ่ายหน้างาน (รูปหลัก)</p>
         {shownPhoto ? (
           <div className="flex items-start gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}

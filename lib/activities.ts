@@ -4,6 +4,9 @@ import { daysBetween, todayInBangkok } from "@/lib/format";
 import { loadCutCosts, type CutCostMap } from "@/lib/cut-cost";
 import type { Plant, Profile, SubPlotSummaryRow } from "@/lib/types";
 import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
+import { loadCropTasks } from "@/lib/crop-tasks";
+import { parseAllocation } from "@/lib/fuel";
+import { parsePlotSplit } from "@/lib/expense-split";
 
 export interface StageProgress {
   index: number;
@@ -46,6 +49,40 @@ export interface PlantGroup {
   subPlots: SubPlotProgress[];
 }
 
+/** Step 29b: รายละเอียดกิจกรรม (ค่าเดียวกันทุกแปลงของกิจกรรมเดียวกัน) */
+export interface ActivityDetails {
+  responsibleName: string | null;
+  contractor: string | null;
+  planEndDate: string | null;
+  actualEndDate: string | null;
+  laborCount: number | null;
+  laborHours: number | null;
+  machineName: string | null;
+  machineHours: number | null;
+  fuelLiters: number | null;
+  waterM3: number | null;
+  pumpHours: number | null;
+  fertilizerType: string | null;
+  fertilizerKg: number | null;
+  resultNote: string | null;
+  issueNote: string | null;
+  evidence: { stage: EvidenceStage; url: string }[];
+  statusHold: "ระงับชั่วคราว" | "ยกเลิก" | null;
+}
+export type EvidenceStage = "before" | "during" | "after" | "doc";
+
+/** Step 29b: เป้าหมาย/เกณฑ์ที่ผู้บริหารตั้งต่อ Plant */
+export interface OperationTargets {
+  plantId: string;
+  targetYieldTonRai: number | null;
+  cutsPerYear: number | null;
+  irrigationEveryDays: number | null;
+  waterM3PerRai: number | null;
+  waterTolerancePct: number | null;
+  targetCostPerRai: number | null;
+  targetCostPerTon: number | null;
+}
+
 export interface ActivityItem {
   id: string;
   plantId: string;
@@ -78,6 +115,8 @@ export interface ActivityItem {
   areaRai: number;
   /** Step 27: circles drawn on the map for this plot */
   workAreas: WorkCircle[] | null;
+  /** Step 29b */
+  details: ActivityDetails | null;
 }
 
 /** One activity as the user sees it: one or more sub-plots saved together */
@@ -111,6 +150,8 @@ export interface ActivityEntry {
   doneRai: number;
   /** null when no plot has tons */
   totalTons: number | null;
+  /** Step 29b: รายละเอียด (จากแถวแรกของกิจกรรม) */
+  details: ActivityDetails | null;
 }
 
 /** Step 24: one plot of one sale — the harvest record behind the yield (ตัน/ไร่) */
@@ -125,6 +166,41 @@ export interface CutLogRow {
   tons: number;
   /** ไร่ที่ตัด (null = ไม่ได้ใส่ในการส่งมอบ) */
   rai: number | null;
+  /** Step 29: ลูกค้า (แสดงในตารางเก็บเกี่ยว) */
+  customer: string;
+}
+
+/** Step 29: ค่าใช้จ่ายที่ใช้ในแท็บต้นทุน (อ่านอย่างเดียว ตามสิทธิ์ RLS เดิม) */
+export interface ActivityExpense {
+  id: string;
+  date: string;
+  plantId: string;
+  /** null = ส่วนกลาง Plant */
+  subPlotId: string | null;
+  stageName: string | null;
+  category: string;
+  amount: number;
+  /** ค่าหญ้าอัตโนมัติจากใบส่งมอบ (ต้นทุนซื้อหญ้า ไม่ใช่ค่ากิจกรรม) */
+  deliveryId: string | null;
+  /** แบ่งหลายแปลง: สัดส่วนของแต่ละแปลง (รวม = 1) */
+  split: { subPlotId: string; share: number }[] | null;
+  /** ค่าน้ำมันที่แบ่งให้เครื่องสูบน้ำ/ปั๊มน้ำ */
+  pumpFuel: number;
+  /** ค่าน้ำมันที่แบ่งให้เครื่องจักรทั้งหมด (รายเครื่อง) */
+  fuelByMachine: { machine: string; amount: number }[];
+}
+
+/** Step 29: งานตามปฏิทินงานแปลง (/tasks) ที่ยังไม่เสร็จ — มีวันครบกำหนดจริง */
+export interface CalendarTask {
+  key: string;
+  name: string;
+  plantId: string;
+  subPlotId: string;
+  subPlotName: string;
+  dueDate: string;
+  windowEnd: string;
+  daysToDue: number;
+  status: "due" | "overdue" | "upcoming";
 }
 
 export interface FormOptions {
@@ -132,6 +208,10 @@ export interface FormOptions {
   subPlots: { id: string; plantId: string; name: string; areaRai: number }[];
   /** Step 27 SQL has been run: activities can carry circles drawn on the map */
   workAreasReady?: boolean;
+  /** Step 29b SQL has been run: รายละเอียด/ทรัพยากร/หลักฐาน/ผูกค่าใช้จ่าย */
+  detailsReady?: boolean;
+  /** ชื่อเครื่องจักร (จากตั้งค่าน้ำมันเดิม) */
+  machines?: string[];
 }
 
 export interface ActivitiesData {
@@ -144,6 +224,18 @@ export interface ActivitiesData {
   cutLog: CutLogRow[];
   /** ค่าตัด บาท/ตัน by date (step 20) */
   cutCosts: CutCostMap;
+  /** Step 29 */
+  expenses: ActivityExpense[];
+  /** false = อ่านค่าใช้จ่ายไม่ได้ (ไม่มีสิทธิ์/ผิดพลาด) */
+  expensesReady: boolean;
+  calendarTasks: CalendarTask[];
+  /** วันตัดล่าสุดของแต่ละแปลง (ถ้ามีคอลัมน์ last_cut_date) */
+  lastCutDates: Record<string, string>;
+  /** Step 29b: บิลที่ผูกกับกิจกรรม: expense id → group key */
+  expenseLinks: Record<string, string>;
+  linksReady: boolean;
+  targets: OperationTargets[];
+  targetsReady: boolean;
 }
 
 interface StageRow {
@@ -237,6 +329,7 @@ export function groupActivities(items: ActivityItem[]): ActivityEntry[] {
       totalArea: plots.reduce((s, a) => s + a.areaRai, 0),
       doneRai: plots.reduce((s, a) => s + (a.actualRai ?? (a.areaRai * a.actualPercent) / 100), 0),
       totalTons: withTons.length ? withTons.reduce((s, a) => s + (a.tons ?? 0), 0) : null,
+      details: plots.find((a) => a.details)?.details ?? null,
     };
   });
 }
@@ -288,6 +381,16 @@ export async function loadActivities(options: {
     // Step 27 (separate query: the view above was created before the column existed)
     supabase.from("activities").select("id, work_areas").not("work_areas", "is", null).limit(2000),
   ]);
+  // Step 29b (separate query: the view predates these columns; error = SQL not run yet)
+  const detailRes = await supabase
+    .from("activities")
+    .select("id, " + DETAIL_COLUMNS.join(", "))
+    .order("created_at", { ascending: false })
+    .limit(1000);
+  const detailsReady = !detailRes.error;
+  const detailsById = new Map(
+    ((detailRes.data ?? []) as unknown as Record<string, unknown>[]).map((r) => [String(r.id), parseDetails(r)] as const).filter(([, d]) => d !== null),
+  );
   const workAreasReady = !areaRes.error;
   const workAreasById = new Map((areaRes.data ?? []).map((r) => [r.id as string, cleanCircles(r.work_areas)]));
 
@@ -379,6 +482,7 @@ export async function loadActivities(options: {
       actualRai: nullable(a.actual_rai),
       areaRai: n(subPlotById.get(a.sub_plot_id)?.area_rai),
       workAreas: workAreasById.get(a.id) ?? null,
+      details: detailsById.get(a.id) ?? null,
     }));
 
   // Staff tied to one plant can only log activities there (matches RLS)
@@ -393,10 +497,62 @@ export async function loadActivities(options: {
       .filter((s) => writablePlants.some((p) => p.id === s.plant_id))
       .map((s) => ({ id: s.sub_plot_id, plantId: s.plant_id, name: s.name, areaRai: n(s.area_rai) })),
     workAreasReady,
+    detailsReady,
+    machines: await loadMachineNames(supabase),
   };
 
   const entries = groupActivities(activities).sort((x, y) => (x.createdAt < y.createdAt ? 1 : -1));
-  return { today, groups, activities, entries, form, cutCosts: cut.days, cutLog: await cutLogPromise };
+  const [cutLog, expensesRes, calendar, linkRes, targetRes] = await Promise.all([
+    cutLogPromise,
+    loadActivityExpenses(supabase, selectedPlant?.id ?? null),
+    loadCropTasks(supabase, { today, plantId: selectedPlant?.id ?? null }).catch(() => null),
+    supabase.from("activity_expense_links").select("expense_id, activity_group_id").limit(5000),
+    supabase.from("operation_targets").select("*"),
+  ]);
+  const expenseLinks: Record<string, string> = {};
+  for (const r of (linkRes.error ? [] : (linkRes.data ?? [])) as { expense_id: string; activity_group_id: string }[]) expenseLinks[r.expense_id] = r.activity_group_id;
+  const targets: OperationTargets[] = ((targetRes.error ? [] : (targetRes.data ?? [])) as Record<string, unknown>[]).map((r) => ({
+    plantId: String(r.plant_id),
+    targetYieldTonRai: nullable(r.target_yield_ton_rai),
+    cutsPerYear: nullable(r.cuts_per_year),
+    irrigationEveryDays: nullable(r.irrigation_every_days),
+    waterM3PerRai: nullable(r.water_m3_per_rai),
+    waterTolerancePct: nullable(r.water_tolerance_pct),
+    targetCostPerRai: nullable(r.target_cost_per_rai),
+    targetCostPerTon: nullable(r.target_cost_per_ton),
+  }));
+  const calendarTasks: CalendarTask[] = (calendar?.tasks ?? [])
+    .filter((t) => t.status !== "done" && t.daysToDue <= 30)
+    .map((t) => ({
+      key: t.key,
+      name: t.template.name,
+      plantId: t.subPlot.plantId,
+      subPlotId: t.subPlot.id,
+      subPlotName: t.subPlot.name,
+      dueDate: t.dueDate,
+      windowEnd: t.windowEnd,
+      daysToDue: t.daysToDue,
+      status: t.status as CalendarTask["status"],
+    }));
+  const lastCutDates: Record<string, string> = {};
+  for (const sp of calendar?.subPlots ?? []) if (sp.lastCutDate) lastCutDates[sp.id] = sp.lastCutDate;
+  return {
+    today,
+    groups,
+    activities,
+    entries,
+    form,
+    cutCosts: cut.days,
+    cutLog,
+    expenses: expensesRes.rows,
+    expensesReady: expensesRes.ok,
+    calendarTasks,
+    lastCutDates,
+    expenseLinks,
+    linksReady: !linkRes.error,
+    targets,
+    targetsReady: !targetRes.error,
+  };
 }
 
 type Supa = Awaited<ReturnType<typeof createClient>>;
@@ -431,8 +587,83 @@ async function loadCutLog(supabase: Supa, plantId: string | null, subPlots: { su
         areaRai: info?.area ?? 0,
         tons: n(p.tons),
         rai: p.rai === null || p.rai === undefined || p.rai === "" ? null : n(p.rai),
+        customer: String(d.customer_name ?? ""),
       });
     }
   }
   return rows;
+}
+
+const PUMP_RE = /ปั๊ม|ปั้ม|สูบน้ำ|pump/i;
+
+/** Step 29: ค่าใช้จ่าย 400 วันล่าสุด (select "*" ให้ทำงานได้แม้ยังไม่ได้รัน SQL บางขั้น) */
+async function loadActivityExpenses(supabase: Supa, plantId: string | null): Promise<{ ok: boolean; rows: ActivityExpense[] }> {
+  const since = new Date(Date.now() - 400 * 86_400_000).toISOString().slice(0, 10);
+  let q = supabase.from("expenses").select("*").gte("expense_date", since).order("expense_date", { ascending: false }).limit(5000);
+  if (plantId) q = q.eq("plant_id", plantId);
+  const { data, error } = await q;
+  if (error) return { ok: false, rows: [] };
+  return {
+    ok: true,
+    rows: ((data ?? []) as Record<string, unknown>[]).map((r) => {
+      const alloc = parseAllocation(r.fuel_allocation);
+      const split = parsePlotSplit(r.plot_split);
+      return {
+        id: String(r.id),
+        date: String(r.expense_date ?? "").slice(0, 10),
+        plantId: String(r.plant_id),
+        subPlotId: (r.sub_plot_id as string | null) ?? null,
+        stageName: (r.stage_name as string | null) ?? null,
+        category: String(r.category ?? ""),
+        amount: n(r.amount),
+        deliveryId: (r.delivery_id as string | null) ?? null,
+        split: split ? split.plots.map((p) => ({ subPlotId: p.sub_plot_id, share: p.share })) : null,
+        pumpFuel: alloc.filter((a) => PUMP_RE.test(a.machine)).reduce((s, a) => s + a.amount, 0),
+        fuelByMachine: alloc.map((a) => ({ machine: a.machine, amount: a.amount })),
+      };
+    }),
+  };
+}
+
+/** Step 29b columns read from public.activities */
+const DETAIL_COLUMNS = [
+  "responsible_name", "contractor", "plan_end_date", "actual_end_date", "labor_count", "labor_hours", "machine_name", "machine_hours",
+  "fuel_liters", "water_m3", "pump_hours", "fertilizer_type", "fertilizer_kg", "result_note", "issue_note", "evidence", "status_hold",
+];
+
+const txt = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+function parseDetails(r: Record<string, unknown>): ActivityDetails | null {
+  const ev = Array.isArray(r.evidence)
+    ? (r.evidence as { stage?: unknown; url?: unknown }[])
+        .filter((e) => typeof e?.url === "string" && ["before", "during", "after", "doc"].includes(String(e.stage)))
+        .map((e) => ({ stage: e.stage as EvidenceStage, url: String(e.url) }))
+    : [];
+  const d: ActivityDetails = {
+    responsibleName: txt(r.responsible_name),
+    contractor: txt(r.contractor),
+    planEndDate: day((r.plan_end_date as string | null) ?? null),
+    actualEndDate: day((r.actual_end_date as string | null) ?? null),
+    laborCount: nullable(r.labor_count),
+    laborHours: nullable(r.labor_hours),
+    machineName: txt(r.machine_name),
+    machineHours: nullable(r.machine_hours),
+    fuelLiters: nullable(r.fuel_liters),
+    waterM3: nullable(r.water_m3),
+    pumpHours: nullable(r.pump_hours),
+    fertilizerType: txt(r.fertilizer_type),
+    fertilizerKg: nullable(r.fertilizer_kg),
+    resultNote: txt(r.result_note),
+    issueNote: txt(r.issue_note),
+    evidence: ev,
+    statusHold: r.status_hold === "ระงับชั่วคราว" || r.status_hold === "ยกเลิก" ? r.status_hold : null,
+  };
+  const empty = Object.entries(d).every(([k, v]) => (k === "evidence" ? ev.length === 0 : v === null));
+  return empty ? null : d;
+}
+
+async function loadMachineNames(supabase: Supa): Promise<string[]> {
+  const { data, error } = await supabase.from("fuel_machines").select("*").order("sort_order");
+  if (error || !data?.length) return [];
+  return (data as { name: string; active?: boolean }[]).filter((m) => m.active !== false).map((m) => m.name);
 }

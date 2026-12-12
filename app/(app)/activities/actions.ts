@@ -35,6 +35,30 @@ export interface ActivityInput {
   status: string;
   photo_url: string | null;
   plots: ActivityPlotInput[];
+  /** Step 29b: undefined = ฟอร์มไม่มีส่วนนี้ (ยังไม่ได้รัน SQL) — ไม่แตะค่าเดิม */
+  details?: ActivityDetailsInput;
+  /** Step 29b: บิลค่าใช้จ่ายที่ผูกกับกิจกรรมนี้ (undefined = ไม่แตะ) */
+  expense_ids?: string[];
+}
+
+export interface ActivityDetailsInput {
+  responsible_name: string;
+  contractor: string;
+  plan_end_date: string | null;
+  actual_end_date: string | null;
+  labor_count: number | null;
+  labor_hours: number | null;
+  machine_name: string;
+  machine_hours: number | null;
+  fuel_liters: number | null;
+  water_m3: number | null;
+  pump_hours: number | null;
+  fertilizer_type: string;
+  fertilizer_kg: number | null;
+  result_note: string;
+  issue_note: string;
+  evidence: { stage: "before" | "during" | "after" | "doc"; url: string }[];
+  status_hold: "" | "ระงับชั่วคราว" | "ยกเลิก";
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -60,6 +84,16 @@ function validate(input: ActivityInput): string | null {
     if (d && !DATE_RE.test(d)) return "รูปแบบวันที่ไม่ถูกต้อง";
   }
   if (!(ACTIVITY_STATUSES as readonly string[]).includes(input.status)) return "กรุณาเลือกสถานะ";
+  const d = input.details;
+  if (d) {
+    for (const x of [d.labor_count, d.labor_hours, d.machine_hours, d.fuel_liters, d.water_m3, d.pump_hours, d.fertilizer_kg])
+      if (!okNum(x)) return "ตัวเลขทรัพยากรต้องไม่ติดลบ";
+    if (d.labor_count !== null && !Number.isInteger(d.labor_count)) return "จำนวนแรงงานต้องเป็นจำนวนเต็ม";
+    for (const x of [d.plan_end_date, d.actual_end_date]) if (x && !DATE_RE.test(x)) return "รูปแบบวันที่ไม่ถูกต้อง";
+    if (d.plan_end_date && input.plan_date && d.plan_end_date < input.plan_date) return "วันครบกำหนดต้องไม่ก่อนวันเริ่มตามแผน";
+    if (d.actual_end_date && input.actual_date && d.actual_end_date < input.actual_date) return "วันเสร็จจริงต้องไม่ก่อนวันเริ่มทำจริง";
+    if (d.evidence.length > 20) return "แนบหลักฐานได้ไม่เกิน 20 ไฟล์";
+  }
   return null;
 }
 
@@ -89,6 +123,7 @@ const rpcMissing = (code?: string) => code === "PGRST202" || code === "42883";
 export type SaveActivityResult = { ok: true; groupId: string | null } | { ok: false; error: string; groupId?: string };
 
 const WORK_AREAS_SQL = "ยังไม่ได้รัน SQL ของ step 27 (step27-activity-areas.sql) ใน Supabase";
+const DETAILS_SQL = "ยังไม่ได้รัน SQL ของ step 29b (step29b-activity-details.sql) ใน Supabase";
 
 export async function saveActivity(input: ActivityInput): Promise<SaveActivityResult> {
   const { userId } = await requireSession();
@@ -130,6 +165,21 @@ export async function saveActivity(input: ActivityInput): Promise<SaveActivityRe
         refresh();
         const why = rpcMissing(e.code) ? WORK_AREAS_SQL : thaiDbError(e);
         return { ok: false, groupId: gid, error: `บันทึกกิจกรรมแล้ว แต่บันทึกพื้นที่ที่วาดไม่สำเร็จ: ${why}` };
+      }
+    }
+    if (gid && (input.details || input.expense_ids)) {
+      const problems: string[] = [];
+      if (input.details) {
+        const { error: e } = await supabase.rpc("set_activity_details", { p_group: gid, p_details: input.details });
+        if (e) problems.push(`รายละเอียด/ทรัพยากร: ${rpcMissing(e.code) ? DETAILS_SQL : thaiDbError(e)}`);
+      }
+      if (input.expense_ids) {
+        const { error: e } = await supabase.rpc("set_activity_expense_links", { p_group: gid, p_expense_ids: input.expense_ids });
+        if (e) problems.push(`ผูกค่าใช้จ่าย: ${rpcMissing(e.code) ? DETAILS_SQL : e.message || thaiDbError(e)}`);
+      }
+      if (problems.length) {
+        refresh();
+        return { ok: false, groupId: gid, error: `บันทึกกิจกรรมแล้ว แต่ ${problems.join(" · ")}` };
       }
     }
     refresh();
@@ -186,5 +236,34 @@ export async function deleteActivity(target: { groupId: string | null; legacyId:
   if (!data?.length) return { ok: false, error: NO_PERMISSION };
 
   refresh();
+  return { ok: true };
+}
+
+/** Step 29b: ผู้บริหารตั้งเป้าหมาย/เกณฑ์ต่อ Plant (ใช้แจ้งเตือนและเทียบผล) */
+export interface TargetsInput {
+  plant_id: string;
+  target_yield_ton_rai: number | null;
+  cuts_per_year: number | null;
+  irrigation_every_days: number | null;
+  water_m3_per_rai: number | null;
+  water_tolerance_pct: number | null;
+  target_cost_per_rai: number | null;
+  target_cost_per_ton: number | null;
+}
+
+export async function saveOperationTargets(input: TargetsInput): Promise<ActionResult> {
+  const { profile, userId } = await requireSession();
+  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ตั้งเป้าหมายได้" };
+  if (!input.plant_id) return { ok: false, error: "กรุณาเลือก Plant" };
+  const vals = [input.target_yield_ton_rai, input.cuts_per_year, input.irrigation_every_days, input.water_m3_per_rai, input.target_cost_per_rai, input.target_cost_per_ton];
+  if (vals.some((v) => v !== null && (!Number.isFinite(v) || v <= 0))) return { ok: false, error: "ค่าเป้าหมายต้องมากกว่า 0 (เว้นว่างได้)" };
+  if (input.irrigation_every_days !== null && !Number.isInteger(input.irrigation_every_days)) return { ok: false, error: "รอบให้น้ำต้องเป็นจำนวนวันเต็ม" };
+  if (input.water_tolerance_pct !== null && !(input.water_tolerance_pct >= 0 && input.water_tolerance_pct <= 500)) return { ok: false, error: "ค่าเผื่อปริมาณน้ำต้องอยู่ระหว่าง 0–500%" };
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("operation_targets")
+    .upsert({ ...input, updated_by: userId, updated_at: new Date().toISOString() }, { onConflict: "plant_id" });
+  if (error) return { ok: false, error: error.code === "42P01" || error.code === "PGRST205" ? DETAILS_SQL : thaiDbError(error) };
+  revalidatePath("/activities");
   return { ok: true };
 }
