@@ -122,6 +122,25 @@ export function FuelView({
   const planAll = totalCutPlan(data.plans, P);
   const deliveriesW = Object.keys(tons).filter((d) => inPeriod(d, thisWeek)).length;
 
+  // ---------- step 30d: ค่าตัด กับ ค่าแทรคเตอร์ แยกกัน ----------
+  const isCutterType = (v: string) => v === "รถตัด" || v === "เครื่องตัดหญ้า";
+  const GROUPS = [
+    { key: "cut", label: "ค่าตัด (รถตัด)", sub: "น้ำมันรถตัด/เครื่องตัดหญ้า ÷ ตัน", match: (u: FuelUse) => u.forCut && isCutterType(u.vehicleType), planMatch: isCutterType },
+    { key: "tractor", label: "ค่าแทรคเตอร์", sub: "ทอยในแปลง + ขนส่งไปหาลูกค้า ÷ ตัน", match: (u: FuelUse) => u.forCut && u.vehicleType === "แทรคเตอร์", planMatch: (v: string) => v === "แทรคเตอร์" },
+    {
+      key: "truck",
+      label: "ค่ารถขนส่งอื่น",
+      sub: "รถบรรทุก/อื่นๆ ที่ใช้กับงานตัด ÷ ตัน",
+      match: (u: FuelUse) => u.forCut && !isCutterType(u.vehicleType) && u.vehicleType !== "แทรคเตอร์",
+      planMatch: (v: string) => !isCutterType(v) && v !== "แทรคเตอร์",
+    },
+  ];
+  const groupPlan = (g: (typeof GROUPS)[number]) => {
+    const rows = data.plans.filter((p) => g.planMatch(p.vehicleType) && purposeInfo(p.purpose, P).forCut && p.bahtPerTon != null);
+    return rows.length ? rows.reduce((s2, p) => s2 + (p.bahtPerTon ?? 0), 0) : null;
+  };
+  const shownGroups = GROUPS.filter((g) => g.key !== "truck" || uses.some((u) => g.match(u)) || groupPlan(g) != null);
+
   // ---------- Table 1: vehicle × week ----------
   const cell = (v: string, p: Period) => sumUses(usesIn(p, (u) => u.vehicleType === v));
   const rowsV = VEHICLE_ROWS.filter((v) => uses.some((u) => u.vehicleType === v && inPeriod(u.date, { from: weeks[0].from, to: thisWeek.to })));
@@ -240,27 +259,78 @@ export function FuelView({
       )}
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Kpi label="ซื้อน้ำมัน สัปดาห์นี้" value={baht(buyW.baht)} sub={`${liters(buyW.liters)} · ${weekLabel(thisWeek.from)}`} />
         <Kpi label="ใช้น้ำมัน สัปดาห์นี้" value={liters(useW.liters)} sub={`${baht(useW.baht)}${useW.litersPartial ? " · บางรายการไม่มีราคา/ลิตร" : ""}`} />
         <Kpi label="ตันที่ตัด สัปดาห์นี้" value={`${n2.format(tonsW)} ตัน`} sub={`ตัด ${deliveriesW} วัน`} />
         <Kpi
-          highlight
-          label="น้ำมันงานตัด ÷ ตัน"
+          label="รวมงานตัด ÷ ตัน"
           value={cutPerTonW == null ? "ไม่มีตัด" : `฿${n2.format(cutPerTonW)}/ตัน`}
-          sub={`ตัด+ทอย+ขนส่ง${tonsW > 0 ? ` · ${n2.format(cutW.liters / tonsW)} ล./ตัน` : ""}${planAll.baht != null ? ` · แผน ฿${n2.format(planAll.baht)}` : ""}`}
+          tone={change == null ? undefined : change > 0 ? "bad" : "good"}
+          sub={`ค่าตัด+ค่าแทรคเตอร์${change == null ? "" : ` · ${change > 0 ? "▲" : "▼"} ${n0.format(Math.abs(change))}% จากสัปดาห์ก่อน`}${planAll.baht != null ? ` · แผน ฿${n2.format(planAll.baht)}` : ""}`}
         />
         <Kpi
           label="น้ำมันทั้งหมด ÷ ตัน"
           value={tonsW > 0 ? `฿${n2.format(useW.baht / tonsW)}/ตัน` : "ไม่มีตัด"}
           sub={tonsW > 0 ? `รวมให้น้ำ/ไถ · ${n2.format(useW.liters / tonsW)} ล./ตัน` : "รวมให้น้ำ/ไถ"}
         />
-        <Kpi
-          label="เทียบสัปดาห์ก่อน"
-          value={change == null ? "–" : `${change > 0 ? "▲" : "▼"} ${n2.format(Math.abs(change))}%`}
-          tone={change == null ? undefined : change > 0 ? "bad" : "good"}
-          sub="บาท/ตัน งานตัด"
-        />
+      </div>
+
+      {/* step 30d: แยกค่าตัด กับ ค่าแทรคเตอร์ */}
+      <div className={clsx("grid gap-3", shownGroups.length === 3 ? "md:grid-cols-3" : "md:grid-cols-2")}>
+        {shownGroups.map((g) => {
+          const w = sumUses(usesIn(thisWeek, g.match));
+          const pw = sumUses(usesIn(prevWeek, g.match));
+          const m = sumUses(usesIn(thisMonth, g.match));
+          const y = sumUses(usesIn(ytd, g.match));
+          const perW = w.baht > 0 ? perTon(w.baht, tonsW) : null;
+          const perPrev = pw.baht > 0 ? perTon(pw.baht, tonsPrev) : null;
+          const perM = m.baht > 0 ? perTon(m.baht, tonsIn(tons, thisMonth)) : null;
+          const perY = y.baht > 0 ? perTon(y.baht, tonsIn(tons, ytd)) : null;
+          const ch = perW != null && perPrev ? ((perW - perPrev) / perPrev) * 100 : null;
+          const plan = groupPlan(g);
+          return (
+            <div key={g.key} className="rounded-2xl border border-emerald-800 bg-emerald-800 p-4 text-white shadow-sm">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="font-semibold">{g.label}</p>
+                <p className="text-xs text-emerald-100">{g.sub}</p>
+              </div>
+              <p className="mt-1 text-2xl font-bold tabular-nums">
+                {perW == null ? (w.baht > 0 ? "ไม่มีตัด" : "–") : `฿${n2.format(perW)}`}
+                <span className="ml-1 text-sm font-normal text-emerald-100">/ตัน สัปดาห์นี้</span>
+              </p>
+              <p className="text-xs text-emerald-100">
+                {w.baht > 0 ? `${liters(w.liters)} · ${baht(w.baht)}` : "ไม่มีน้ำมันสัปดาห์นี้"}
+                {perW != null && tonsW > 0 ? ` · ${n2.format(w.liters / tonsW)} ล./ตัน` : ""}
+              </p>
+              <dl className="mt-3 grid grid-cols-4 gap-2 rounded-xl bg-white/10 p-2 text-center text-xs">
+                <div>
+                  <dt className="text-emerald-100">เดือนนี้</dt>
+                  <dd className="font-semibold tabular-nums">{perM == null ? "–" : n2.format(perM)}</dd>
+                </div>
+                <div>
+                  <dt className="text-emerald-100">ปี {thaiYear}</dt>
+                  <dd className="font-semibold tabular-nums">{perY == null ? "–" : n2.format(perY)}</dd>
+                </div>
+                <div>
+                  <dt className="text-emerald-100">แผน</dt>
+                  <dd className="font-semibold tabular-nums">{plan == null ? "–" : n2.format(plan)}</dd>
+                </div>
+                <div>
+                  <dt className="text-emerald-100">vs สัปดาห์ก่อน</dt>
+                  <dd className={clsx("font-semibold", ch == null ? "" : ch > 0 ? "text-rose-200" : "text-lime-200")}>
+                    {ch == null ? "–" : `${ch > 0 ? "▲" : "▼"} ${n0.format(Math.abs(ch))}%`}
+                  </dd>
+                </div>
+              </dl>
+              {plan != null && perM != null && (
+                <p className={clsx("mt-2 text-xs font-semibold", perM > plan ? "text-rose-200" : "text-lime-200")}>
+                  เดือนนี้{perM > plan ? "เกินแผน" : "ต่ำกว่าแผน"} {n2.format(Math.abs(perM - plan))} บาท/ตัน ({n0.format((Math.abs(perM - plan) / plan) * 100)}%)
+                </p>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       {data.stock && (data.stock.inLiters > 0 || data.stock.outLiters > 0) && (
@@ -356,9 +426,16 @@ export function FuelView({
                 value={(p) => showMain(pick(sumUses(usesIn(p))))} />
               <FooterRow label="ตันที่ตัด" className="font-semibold text-sky-700" weeks={weeks} all={allWeeks}
                 value={(p) => n2.format(tonsIn(tons, p))} />
-              <FooterRow label="น้ำมันงานตัด บาท/ตัน" className="bg-amber-50 font-semibold" weeks={weeks} all={allWeeks}
+              {shownGroups.map((g) => (
+                <FooterRow key={g.key} label={`${g.label} บาท/ตัน`} className="bg-emerald-50/70" weeks={weeks} all={allWeeks}
+                  value={(p) => {
+                    const b = sumUses(usesIn(p, g.match)).baht;
+                    return b > 0 ? (fmt2(perTon(b, tonsIn(tons, p))) ?? NA) : <span className="text-slate-300">–</span>;
+                  }} />
+              ))}
+              <FooterRow label="รวมงานตัด บาท/ตัน" className="bg-amber-50 font-semibold" weeks={weeks} all={allWeeks}
                 value={(p) => fmt2(perTon(sumUses(usesIn(p, cut)).baht, tonsIn(tons, p))) ?? NA} />
-              <FooterRow label="น้ำมันงานตัด ลิตร/ตัน" className="bg-amber-50" weeks={weeks} all={allWeeks}
+              <FooterRow label="รวมงานตัด ลิตร/ตัน" className="bg-amber-50" weeks={weeks} all={allWeeks}
                 value={(p) => fmt2(perTon(sumUses(usesIn(p, cut)).liters, tonsIn(tons, p))) ?? NA} />
               <FooterRow label="น้ำมันทั้งหมด บาท/ตัน" className="bg-yellow-50/60" weeks={weeks} all={allWeeks}
                 value={(p) => fmt2(perTon(sumUses(usesIn(p)).baht, tonsIn(tons, p))) ?? NA} />
@@ -582,14 +659,19 @@ export function FuelView({
         {/* Monthly / YTD */}
         <Card title={`สรุปรายเดือน / ทั้งปี ${thaiYear} · น้ำมันงานตัด ÷ ตัน`} description="ครบเดือนรวมน้ำมันงานตัด (ตัด+ทอย+ขนส่ง) หารตันทั้งเดือน และสะสมทั้งปี (YTD)">
           <div className="-mx-5 overflow-x-auto">
-            <table className="w-full min-w-[560px] text-sm">
+            <table className="w-full min-w-[720px] text-sm">
               <thead>
                 <tr>
                   <th className={th}>เดือน</th>
                   <th className={th}>ลิตร</th>
                   <th className={th}>บาท</th>
                   <th className={th}>ตันที่ตัด</th>
-                  <th className={th}>บาท/ตัน</th>
+                  {shownGroups.map((g) => (
+                    <th key={g.key} className={th}>
+                      {g.label} /ตัน
+                    </th>
+                  ))}
+                  <th className={th}>รวม บาท/ตัน</th>
                   <th className={th}>ลิตร/ตัน</th>
                   <th className={th}>เทียบแผน</th>
                   <th className={th}>ทั้งหมด บาท/ตัน</th>
@@ -607,6 +689,14 @@ export function FuelView({
                       <td className={td}>{n0.format(s.liters)}</td>
                       <td className={td}>{baht(s.baht)}</td>
                       <td className={td}>{n2.format(t)}</td>
+                      {shownGroups.map((g) => {
+                        const b = sumUses(usesIn(m, g.match)).baht;
+                        return (
+                          <td key={g.key} className={td}>
+                            {b > 0 ? (fmt2(perTon(b, t)) ?? NA) : <span className="text-slate-300">–</span>}
+                          </td>
+                        );
+                      })}
                       <td className={clsx(td, "font-semibold")}>{fmt2(perTon(s.baht, t)) ?? NA}</td>
                       <td className={td}>{fmt2(perTon(s.liters, t)) ?? NA}</td>
                       <td className={td}>
@@ -620,6 +710,14 @@ export function FuelView({
                   <td className={td}>{n0.format(ytdCut.liters)}</td>
                   <td className={td}>{baht(ytdCut.baht)}</td>
                   <td className={td}>{n2.format(tonsYtd)}</td>
+                  {shownGroups.map((g) => {
+                    const b = sumUses(usesIn(ytd, g.match)).baht;
+                    return (
+                      <td key={g.key} className={td}>
+                        {b > 0 ? (fmt2(perTon(b, tonsYtd)) ?? NA) : "–"}
+                      </td>
+                    );
+                  })}
                   <td className={td}>{fmt2(perTon(ytdCut.baht, tonsYtd)) ?? NA}</td>
                   <td className={td}>{fmt2(perTon(ytdCut.liters, tonsYtd)) ?? NA}</td>
                   <td className={td}>
