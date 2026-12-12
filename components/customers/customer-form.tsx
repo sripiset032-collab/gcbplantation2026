@@ -67,9 +67,7 @@ export function CustomerForm({
           <input id="cus-phone" type="tel" value={v.phone} onChange={set("phone")} className={inputClass} />
         </Field>
       </div>
-      {!compact && (
-        <>
-          <fieldset className="space-y-3 rounded-xl border border-slate-200 p-3">
+      <fieldset className="space-y-3 rounded-xl border border-slate-200 p-3">
             <legend className="px-1 text-sm font-medium text-slate-700">
               ที่อยู่ <span className="font-normal text-slate-500">· มีได้หลายสาขา เลือกสาขาได้ตอนบันทึกการส่งมอบ</span>
             </legend>
@@ -112,6 +110,8 @@ export function CustomerForm({
               <Plus className="size-4" aria-hidden /> เพิ่มที่อยู่สาขา
             </button>
           </fieldset>
+      {!compact && (
+        <>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="เลขประจำตัวผู้เสียภาษี" htmlFor="cus-tax" hint="ไม่บังคับ">
               <input id="cus-tax" inputMode="numeric" value={v.tax_id} onChange={set("tax_id")} className={inputClass} />

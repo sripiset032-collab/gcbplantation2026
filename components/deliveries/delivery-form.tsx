@@ -243,6 +243,15 @@ export function DeliveryForm({
             />
           </div>
         )}
+        {selected && selected.branches.length === 0 && !adding && (
+          <p className="text-sm text-slate-500 sm:col-span-2">
+            ลูกค้ารายนี้ยังไม่มีที่อยู่สาขา ·{" "}
+            <a href={`/customers?focus=${selected.id}`} target="_blank" rel="noreferrer" className="font-medium text-emerald-700 hover:underline">
+              เพิ่มสาขา/ที่อยู่ที่หน้าจัดการลูกค้า
+            </a>{" "}
+            แล้วเปิดฟอร์มนี้ใหม่
+          </p>
+        )}
         {selected && selected.branches.length > 0 && (
           <Field label="สาขา / ที่อยู่จัดส่ง" htmlFor="dl-branch" className="sm:col-span-2" hint={values.customer_address || undefined}>
             <select
