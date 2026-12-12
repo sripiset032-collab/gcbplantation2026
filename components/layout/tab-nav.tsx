@@ -7,6 +7,7 @@ import {
   Building2,
   CalendarCheck,
   ClipboardList,
+  Fuel,
   LayoutDashboard,
   Map as MapIcon,
   Receipt,
@@ -68,6 +69,14 @@ const TABS: Tab[] = [
     shortLabel: "ค่าใช้จ่าย",
     icon: Receipt,
     roles: ["owner", "admin", "staff"],
+    available: true,
+  },
+  {
+    href: "/fuel",
+    label: "น้ำมัน ÷ ตันที่ตัด",
+    shortLabel: "น้ำมัน/ตัน",
+    icon: Fuel,
+    roles: ["owner", "admin"],
     available: true,
   },
   {

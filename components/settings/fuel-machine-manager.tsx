@@ -9,12 +9,13 @@ import {
   renameFuelMachine,
   setFuelMachineActive,
   setFuelMachineCutter,
+  setFuelMachineType,
 } from "@/app/(app)/settings/fuel-machine-actions";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button, FormError, inputClass } from "@/components/ui/form";
 import type { ActionResult } from "@/lib/errors";
-import type { FuelMachine } from "@/lib/fuel";
+import { VEHICLE_ICON, VEHICLE_TYPES, type FuelMachine } from "@/lib/fuel";
 
 const iconBtn =
   "grid size-9 place-items-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-emerald-700";
@@ -63,7 +64,7 @@ export function FuelMachineManager({
   }
 
   return (
-    <Card title="เครื่องจักรที่เติมน้ำมัน" description="รายชื่อที่ให้แบ่งยอดเงิน เมื่อบันทึกค่าใช้จ่ายหมวดค่าน้ำมัน · กดรูปรถแทรกเตอร์เพื่อเลือกว่าเครื่องไหนคือรถตัด (ใช้คิดค่าตัด บาท/ตัน)">
+    <Card title="เครื่องจักรที่เติมน้ำมัน" description="รายชื่อที่ให้แบ่งยอดเงิน เมื่อบันทึกค่าใช้จ่ายหมวดค่าน้ำมัน · เลือกประเภทรถเพื่อใช้แยกในหน้าน้ำมัน ÷ ตัน · กดรูปรถแทรกเตอร์เพื่อเลือกว่าเครื่องไหนคือรถตัด (ใช้คิดค่าตัด บาท/ตัน)">
       <div className="space-y-4">
         {!managed && (
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
@@ -99,7 +100,7 @@ export function FuelMachineManager({
 
         <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
           {machines.map((m) => (
-            <li key={m.id ?? m.name} className="flex items-center gap-2 px-3 py-2">
+            <li key={m.id ?? m.name} className="flex flex-wrap items-center gap-2 px-3 py-2">
               {editing?.id === m.id && m.id ? (
                 <form onSubmit={saveRename} className="flex min-w-0 flex-1 items-center gap-1">
                   <label htmlFor={`rename-m-${m.id}`} className="sr-only">
@@ -129,6 +130,26 @@ export function FuelMachineManager({
                     {!m.active && <p className="text-xs text-slate-500">ซ่อนอยู่ (ไม่แสดงในฟอร์ม)</p>}
                     {m.isCutter && <p className="text-xs text-amber-700">นับเป็นรถตัด · ใช้คิดค่าตัด บาท/ตัน</p>}
                   </div>
+                  {editable && m.id ? (
+                    <select
+                      aria-label={`ประเภทรถของ ${m.name}`}
+                      value={m.vehicleType}
+                      disabled={pending}
+                      onChange={(e) => run(() => setFuelMachineType(m.id!, e.target.value), `ตั้ง "${m.name}" เป็น${e.target.value}แล้ว`)}
+                      className={`${inputClass} w-auto shrink-0 py-1.5 text-sm ${m.vehicleTypeSet ? "" : "border-dashed text-slate-500"}`}
+                      title={m.vehicleTypeSet ? "ประเภทรถ" : "ระบบเดาจากชื่อ · เลือกเพื่อยืนยัน"}
+                    >
+                      {VEHICLE_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {VEHICLE_ICON[t]} {t}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="shrink-0 text-xs text-slate-500">
+                      {VEHICLE_ICON[m.vehicleType]} {m.vehicleType}
+                    </span>
+                  )}
                   {editable && m.id && (
                     <div className="flex shrink-0 items-center">
                       <button

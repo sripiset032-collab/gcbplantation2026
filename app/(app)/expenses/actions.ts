@@ -7,7 +7,7 @@ import { STAGES } from "@/lib/constants";
 import { loadExpenseCategories } from "@/lib/expense-categories";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { computeShares, mainPlotOf, type SplitMode } from "@/lib/expense-split";
-import { FUEL_TYPES, allocationTotal, isFuelCategory, round2, type FuelAllocation } from "@/lib/fuel";
+import { FUEL_TYPES, PURPOSE_KEYS, allocationTotal, isFuelCategory, round2, type FuelAllocation } from "@/lib/fuel";
 
 export interface ExpenseInput {
   id?: string;
@@ -55,6 +55,7 @@ function validate(input: ExpenseInput): string | null {
     for (const a of input.fuel_allocation ?? []) {
       if (!a.machine?.trim()) return "ชื่อเครื่องจักรไม่ถูกต้อง";
       if (!Number.isFinite(a.amount) || a.amount < 0) return `ยอดของ ${a.machine} ไม่ถูกต้อง`;
+      if (a.purpose && !PURPOSE_KEYS.includes(a.purpose)) return `งานที่ใช้ ${a.machine} ไม่ถูกต้อง`;
     }
     const used = allocationTotal(input.fuel_allocation);
     if (used > round2(input.amount)) return "ยอดที่แบ่งให้เครื่องจักรรวมกันเกินยอดค่าน้ำมัน กรุณาแก้ให้ไม่เกินยอดรวม";
@@ -66,6 +67,7 @@ function refresh() {
   revalidatePath("/expenses");
   revalidatePath("/dashboard");
   revalidatePath("/activities");
+  revalidatePath("/fuel");
 }
 
 export async function saveExpense(input: ExpenseInput): Promise<ActionResult> {
@@ -99,7 +101,8 @@ export async function saveExpense(input: ExpenseInput): Promise<ActionResult> {
           .filter((a) => a.amount > 0)
           .map((a) => {
             const note = (a.note ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
-            return { machine: a.machine.trim(), amount: round2(a.amount), ...(note ? { note } : {}) };
+            const purpose = a.purpose && PURPOSE_KEYS.includes(a.purpose) ? a.purpose : null;
+            return { machine: a.machine.trim(), amount: round2(a.amount), ...(note ? { note } : {}), ...(purpose ? { purpose } : {}) };
           })
       : null,
   };

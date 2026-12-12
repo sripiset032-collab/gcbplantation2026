@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/server";
+import { guessVehicleType, VEHICLE_TYPES } from "@/lib/fuel";
 
 const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 19 (step19-fuel-details.sql) ใน Supabase";
 
@@ -43,7 +44,10 @@ export async function addFuelMachine(rawName: string): Promise<ActionResult> {
     .order("sort_order", { ascending: false })
     .limit(1)
     .maybeSingle<{ sort_order: number }>();
-  const { error } = await supabase.from("fuel_machines").insert({ name, sort_order: (last?.sort_order ?? 0) + 1 });
+  const base = { name, sort_order: (last?.sort_order ?? 0) + 1 };
+  let { error } = await supabase.from("fuel_machines").insert({ ...base, vehicle_type: guessVehicleType(name) });
+  // ยังไม่ได้รัน SQL ขั้นที่ 30 → บันทึกแบบเดิม
+  if (error && (error.code === "42703" || error.code === "PGRST204")) ({ error } = await supabase.from("fuel_machines").insert(base));
   if (error) return { ok: false, error: machineError(error) };
   refresh();
   return { ok: true };
@@ -84,6 +88,22 @@ export async function setFuelMachineCutter(id: string, isCutter: boolean): Promi
   if (!data?.length) return { ok: false, error: NO_PERMISSION };
   refresh();
   revalidatePath("/activities");
+  return { ok: true };
+}
+
+/** Step 30: ประเภทรถ ใช้จัดกลุ่มในหน้าน้ำมัน ÷ ตัน */
+export async function setFuelMachineType(id: string, vehicleType: string): Promise<ActionResult> {
+  const supabase = await editor();
+  if (!supabase) return { ok: false, error: NO_PERMISSION };
+  if (!(VEHICLE_TYPES as readonly string[]).includes(vehicleType)) return { ok: false, error: "ประเภทรถไม่ถูกต้อง" };
+  const { data, error } = await supabase.from("fuel_machines").update({ vehicle_type: vehicleType }).eq("id", id).select("id");
+  if (error) {
+    if (error.code === "42703" || error.code === "PGRST204") return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 30 (step30-fuel-per-ton.sql) ใน Supabase" };
+    return { ok: false, error: machineError(error) };
+  }
+  if (!data?.length) return { ok: false, error: NO_PERMISSION };
+  refresh();
+  revalidatePath("/fuel");
   return { ok: true };
 }
 

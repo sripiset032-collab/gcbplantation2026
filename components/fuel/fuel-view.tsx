@@ -1,0 +1,692 @@
+import Link from "next/link";
+import clsx from "clsx";
+import { Fuel } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { FUEL_PURPOSES, purposeInfo, UNKNOWN_PURPOSE, VEHICLE_ICON, type VehicleType } from "@/lib/fuel";
+import {
+  addDays,
+  DEFAULT_PLAN_KEYS,
+  inPeriod,
+  monthsOfYear,
+  NO_MACHINE,
+  occurrences,
+  perTon,
+  planFor,
+  purchasesIn,
+  sumUses,
+  tonsIn,
+  totalCutPlan,
+  VEHICLE_ROWS,
+  weekLabel,
+  type FuelReportData,
+  type FuelUse,
+  type Period,
+} from "@/lib/fuel-report";
+import { FuelPlanEditor } from "@/components/fuel/fuel-plan-editor";
+
+type Unit = "l" | "b";
+
+const n0 = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 0 });
+const n2 = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const baht = (v: number) => `฿${n0.format(v)}`;
+const liters = (v: number) => `${n0.format(v)} ล.`;
+const fmt2 = (v: number | null) => (v == null ? null : n2.format(v));
+const DOW = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
+const dayMonth = new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short", timeZone: "UTC" });
+const dayLabel = (iso: string) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  return `${DOW[d.getUTCDay()]} ${dayMonth.format(d)}`;
+};
+
+function vehicleLabel(v: string) {
+  return v === NO_MACHINE ? `❔ ${v}` : `${VEHICLE_ICON[v as VehicleType] ?? "⚙️"} ${v}`;
+}
+
+function PurposeTag({ purpose }: { purpose: string }) {
+  const p = purposeInfo(purpose);
+  return <span className={clsx("inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs", p.tone)}>{p.label}</span>;
+}
+
+const heat = (v: number, max: number) =>
+  v <= 0 || max <= 0 ? "" : v / max > 0.75 ? "bg-emerald-300/70" : v / max > 0.4 ? "bg-emerald-200/70" : "bg-emerald-100/70";
+
+const th = "whitespace-nowrap bg-slate-50 px-2.5 py-2 text-right text-xs font-semibold text-slate-600 first:sticky first:left-0 first:z-10 first:text-left";
+const td = "whitespace-nowrap border-t border-slate-100 px-2.5 py-1.5 text-right tabular-nums first:sticky first:left-0 first:z-10 first:bg-white first:text-left";
+const NA = <span className="text-xs font-normal text-slate-400">ไม่มีตัด</span>;
+
+function Diff({ actual, plan }: { actual: number | null; plan: number | null | undefined }) {
+  if (actual == null || plan == null || plan <= 0) return <span className="text-slate-400">–</span>;
+  const pct = ((actual - plan) / plan) * 100;
+  const over = pct > 0.5;
+  return (
+    <span className={clsx("font-semibold", over ? "text-rose-600" : "text-emerald-700")}>
+      {over ? "▲" : "▼"} {n0.format(Math.abs(pct))}%
+    </span>
+  );
+}
+
+export function FuelView({
+  data,
+  today,
+  weeks,
+  selectedWeek,
+  unit,
+  scope,
+  weeksN,
+  plants,
+  plantCode,
+}: {
+  data: FuelReportData;
+  today: string;
+  weeks: Period[];
+  selectedWeek: string;
+  unit: Unit;
+  scope: "month" | "ytd";
+  weeksN: number;
+  plants: { code: string; name: string }[];
+  plantCode: string | null;
+}) {
+  const params = { plant: plantCode, weeks: String(weeksN), unit, week: selectedWeek, scope };
+  const href = (patch: Partial<Record<keyof typeof params, string | null>>) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...params, ...patch })) if (v) q.set(k, v);
+    return `/fuel?${q.toString()}`;
+  };
+
+  const { uses, tons } = data;
+  const thisWeek = weeks[weeks.length - 1];
+  const prevWeek = { from: addDays(thisWeek.from, -7), to: addDays(thisWeek.from, -1) };
+  const thisMonth = { from: `${today.slice(0, 7)}-01`, to: today };
+  const ytd = { from: `${today.slice(0, 4)}-01-01`, to: today };
+  const months = monthsOfYear(today);
+  const scopePeriod = scope === "ytd" ? ytd : thisMonth;
+  const thaiYear = Number(today.slice(0, 4)) + 543;
+
+  const usesIn = (p: { from: string; to: string }, f?: (u: FuelUse) => boolean) => uses.filter((u) => inPeriod(u.date, p) && (!f || f(u)));
+  const cut = (u: FuelUse) => u.forCut;
+
+  // ---------- KPIs (this week) ----------
+  const buyW = purchasesIn(data.purchases, thisWeek);
+  const useW = sumUses(usesIn(thisWeek));
+  const cutW = sumUses(usesIn(thisWeek, cut));
+  const tonsW = tonsIn(tons, thisWeek);
+  const cutPrev = sumUses(usesIn(prevWeek, cut));
+  const tonsPrev = tonsIn(tons, prevWeek);
+  const cutPerTonW = perTon(cutW.baht, tonsW);
+  const cutPerTonPrev = perTon(cutPrev.baht, tonsPrev);
+  const change = cutPerTonW != null && cutPerTonPrev ? ((cutPerTonW - cutPerTonPrev) / cutPerTonPrev) * 100 : null;
+  const planAll = totalCutPlan(data.plans);
+  const deliveriesW = Object.keys(tons).filter((d) => inPeriod(d, thisWeek)).length;
+
+  // ---------- Table 1: vehicle × week ----------
+  const cell = (v: string, p: Period) => sumUses(usesIn(p, (u) => u.vehicleType === v));
+  const rowsV = VEHICLE_ROWS.filter((v) => uses.some((u) => u.vehicleType === v && inPeriod(u.date, { from: weeks[0].from, to: thisWeek.to })));
+  const allWeeks = { from: weeks[0].from, to: thisWeek.to };
+  const pick = (s: { baht: number; liters: number }) => (unit === "l" ? s.liters : s.baht);
+  const showMain = (v: number) => (unit === "l" ? n0.format(v) : baht(v));
+  const showOther = (s: { baht: number; liters: number }) => (unit === "l" ? baht(s.baht) : liters(s.liters));
+  const maxV = Math.max(0, ...rowsV.flatMap((v) => weeks.map((w) => pick(cell(v, w)))));
+
+  // ---------- Table 2: vehicle type + job, ÷ tons, vs plan ----------
+  type Combo = { vehicleType: string; purpose: string; machines: Set<string> };
+  const combos = new Map<string, Combo>();
+  for (const u of usesIn(ytd)) {
+    if (u.vehicleType === NO_MACHINE) continue;
+    const k = `${u.vehicleType}|${u.purpose}`;
+    const c = combos.get(k) ?? { vehicleType: u.vehicleType, purpose: u.purpose, machines: new Set<string>() };
+    c.machines.add(u.machine);
+    combos.set(k, c);
+  }
+  for (const [vt, p] of DEFAULT_PLAN_KEYS)
+    if (planFor(data.plans, vt, p) && !combos.has(`${vt}|${p}`)) combos.set(`${vt}|${p}`, { vehicleType: vt, purpose: p, machines: new Set() });
+  const comboRows = [...combos.values()].sort(
+    (a, b) =>
+      Number(purposeInfo(b.purpose).forCut) - Number(purposeInfo(a.purpose).forCut) ||
+      VEHICLE_ROWS.indexOf(a.vehicleType) - VEHICLE_ROWS.indexOf(b.vehicleType) ||
+      FUEL_PURPOSES.findIndex((x) => x.key === a.purpose) - FUEL_PURPOSES.findIndex((x) => x.key === b.purpose),
+  );
+  const tonsMonth = tonsIn(tons, thisMonth);
+  const tonsYtd = tonsIn(tons, ytd);
+  const comboOf = (c: Combo) => (u: FuelUse) => u.vehicleType === c.vehicleType && u.purpose === c.purpose;
+
+  // ---------- Table 3: job × week ----------
+  const purposeRows = [...FUEL_PURPOSES.map((p) => p.key as string), UNKNOWN_PURPOSE].filter((p) =>
+    uses.some((u) => u.purpose === p && inPeriod(u.date, allWeeks)),
+  );
+  const shownWeeks = weeks.slice(-4);
+
+  // ---------- Daily ----------
+  const sel = { from: selectedWeek, to: addDays(selectedWeek, 6) };
+  const daily = usesIn(sel).sort((a, b) => a.date.localeCompare(b.date) || a.machine.localeCompare(b.machine, "th"));
+
+  // ---------- Monthly / YTD ----------
+  const monthRows = months.map((m) => {
+    const s = sumUses(usesIn(m, cut));
+    const all = sumUses(usesIn(m));
+    const t = tonsIn(tons, m);
+    return { m, s, all, t };
+  });
+  const ytdCut = sumUses(usesIn(ytd, cut));
+  const ytdAll = sumUses(usesIn(ytd));
+  const occ = occurrences(uses, tons, scopePeriod);
+
+  const noData = uses.length === 0;
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
+            <Fuel className="size-6 text-emerald-700" aria-hidden /> น้ำมัน ÷ ตันที่ตัด
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            ซื้อ · ใช้ตามประเภทรถ · ใช้ทำงานอะไร · เทียบกับตันที่ตัดได้ (สัปดาห์ จันทร์–อาทิตย์ / เดือน / ทั้งปี)
+          </p>
+        </div>
+        <nav className="flex flex-wrap gap-1.5 text-sm" aria-label="ตัวเลือกการแสดงผล">
+          {[4, 8, 13].map((n) => (
+            <Chip key={n} on={weeksN === n} href={href({ weeks: String(n) })}>
+              {n} สัปดาห์
+            </Chip>
+          ))}
+          <span className="mx-1 w-px bg-slate-200" aria-hidden />
+          <Chip on={unit === "l"} href={href({ unit: "l" })}>
+            ลิตร
+          </Chip>
+          <Chip on={unit === "b"} href={href({ unit: "b" })}>
+            บาท
+          </Chip>
+          {plants.length > 1 && (
+            <>
+              <span className="mx-1 w-px bg-slate-200" aria-hidden />
+              <Chip on={!plantCode} href={href({ plant: null })}>
+                ทุก Plant
+              </Chip>
+              {plants.map((p) => (
+                <Chip key={p.code} on={plantCode === p.code} href={href({ plant: p.code })}>
+                  {p.code}
+                </Chip>
+              ))}
+            </>
+          )}
+        </nav>
+      </div>
+
+      {!data.typesReady && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          ตอนนี้ประเภทรถยังเป็นค่าที่ระบบเดาจากชื่อ · รัน SQL ขั้นที่ 30 แล้วตรวจประเภทรถได้ที่{" "}
+          <Link href="/settings" className="font-medium underline">
+            ตั้งค่า → เครื่องจักรที่เติมน้ำมัน
+          </Link>
+        </p>
+      )}
+      {noData && (
+        <p className="rounded-lg border border-slate-200 bg-white px-3 py-6 text-center text-sm text-slate-500">
+          ยังไม่มีรายการค่าน้ำมันในช่วงนี้ · บันทึกได้ที่หน้า{" "}
+          <Link href="/expenses" className="font-medium text-emerald-700 underline">
+            ค่าใช้จ่าย
+          </Link>{" "}
+          หมวดค่าน้ำมัน
+        </p>
+      )}
+
+      {/* KPIs */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <Kpi label="ซื้อน้ำมัน สัปดาห์นี้" value={baht(buyW.baht)} sub={`${liters(buyW.liters)} · ${weekLabel(thisWeek.from)}`} />
+        <Kpi label="ใช้น้ำมัน สัปดาห์นี้" value={liters(useW.liters)} sub={`${baht(useW.baht)}${useW.litersPartial ? " · บางรายการไม่มีราคา/ลิตร" : ""}`} />
+        <Kpi label="ตันที่ตัด สัปดาห์นี้" value={`${n2.format(tonsW)} ตัน`} sub={`ตัด ${deliveriesW} วัน`} />
+        <Kpi
+          highlight
+          label="น้ำมันงานตัด ÷ ตัน"
+          value={cutPerTonW == null ? "ไม่มีตัด" : `฿${n2.format(cutPerTonW)}/ตัน`}
+          sub={`ตัด+ทอย+ขนส่ง${tonsW > 0 ? ` · ${n2.format(cutW.liters / tonsW)} ล./ตัน` : ""}${planAll.baht != null ? ` · แผน ฿${n2.format(planAll.baht)}` : ""}`}
+        />
+        <Kpi
+          label="น้ำมันทั้งหมด ÷ ตัน"
+          value={tonsW > 0 ? `฿${n2.format(useW.baht / tonsW)}/ตัน` : "ไม่มีตัด"}
+          sub={tonsW > 0 ? `รวมให้น้ำ/ไถ · ${n2.format(useW.liters / tonsW)} ล./ตัน` : "รวมให้น้ำ/ไถ"}
+        />
+        <Kpi
+          label="เทียบสัปดาห์ก่อน"
+          value={change == null ? "–" : `${change > 0 ? "▲" : "▼"} ${n2.format(Math.abs(change))}%`}
+          tone={change == null ? undefined : change > 0 ? "bad" : "good"}
+          sub="บาท/ตัน งานตัด"
+        />
+      </div>
+
+      {/* Table 1 */}
+      <Card
+        title="ตาราง 1 · การใช้น้ำมันตามประเภทรถ × สัปดาห์"
+        description={`ตัวใหญ่ = ${unit === "l" ? "ลิตร" : "บาท"}, ตัวเล็ก = ${unit === "l" ? "บาท" : "ลิตร"} · สีเข้ม = ใช้มาก · คลิกหัวสัปดาห์เพื่อดูรายวัน`}
+      >
+        <div className="-mx-5 overflow-x-auto">
+          <table className="w-full min-w-[720px] text-sm">
+            <thead>
+              <tr>
+                <th className={th}>ประเภทรถ</th>
+                {weeks.map((w) => (
+                  <th key={w.key} className={clsx(th, w.from === selectedWeek && "bg-emerald-50 text-emerald-800")}>
+                    <Link href={`${href({ week: w.from })}#daily`} className="hover:underline">
+                      {w.label}
+                    </Link>
+                  </th>
+                ))}
+                <th className={th}>รวม {weeks.length} สัปดาห์</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rowsV.map((v) => (
+                <tr key={v}>
+                  <td className={td}>{vehicleLabel(v)}</td>
+                  {weeks.map((w) => {
+                    const s = cell(v, w);
+                    return (
+                      <td key={w.key} className={clsx(td, heat(pick(s), maxV))}>
+                        {s.baht > 0 ? (
+                          <>
+                            {showMain(pick(s))}
+                            <small className="block text-[11px] text-slate-500">{showOther(s)}</small>
+                          </>
+                        ) : (
+                          <span className="text-slate-300">0</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className={clsx(td, "font-medium")}>
+                    {(() => {
+                      const s = cell(v, allWeeks as Period);
+                      return (
+                        <>
+                          {showMain(pick(s))}
+                          <small className="block text-[11px] text-slate-500">{showOther(s)}</small>
+                        </>
+                      );
+                    })()}
+                  </td>
+                </tr>
+              ))}
+              <FooterRow label="รวมใช้" className="border-t-2 border-slate-300 font-semibold" weeks={weeks} all={allWeeks}
+                value={(p) => showMain(pick(sumUses(usesIn(p))))} />
+              <FooterRow label="ตันที่ตัด" className="font-semibold text-sky-700" weeks={weeks} all={allWeeks}
+                value={(p) => n2.format(tonsIn(tons, p))} />
+              <FooterRow label="น้ำมันงานตัด บาท/ตัน" className="bg-amber-50 font-semibold" weeks={weeks} all={allWeeks}
+                value={(p) => fmt2(perTon(sumUses(usesIn(p, cut)).baht, tonsIn(tons, p))) ?? NA} />
+              <FooterRow label="น้ำมันงานตัด ลิตร/ตัน" className="bg-amber-50" weeks={weeks} all={allWeeks}
+                value={(p) => fmt2(perTon(sumUses(usesIn(p, cut)).liters, tonsIn(tons, p))) ?? NA} />
+              <FooterRow label="น้ำมันทั้งหมด บาท/ตัน" className="bg-yellow-50/60" weeks={weeks} all={allWeeks}
+                value={(p) => fmt2(perTon(sumUses(usesIn(p)).baht, tonsIn(tons, p))) ?? NA} />
+              <FooterRow label="ซื้อน้ำมัน" className="text-xs text-slate-500" weeks={weeks} all={allWeeks}
+                value={(p) => showMain(pick(purchasesIn(data.purchases, p)))} />
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {/* Table 2 */}
+      <Card
+        title="บาท/ตัน แยกตามประเภทรถ และงานที่ทำ · เทียบแผน"
+        description="งานตัด ทอยหญ้าขึ้นรถ (ในแปลง) และขนส่งไปหาลูกค้า หารด้วยตันที่ตัดในช่วงเดียวกัน · งานที่ไม่เกี่ยวกับการตัดไม่หาร"
+        action={<FuelPlanEditor plans={data.plans} ready={data.plansReady} extraKeys={comboRows.filter((c) => purposeInfo(c.purpose).forCut).map((c) => [c.vehicleType, c.purpose] as [string, string])} />}
+      >
+        <div className="-mx-5 overflow-x-auto">
+          <table className="w-full min-w-[820px] text-sm">
+            <thead>
+              <tr>
+                <th className={th}>ประเภทรถ · งาน</th>
+                <th className={th}>สัปดาห์นี้</th>
+                <th className={th}>บาท/ตัน สัปดาห์นี้</th>
+                <th className={th}>บาท/ตัน เดือนนี้</th>
+                <th className={th}>บาท/ตัน ปี {thaiYear}</th>
+                <th className={th}>ลิตร/ตัน เดือนนี้</th>
+                <th className={th}>แผน บาท/ตัน</th>
+                <th className={th}>เดือนนี้ เทียบแผน</th>
+              </tr>
+            </thead>
+            <tbody>
+              {comboRows.map((c) => {
+                const f = comboOf(c);
+                const w = sumUses(usesIn(thisWeek, f));
+                const m = sumUses(usesIn(thisMonth, f));
+                const y = sumUses(usesIn(ytd, f));
+                const forCut = purposeInfo(c.purpose).forCut;
+                const plan = planFor(data.plans, c.vehicleType, c.purpose);
+                const mPer = perTon(m.baht, tonsMonth);
+                const notDiv = <span className="text-xs text-slate-400">ไม่หาร</span>;
+                return (
+                  <tr key={`${c.vehicleType}|${c.purpose}`}>
+                    <td className={td}>
+                      <span className="mr-1.5">{vehicleLabel(c.vehicleType)}</span> <PurposeTag purpose={c.purpose} />
+                      {c.machines.size > 0 && <small className="block text-[11px] text-slate-500">{[...c.machines].join(", ")}</small>}
+                    </td>
+                    <td className={td}>
+                      {liters(w.liters)}
+                      <small className="block text-[11px] text-slate-500">{baht(w.baht)}</small>
+                    </td>
+                    <td className={td}>{forCut ? (fmt2(perTon(w.baht, tonsW)) ?? NA) : notDiv}</td>
+                    <td className={clsx(td, forCut && "font-semibold")}>{forCut ? (fmt2(mPer) ?? NA) : notDiv}</td>
+                    <td className={td}>{forCut ? (fmt2(perTon(y.baht, tonsYtd)) ?? NA) : notDiv}</td>
+                    <td className={td}>{forCut ? (fmt2(perTon(m.liters, tonsMonth)) ?? NA) : notDiv}</td>
+                    <td className={td}>
+                      {plan?.bahtPerTon != null ? n2.format(plan.bahtPerTon) : <span className="text-slate-400">–</span>}
+                      {plan?.litersPerTon != null && <small className="block text-[11px] text-slate-500">{n2.format(plan.litersPerTon)} ล./ตัน</small>}
+                    </td>
+                    <td className={td}>{forCut ? <Diff actual={mPer} plan={plan?.bahtPerTon} /> : <span className="text-slate-400">–</span>}</td>
+                  </tr>
+                );
+              })}
+              {(() => {
+                const w = sumUses(usesIn(thisWeek, cut));
+                const m = sumUses(usesIn(thisMonth, cut));
+                const y = sumUses(usesIn(ytd, cut));
+                const mPer = perTon(m.baht, tonsMonth);
+                return (
+                  <tr className="bg-amber-50 font-semibold">
+                    <td className={clsx(td, "!bg-amber-50")}>รวมน้ำมันงานตัด ÷ ตัน</td>
+                    <td className={td}>
+                      {liters(w.liters)}
+                      <small className="block text-[11px] font-normal text-slate-500">{baht(w.baht)}</small>
+                    </td>
+                    <td className={td}>{fmt2(perTon(w.baht, tonsW)) ?? NA}</td>
+                    <td className={td}>{fmt2(mPer) ?? NA}</td>
+                    <td className={td}>{fmt2(perTon(y.baht, tonsYtd)) ?? NA}</td>
+                    <td className={td}>{fmt2(perTon(m.liters, tonsMonth)) ?? NA}</td>
+                    <td className={td}>{planAll.baht != null ? n2.format(planAll.baht) : "–"}</td>
+                    <td className={td}>
+                      <Diff actual={mPer} plan={planAll.baht} />
+                    </td>
+                  </tr>
+                );
+              })()}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-xs text-slate-500">
+          ตันที่ตัด: สัปดาห์นี้ {n2.format(tonsW)} · เดือนนี้ {n2.format(tonsMonth)} · ปี {thaiYear} {n2.format(tonsYtd)} ตัน (จากใบส่งมอบ · วันที่ไม่มีใบส่งมอบใช้ตันจากกิจกรรมเก็บเกี่ยว)
+        </p>
+      </Card>
+
+      <div className="grid gap-6 2xl:grid-cols-2">
+        {/* Table 3 */}
+        <Card title="ตาราง 2 · ใช้น้ำมันทำงานอะไร × สัปดาห์" description="วันไหนไม่มีการตัด ก็ยังเห็นว่าน้ำมันไปใช้กับงานอะไร">
+          <div className="-mx-5 overflow-x-auto">
+            <table className="w-full min-w-[480px] text-sm">
+              <thead>
+                <tr>
+                  <th className={th}>งาน</th>
+                  {shownWeeks.map((w) => (
+                    <th key={w.key} className={th}>
+                      {w.label}
+                    </th>
+                  ))}
+                  <th className={th}>บาท/ตัน สัปดาห์นี้</th>
+                </tr>
+              </thead>
+              <tbody>
+                {purposeRows.map((p) => (
+                  <tr key={p}>
+                    <td className={td}>
+                      <PurposeTag purpose={p} />
+                    </td>
+                    {shownWeeks.map((w) => {
+                      const s = sumUses(usesIn(w, (u) => u.purpose === p));
+                      return (
+                        <td key={w.key} className={td}>
+                          {s.baht > 0 ? showMain(pick(s)) : <span className="text-slate-300">0</span>}
+                        </td>
+                      );
+                    })}
+                    <td className={td}>
+                      {purposeInfo(p).forCut ? (
+                        (fmt2(perTon(sumUses(usesIn(thisWeek, (u) => u.purpose === p)).baht, tonsW)) ?? NA)
+                      ) : (
+                        <span className="text-xs text-slate-400">ไม่หาร</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {purposeRows.length === 0 && (
+                  <tr>
+                    <td className={td} colSpan={shownWeeks.length + 2}>
+                      <span className="text-slate-400">ยังไม่มีข้อมูล</span>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-xs text-slate-500">หน่วย: {unit === "l" ? "ลิตร" : "บาท"} · &quot;ไม่ระบุ&quot; = รายการเก่าที่ระบบเดาไม่ได้ แก้ได้ที่หน้าค่าใช้จ่าย</p>
+        </Card>
+
+        {/* Daily */}
+        <Card
+          title={`รายวัน · สัปดาห์ ${weekLabel(selectedWeek)}`}
+          description="คลิกหัวสัปดาห์ในตาราง 1 เพื่อเปลี่ยนสัปดาห์"
+          className="scroll-mt-20"
+        >
+          <div id="daily" className="-mx-5 overflow-x-auto">
+            <table className="w-full min-w-[480px] text-sm">
+              <thead>
+                <tr>
+                  <th className={th}>วันที่</th>
+                  <th className={clsx(th, "!text-left")}>รถ</th>
+                  <th className={th}>ลิตร</th>
+                  <th className={th}>บาท</th>
+                  <th className={clsx(th, "!text-left")}>ใช้ทำ</th>
+                  <th className={th}>ตันวันนั้น</th>
+                </tr>
+              </thead>
+              <tbody>
+                {daily.map((u, i) => (
+                  <tr key={`${u.expenseId}-${u.machine}-${i}`}>
+                    <td className={td}>
+                      <Link href={`/expenses?focus=${u.expenseId}`} className="hover:underline">
+                        {dayLabel(u.date)}
+                      </Link>
+                    </td>
+                    <td className={clsx(td, "!text-left")}>{u.machine}</td>
+                    <td className={td}>{u.liters == null ? "–" : n0.format(u.liters)}</td>
+                    <td className={td}>{baht(u.baht)}</td>
+                    <td className={clsx(td, "!text-left")}>
+                      <PurposeTag purpose={u.purpose} />
+                      {(u.plotName || u.note) && (
+                        <span className="ml-1 text-xs text-slate-500">{[u.plotName, u.note].filter(Boolean).join(" · ")}</span>
+                      )}
+                    </td>
+                    <td className={td}>{tons[u.date] ? n2.format(tons[u.date]) : NA}</td>
+                  </tr>
+                ))}
+                {daily.length === 0 && (
+                  <tr>
+                    <td className={td} colSpan={6}>
+                      <span className="text-slate-400">ไม่มีรายการค่าน้ำมันในสัปดาห์นี้</span>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      </div>
+
+      <div className="grid gap-6 2xl:grid-cols-2">
+        {/* Monthly / YTD */}
+        <Card title={`สรุปรายเดือน / ทั้งปี ${thaiYear} · น้ำมันงานตัด ÷ ตัน`} description="ครบเดือนรวมน้ำมันงานตัด (ตัด+ทอย+ขนส่ง) หารตันทั้งเดือน และสะสมทั้งปี (YTD)">
+          <div className="-mx-5 overflow-x-auto">
+            <table className="w-full min-w-[560px] text-sm">
+              <thead>
+                <tr>
+                  <th className={th}>เดือน</th>
+                  <th className={th}>ลิตร</th>
+                  <th className={th}>บาท</th>
+                  <th className={th}>ตันที่ตัด</th>
+                  <th className={th}>บาท/ตัน</th>
+                  <th className={th}>ลิตร/ตัน</th>
+                  <th className={th}>เทียบแผน</th>
+                  <th className={th}>ทั้งหมด บาท/ตัน</th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthRows
+                  .filter((r) => r.all.baht > 0 || r.t > 0)
+                  .map(({ m, s, all, t }) => (
+                    <tr key={m.key}>
+                      <td className={td}>
+                        {m.label}
+                        {m.to >= today && <span className="text-xs text-slate-400"> (ถึงวันนี้)</span>}
+                      </td>
+                      <td className={td}>{n0.format(s.liters)}</td>
+                      <td className={td}>{baht(s.baht)}</td>
+                      <td className={td}>{n2.format(t)}</td>
+                      <td className={clsx(td, "font-semibold")}>{fmt2(perTon(s.baht, t)) ?? NA}</td>
+                      <td className={td}>{fmt2(perTon(s.liters, t)) ?? NA}</td>
+                      <td className={td}>
+                        <Diff actual={perTon(s.baht, t)} plan={planAll.baht} />
+                      </td>
+                      <td className={clsx(td, "text-slate-500")}>{fmt2(perTon(all.baht, t)) ?? NA}</td>
+                    </tr>
+                  ))}
+                <tr className="bg-amber-50 font-bold">
+                  <td className={clsx(td, "!bg-amber-50")}>YTD {thaiYear}</td>
+                  <td className={td}>{n0.format(ytdCut.liters)}</td>
+                  <td className={td}>{baht(ytdCut.baht)}</td>
+                  <td className={td}>{n2.format(tonsYtd)}</td>
+                  <td className={td}>{fmt2(perTon(ytdCut.baht, tonsYtd)) ?? NA}</td>
+                  <td className={td}>{fmt2(perTon(ytdCut.liters, tonsYtd)) ?? NA}</td>
+                  <td className={td}>
+                    <Diff actual={perTon(ytdCut.baht, tonsYtd)} plan={planAll.baht} />
+                  </td>
+                  <td className={clsx(td, "font-normal text-slate-500")}>{fmt2(perTon(ytdAll.baht, tonsYtd)) ?? NA}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          {planAll.baht == null && <p className="mt-3 text-xs text-slate-500">ยังไม่ได้ตั้งแผน · กด &quot;ตั้งแผนน้ำมัน/ตัน&quot; ในตารางด้านบน</p>}
+        </Card>
+
+        {/* Average per occurrence */}
+        <Card
+          title={`ค่าน้ำมันเฉลี่ยต่อครั้ง (${scope === "ytd" ? `ปี ${thaiYear}` : "เดือนนี้"})`}
+          description="1 ครั้ง = 1 วันที่รถคันหนึ่งทำงานนั้น"
+          action={
+            <div className="flex gap-1.5 text-sm">
+              <Chip on={scope === "month"} href={href({ scope: "month" })}>
+                เดือนนี้
+              </Chip>
+              <Chip on={scope === "ytd"} href={href({ scope: "ytd" })}>
+                ทั้งปี
+              </Chip>
+            </div>
+          }
+        >
+          <div className="-mx-5 overflow-x-auto">
+            <table className="w-full min-w-[460px] text-sm">
+              <thead>
+                <tr>
+                  <th className={th}>งาน</th>
+                  <th className={th}>จำนวนครั้ง</th>
+                  <th className={th}>ลิตร/ครั้ง</th>
+                  <th className={th}>บาท/ครั้ง</th>
+                  <th className={th}>ตัน/ครั้ง</th>
+                </tr>
+              </thead>
+              <tbody>
+                {occ.map((o) => (
+                  <tr key={o.purpose}>
+                    <td className={td}>
+                      <PurposeTag purpose={o.purpose} />
+                    </td>
+                    <td className={td}>{o.count}</td>
+                    <td className={td}>{n0.format(o.liters)}</td>
+                    <td className={td}>{baht(o.baht)}</td>
+                    <td className={td}>{o.tonsPer == null ? "–" : n2.format(o.tonsPer)}</td>
+                  </tr>
+                ))}
+                {occ.length === 0 && (
+                  <tr>
+                    <td className={td} colSpan={5}>
+                      <span className="text-slate-400">ยังไม่มีข้อมูล</span>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function Chip({ on, href, children }: { on: boolean; href: string; children: React.ReactNode }) {
+  return (
+    <Link
+      href={href}
+      scroll={false}
+      aria-current={on ? "true" : undefined}
+      className={clsx(
+        "rounded-full px-3 py-1 ring-1 ring-inset",
+        on ? "bg-emerald-700 text-white ring-emerald-700" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50",
+      )}
+    >
+      {children}
+    </Link>
+  );
+}
+
+function Kpi({
+  label,
+  value,
+  sub,
+  highlight,
+  tone,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  highlight?: boolean;
+  tone?: "good" | "bad";
+}) {
+  return (
+    <div className={clsx("rounded-2xl border p-4 shadow-sm", highlight ? "border-emerald-800 bg-emerald-800 text-white" : "border-slate-200 bg-white")}>
+      <p className={clsx("text-xs", highlight ? "text-emerald-100" : "text-slate-500")}>{label}</p>
+      <p
+        className={clsx(
+          "mt-1 text-xl font-bold tabular-nums",
+          tone === "good" && "text-emerald-700",
+          tone === "bad" && "text-rose-600",
+        )}
+      >
+        {value}
+      </p>
+      {sub && <p className={clsx("mt-0.5 text-xs", highlight ? "text-emerald-100" : "text-slate-500")}>{sub}</p>}
+    </div>
+  );
+}
+
+function FooterRow({
+  label,
+  className,
+  weeks,
+  all,
+  value,
+}: {
+  label: string;
+  className?: string;
+  weeks: Period[];
+  all: { from: string; to: string };
+  value: (p: { from: string; to: string }) => React.ReactNode;
+}) {
+  return (
+    <tr className={className}>
+      <td className={clsx(td, "!bg-inherit")}>{label}</td>
+      {weeks.map((w) => (
+        <td key={w.key} className={td}>
+          {value(w)}
+        </td>
+      ))}
+      <td className={td}>{value(all)}</td>
+    </tr>
+  );
+}

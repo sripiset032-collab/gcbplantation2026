@@ -10,7 +10,7 @@ import { uploadEvidence } from "@/lib/storage";
 import type { ExpenseFormOptions } from "@/lib/expenses";
 import { formatThaiShortDate } from "@/lib/format";
 import { computeShares, mainPlotOf, type SplitMode } from "@/lib/expense-split";
-import { FUEL_TYPES, isFuelCategory, isTractor, round2, TRACTOR_PURPOSES } from "@/lib/fuel";
+import { defaultPurpose, FUEL_PURPOSES, FUEL_TYPES, isFuelCategory, isTractor, purposeOf, round2, vehicleTypeOf } from "@/lib/fuel";
 
 export const OVERHEAD = "__overhead";
 
@@ -39,8 +39,19 @@ export function ExpenseForm({
     Object.fromEntries((initial.fuel_allocation ?? []).map((a) => [a.machine, String(a.amount)])),
   );
   const [noteText, setNoteText] = useState<Record<string, string>>(() =>
-    Object.fromEntries((initial.fuel_allocation ?? []).filter((a) => a.note).map((a) => [a.machine, a.note ?? ""])),
+    Object.fromEntries(
+      (initial.fuel_allocation ?? [])
+        .filter((a) => a.note && a.note !== a.purpose && !(!a.purpose && /^(ทอยหญ้าขึ้นรถ(สิบล้อ)?|ขนส่งไปหาลูกค้า)$/.test(a.note)))
+        .map((a) => [a.machine, a.note ?? ""]),
+    ),
   );
+  // Step 30: ใช้น้ำมันทำกิจกรรมอะไร (old rows: guessed from the note)
+  const [purposeText, setPurposeText] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      (initial.fuel_allocation ?? []).map((a) => [a.machine, purposeOf(a, vehicleTypeOf(options.machineTypes ?? {}, a.machine))]),
+    ),
+  );
+  const purposeFor = (m: string) => purposeText[m] || defaultPurpose(vehicleTypeOf(options.machineTypes ?? {}, m)) || "";
   // Step 24: แบ่งบิลให้หลายแปลง ตาม % หรือ ตันโดยประมาณ
   const [splitMode, setSplitMode] = useState<SplitMode>(initial.plot_split?.mode ?? "percent");
   const [splitRows, setSplitRows] = useState<{ sub_plot_id: string; value: string }[]>(
@@ -154,10 +165,18 @@ export function ExpenseForm({
         return;
       }
     }
+    if (isFuel) {
+      const missing = machines.find((m) => parseMoney(allocText[m] ?? "") > 0 && !purposeFor(m));
+      if (missing) {
+        setError(`กรุณาเลือกว่าใช้น้ำมัน ${missing} ทำอะไร`);
+        return;
+      }
+    }
     const fuelAllocation = machines
       .map((m) => {
         const note = (noteText[m] ?? "").trim();
-        return { machine: m, amount: round2(parseMoney(allocText[m] ?? "")), ...(note ? { note } : {}) };
+        const purpose = purposeFor(m);
+        return { machine: m, amount: round2(parseMoney(allocText[m] ?? "")), ...(note ? { note } : {}), ...(purpose ? { purpose } : {}) };
       })
       .filter((a) => a.amount > 0);
     startTransition(async () => {
@@ -484,28 +503,30 @@ export function ExpenseForm({
                     />
                     {val > 0 && (
                       <div className="basis-full space-y-1.5 pb-1">
-                        {isTractor(m) && (
-                          <div className="flex flex-wrap gap-1.5" role="group" aria-label={`ใช้ ${m} ทำอะไร`}>
-                            {TRACTOR_PURPOSES.map((p) => (
+                        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`ใช้ ${m} ทำอะไร`}>
+                          <span className="text-xs text-slate-600">ใช้ทำอะไร:</span>
+                          {FUEL_PURPOSES.map((p) => {
+                            const on = purposeFor(m) === p.key;
+                            return (
                               <button
-                                key={p}
+                                key={p.key}
                                 type="button"
-                                aria-pressed={noteText[m] === p}
-                                onClick={() => setNoteText((n) => ({ ...n, [m]: n[m] === p ? "" : p }))}
-                                className={`rounded-full px-2.5 py-1 text-xs ring-1 ring-inset ${noteText[m] === p ? "bg-sky-700 text-white ring-sky-700" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50"}`}
+                                aria-pressed={on}
+                                onClick={() => setPurposeText((n) => ({ ...n, [m]: p.key }))}
+                                className={`rounded-full px-2.5 py-1 text-xs ring-1 ring-inset ${on ? "bg-sky-700 text-white ring-sky-700" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50"}`}
                               >
-                                {p}
+                                {p.label}
                               </button>
-                            ))}
-                          </div>
-                        )}
+                            );
+                          })}
+                        </div>
                         <input
                           aria-label={`หมายเหตุ ${m}`}
                           value={noteText[m] ?? ""}
                           maxLength={100}
                           onChange={(e) => setNoteText((n) => ({ ...n, [m]: e.target.value }))}
                           className={`${inputClass} py-1.5 text-xs`}
-                          placeholder={isTractor(m) ? "หมายเหตุ: ใช้แทรคเตอร์ทำอะไร (เลือกด้านบน หรือพิมพ์เอง)" : "หมายเหตุ (ไม่บังคับ) เช่น ใช้ทำอะไร"}
+                          placeholder={isTractor(m) ? "หมายเหตุ (ไม่บังคับ) เช่น แปลงไหน ขนไปลูกค้ารายไหน" : "หมายเหตุ (ไม่บังคับ)"}
                         />
                       </div>
                     )}

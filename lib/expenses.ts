@@ -2,7 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { activeCategoryNames, loadExpenseCategories } from "@/lib/expense-categories";
 import { todayInBangkok } from "@/lib/format";
 import { loadCutCosts, type CutCostMap } from "@/lib/cut-cost";
-import { cutterNames, loadFuelMachines, parseAllocation, type FuelAllocation } from "@/lib/fuel";
+import { cutterNames, loadFuelMachines, parseAllocation, vehicleTypeMap, type FuelAllocation, type VehicleType } from "@/lib/fuel";
 import type { Plant, Profile } from "@/lib/types";
 import { parsePlotSplit, type SplitMode } from "@/lib/expense-split";
 
@@ -45,6 +45,8 @@ export interface ExpenseFormOptions {
   fuelMachines: string[];
   /** Machines counted as the cutting truck (step 20) */
   cutters: string[];
+  /** machine → ประเภทรถ, used to pre-pick "ใช้ทำอะไร" (step 30) */
+  machineTypes: Record<string, VehicleType>;
   /** ค่าตัด บาท/ตัน by date (step 20) */
   cutCosts: CutCostMap;
 }
@@ -184,6 +186,7 @@ export async function loadExpenses(options: {
       categories: activeCategoryNames(categoryList.categories),
       fuelMachines: machineList.machines.filter((m) => m.active).map((m) => m.name),
       cutters: cutterNames(machineList),
+      machineTypes: vehicleTypeMap(machineList),
       cutCosts: cut.days,
     },
     filterSubPlots,
