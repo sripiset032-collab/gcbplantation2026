@@ -191,6 +191,13 @@ export function FuelView({
   });
   const ytdCut = sumUses(usesIn(ytd, cut));
   const ytdAll = sumUses(usesIn(ytd));
+  const repairIn = (p: { from: string; to: string }) => data.repairs.filter((r) => inPeriod(r.date, p)).reduce((a, r) => a + r.baht, 0);
+  const repairRows = months
+    .map((m) => ({ m, r: repairIn(m), f: sumUses(usesIn(m, cut)).baht, t: tonsIn(tons, m) }))
+    .filter((x) => x.r > 0 || x.t > 0 || x.f > 0);
+  const repairYtd = repairIn(ytd);
+  const repairMonth = repairIn(thisMonth);
+  const repairsMonth = data.repairs.filter((r) => inPeriod(r.date, thisMonth)).sort((a, b) => b.date.localeCompare(a.date));
   const occ = occurrences(uses, tons, scopePeriod, P);
 
   const noData = uses.length === 0;
@@ -259,7 +266,7 @@ export function FuelView({
       )}
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Kpi label="ซื้อน้ำมัน สัปดาห์นี้" value={baht(buyW.baht)} sub={`${liters(buyW.liters)} · ${weekLabel(thisWeek.from)}`} />
         <Kpi label="ใช้น้ำมัน สัปดาห์นี้" value={liters(useW.liters)} sub={`${baht(useW.baht)}${useW.litersPartial ? " · บางรายการไม่มีราคา/ลิตร" : ""}`} />
         <Kpi label="ตันที่ตัด สัปดาห์นี้" value={`${n2.format(tonsW)} ตัน`} sub={`ตัด ${deliveriesW} วัน`} />
@@ -273,6 +280,11 @@ export function FuelView({
           label="น้ำมันทั้งหมด ÷ ตัน"
           value={tonsW > 0 ? `฿${n2.format(useW.baht / tonsW)}/ตัน` : "ไม่มีตัด"}
           sub={tonsW > 0 ? `รวมให้น้ำ/ไถ · ${n2.format(useW.liters / tonsW)} ล./ตัน` : "รวมให้น้ำ/ไถ"}
+        />
+        <Kpi
+          label={`ค่าซ่อม ÷ ตัน (ปี ${thaiYear})`}
+          value={repairYtd > 0 && tonsYtd > 0 ? `฿${n2.format(repairYtd / tonsYtd)}/ตัน` : "–"}
+          sub={`เดือนนี้ ${repairMonth > 0 && tonsMonth > 0 ? `฿${n2.format(repairMonth / tonsMonth)}/ตัน` : "–"} · ดูตารางค่าซ่อมด้านล่าง`}
         />
       </div>
 
@@ -781,6 +793,66 @@ export function FuelView({
           </div>
         </Card>
       </div>
+
+      {/* step 30e: ค่าซ่อม ÷ ตัน */}
+      <Card
+        title={`ค่าซ่อม ÷ ตันที่ตัด (รายเดือน / ปี ${thaiYear})`}
+        description="ค่าใช้จ่ายหมวดที่มีคำว่า “ซ่อม” เช่น ค่าซ่อมเครื่องจักร · รายเดือน = ค่าซ่อมเดือนนั้น ÷ ตันเดือนนั้น · YTD = ค่าซ่อมทั้งปี ÷ ตันทั้งปี"
+      >
+        <div className="-mx-5 overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm">
+            <thead>
+              <tr>
+                <th className={th}>เดือน</th>
+                <th className={th}>ค่าซ่อม</th>
+                <th className={th}>ตันที่ตัด</th>
+                <th className={th}>ค่าซ่อม บาท/ตัน</th>
+                <th className={th}>น้ำมันงานตัด บาท/ตัน</th>
+                <th className={th}>รวม น้ำมัน+ซ่อม บาท/ตัน</th>
+              </tr>
+            </thead>
+            <tbody>
+              {repairRows.map(({ m, r, f, t }) => (
+                <tr key={m.key}>
+                  <td className={td}>
+                    {m.label}
+                    {m.to >= today && <span className="text-xs text-slate-400"> (ถึงวันนี้)</span>}
+                  </td>
+                  <td className={td}>{r > 0 ? baht(r) : <span className="text-slate-300">–</span>}</td>
+                  <td className={td}>{n2.format(t)}</td>
+                  <td className={clsx(td, "font-semibold")}>{r > 0 ? (fmt2(perTon(r, t)) ?? NA) : <span className="text-slate-300">–</span>}</td>
+                  <td className={td}>{f > 0 ? (fmt2(perTon(f, t)) ?? NA) : <span className="text-slate-300">–</span>}</td>
+                  <td className={td}>{r + f > 0 ? (fmt2(perTon(r + f, t)) ?? NA) : <span className="text-slate-300">–</span>}</td>
+                </tr>
+              ))}
+              <tr className="bg-amber-50 font-bold">
+                <td className={clsx(td, "!bg-amber-50")}>YTD {thaiYear}</td>
+                <td className={td}>{baht(repairYtd)}</td>
+                <td className={td}>{n2.format(tonsYtd)}</td>
+                <td className={td}>{repairYtd > 0 ? (fmt2(perTon(repairYtd, tonsYtd)) ?? NA) : "–"}</td>
+                <td className={td}>{fmt2(perTon(ytdCut.baht, tonsYtd)) ?? NA}</td>
+                <td className={td}>{fmt2(perTon(repairYtd + ytdCut.baht, tonsYtd)) ?? NA}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        {repairsMonth.length > 0 && (
+          <div className="mt-4">
+            <p className="mb-1 text-sm font-semibold text-slate-700">รายการซ่อมเดือนนี้</p>
+            <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm">
+              {repairsMonth.map((r) => (
+                <li key={r.id} className="flex items-center gap-3 px-3 py-1.5">
+                  <span className="w-20 shrink-0 text-slate-500">{dayLabel(r.date)}</span>
+                  <Link href={`/expenses?focus=${r.id}`} className="min-w-0 flex-1 truncate hover:underline">
+                    {r.description || r.category}
+                  </Link>
+                  <span className="tabular-nums">{baht(r.baht)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

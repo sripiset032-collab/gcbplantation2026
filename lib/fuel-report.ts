@@ -65,6 +65,8 @@ export interface FuelReportData {
   /** date → baht/liters bought into the gallon stock */
   stockIn: Record<string, { baht: number; liters: number }>;
   drawsReady: boolean;
+  /** step 30e: ค่าซ่อม (หมวดที่มีคำว่า ซ่อม) since the start of the year */
+  repairs: { id: string; date: string; baht: number; category: string; description: string }[];
   /** step 30c: active jobs (editable in settings) */
   purposes: FuelPurpose[];
   since: string;
@@ -104,7 +106,16 @@ export async function loadFuelReport(
     act = act.eq("plant_id", plantId);
   }
 
-  const [machineList, expRes, delRes, actRes, plotRes, planRes, st, purposeList] = await Promise.all([
+  let rep = supabase
+    .from("expenses")
+    .select("id, expense_date, amount, category, description")
+    .gte("expense_date", since)
+    .like("category", "%ซ่อม%")
+    .order("expense_date")
+    .limit(10000);
+  if (plantId) rep = rep.eq("plant_id", plantId);
+
+  const [machineList, expRes, delRes, actRes, plotRes, planRes, st, purposeList, repRes] = await Promise.all([
     loadFuelMachines(supabase),
     exp,
     del,
@@ -113,6 +124,7 @@ export async function loadFuelReport(
     supabase.from("fuel_plans").select("vehicle_type, purpose, baht_per_ton, liters_per_ton"),
     loadStock(supabase, plantId),
     loadFuelPurposes(supabase),
+    rep,
   ]);
   const purposes = purposeList.list;
   if (expRes.error) throw new Error(`โหลดค่าน้ำมันไม่สำเร็จ: ${expRes.error.message}`);
@@ -248,6 +260,13 @@ export async function loadFuelReport(
     stockIn,
     drawsReady: st.ready,
     purposes,
+    repairs: ((repRes.error ? [] : repRes.data) ?? []).map((r) => ({
+      id: r.id as string,
+      date: String(r.expense_date).slice(0, 10),
+      baht: Number(r.amount) || 0,
+      category: r.category as string,
+      description: (r.description as string) ?? "",
+    })),
     since,
   };
 }
