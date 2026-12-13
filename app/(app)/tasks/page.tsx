@@ -4,21 +4,46 @@ import { loadCropTasks } from "@/lib/crop-tasks";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { createClient } from "@/lib/supabase/server";
-import { TasksView } from "@/components/tasks/tasks-view";
+import { createAdminClient, serviceKeyStatus } from "@/lib/supabase/admin";
+import { TasksView, type AssignablePerson } from "@/components/tasks/tasks-view";
+import type { Role } from "@/lib/types";
 
 export const metadata: Metadata = { title: "ปฏิทินงานแปลง" };
+
+/** Owner/Admin only: everyone who can be assigned a task, with their login email when the service key is set. */
+async function loadPeople(supabase: Awaited<ReturnType<typeof createClient>>): Promise<AssignablePerson[]> {
+  const { data } = await supabase.from("profiles").select("id, full_name, role, assigned_plant_id");
+  const emails = new Map<string, string>();
+  if (serviceKeyStatus() === "ok") {
+    try {
+      const { data: u } = await createAdminClient().auth.admin.listUsers({ page: 1, perPage: 1000 });
+      for (const x of u?.users ?? []) emails.set(x.id, x.email ?? "");
+    } catch {
+      // email column just stays empty
+    }
+  }
+  return ((data ?? []) as { id: string; full_name: string; role: Role; assigned_plant_id: string | null }[])
+    .map((p) => ({ id: p.id, name: p.full_name || emails.get(p.id) || "ผู้ใช้", role: p.role, plantId: p.assigned_plant_id, email: emails.get(p.id) ?? "" }))
+    .sort((a, b) => a.name.localeCompare(b.name, "th"));
+}
 
 export default async function TasksPage({
   searchParams,
 }: {
-  searchParams: Promise<{ plant?: string | string[] }>;
+  searchParams: Promise<{ plant?: string | string[]; mine?: string }>;
 }) {
-  const [{ plant: plantParam }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  const [{ plant: plantParam, mine }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
   const selectedPlant = resolvePlant(plants, plantParam);
   const supabase = await createClient();
-  const data = await loadCropTasks(supabase, { today: todayInBangkok(), plantId: selectedPlant?.id ?? null });
-
   const { role, assigned_plant_id } = session.profile;
+  const canAssign = role === "owner" || role === "admin";
+  const [data, people, reportProbe] = await Promise.all([
+    loadCropTasks(supabase, { today: todayInBangkok(), plantId: selectedPlant?.id ?? null }),
+    canAssign ? loadPeople(supabase) : Promise.resolve([] as AssignablePerson[]),
+    supabase.from("crop_task_reports").select("id").limit(1),
+  ]);
+  const reportReady = data.ready && !reportProbe.error;
+
   const writablePlantIds =
     role === "staff" && assigned_plant_id ? [assigned_plant_id] : plants.map((p) => p.id);
 
@@ -29,6 +54,10 @@ export default async function TasksPage({
       role={role}
       userId={session.userId}
       writablePlantIds={writablePlantIds}
+      people={people}
+      initialMine={mine === "1"}
+      plants={plants.filter((p) => writablePlantIds.includes(p.id)).map((p) => ({ id: p.id, name: p.source || p.name }))}
+      reportReady={reportReady}
     />
   );
 }

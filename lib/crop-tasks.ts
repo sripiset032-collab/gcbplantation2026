@@ -112,6 +112,23 @@ export interface ScheduledTask {
   daysToDue: number;
   status: TaskStatus;
   log: TaskLog | null;
+  /** who this task was assigned to (step 32), null = not assigned */
+  assignment: TaskAssignment | null;
+}
+
+/** Step 32: a task (sub-plot × template × cycle) assigned to one user. */
+export interface TaskAssignment {
+  id: string;
+  subPlotId: string;
+  templateCode: string;
+  cycleStart: string;
+  assigneeId: string;
+  assigneeName: string;
+  assignedBy: string | null;
+  note: string;
+  assignedAt: string;
+  notifiedAt: string | null;
+  notifyError: string | null;
 }
 
 /** A sub-plot's cycle is followed until the last window closes (120 + 30 days). */
@@ -134,9 +151,12 @@ export function buildSchedule(
   subPlots: ScheduleSubPlot[],
   logs: TaskLog[],
   today: string,
+  assignments: TaskAssignment[] = [],
 ): ScheduledTask[] {
   const logIndex = new Map<string, TaskLog>();
   for (const l of logs) logIndex.set(`${l.subPlotId}|${l.templateCode}|${l.cycleStart}`, l);
+  const assignIndex = new Map<string, TaskAssignment>();
+  for (const a of assignments) assignIndex.set(`${a.subPlotId}|${a.templateCode}|${a.cycleStart}`, a);
   const cutTemplates = templates.filter((t) => t.repeatAfterCut);
   const lengths = { plant: cycleLength(templates), cut: cycleLength(cutTemplates) };
   const out: ScheduledTask[] = [];
@@ -174,6 +194,7 @@ export function buildSchedule(
         daysToDue: daysBetween(today, dueDate),
         status,
         log,
+        assignment: assignIndex.get(`${sp.id}|${t.code}|${start}`) ?? null,
       });
     }
   }
@@ -203,6 +224,8 @@ export interface CropTaskData {
   ready: boolean;
   /** false = step-17b SQL (cut cycles) not run yet */
   cutReady: boolean;
+  /** false = step-32 SQL (task assignments) not run yet */
+  assignReady: boolean;
   templates: TaskTemplate[];
   subPlots: ScheduleSubPlot[];
   tasks: ScheduledTask[];
@@ -262,8 +285,37 @@ export async function loadCropTasks(
   subPlots.sort((a, b) => a.source.localeCompare(b.source, "th") || a.name.localeCompare(b.name, "th", { numeric: true }));
 
   let logs: TaskLog[] = [];
+  let assignments: TaskAssignment[] = [];
+  let assignReady = false;
+  const starts = [...new Set(subPlots.map((s) => currentCycle(s)?.start).filter(Boolean))] as string[];
+  {
+    let aq = supabase.from("crop_task_assignments").select("*");
+    aq = starts.length ? aq.in("cycle_start", starts) : aq.limit(1);
+    if (opts.plantId) aq = aq.eq("plant_id", opts.plantId);
+    const { data, error } = await aq;
+    assignReady = !error;
+    const rows = starts.length && !error ? ((data ?? []) as Record<string, unknown>[]) : [];
+    const ids = [...new Set(rows.map((r) => String(r.assignee_id)))];
+    const names = new Map<string, string>();
+    if (ids.length) {
+      const { data: profs } = await supabase.from("profiles").select("id, full_name").in("id", ids);
+      for (const p of (profs ?? []) as { id: string; full_name: string }[]) names.set(p.id, p.full_name);
+    }
+    assignments = rows.map((r) => ({
+      id: String(r.id),
+      subPlotId: String(r.sub_plot_id),
+      templateCode: String(r.template_code),
+      cycleStart: String(r.cycle_start).slice(0, 10),
+      assigneeId: String(r.assignee_id),
+      assigneeName: names.get(String(r.assignee_id)) || "ผู้ใช้",
+      assignedBy: (r.assigned_by as string | null) ?? null,
+      note: String(r.note ?? ""),
+      assignedAt: String(r.assigned_at ?? ""),
+      notifiedAt: (r.notified_at as string | null) ?? null,
+      notifyError: (r.notify_error as string | null) ?? null,
+    }));
+  }
   if (ready) {
-    const starts = [...new Set(subPlots.map((s) => currentCycle(s)?.start).filter(Boolean))] as string[];
     if (starts.length) {
       let q = supabase.from("crop_task_logs").select("*").in("cycle_start", starts);
       if (opts.plantId) q = q.eq("plant_id", opts.plantId);
@@ -301,9 +353,10 @@ export async function loadCropTasks(
     today: opts.today,
     ready,
     cutReady: ready && Boolean(firstTpl && "repeat_after_cut" in firstTpl),
+    assignReady,
     templates,
     subPlots,
-    tasks: buildSchedule(templates, subPlots, logs, opts.today),
+    tasks: buildSchedule(templates, subPlots, logs, opts.today, assignments),
   };
 }
 

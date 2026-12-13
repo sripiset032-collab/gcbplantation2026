@@ -5,7 +5,10 @@ import { requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { todayInBangkok } from "@/lib/format";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
-import { addDays, currentCycle, type ScheduleSubPlot, type TaskKind } from "@/lib/crop-tasks";
+import { addDays, currentCycle, loadCropTasks, type ScheduledTask, type ScheduleSubPlot, type TaskKind } from "@/lib/crop-tasks";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { sendAssignEmail } from "@/lib/task-assign-email";
+import { appBaseUrl } from "@/lib/email";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 17 (step17-crop-tasks.sql) ใน Supabase";
@@ -276,4 +279,129 @@ export async function setRepeatAfterCut(code: string, on: boolean): Promise<Acti
   if (!data?.length) return { ok: false, error: NO_PERMISSION };
   refresh();
   return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Step 32: assign tasks to a user + email them
+// ---------------------------------------------------------------------------
+
+const NOT_READY_ASSIGN = "ยังไม่ได้รัน SQL ขั้นที่ 32 (step32-task-assign.sql) ใน Supabase";
+
+export interface AssignTasksInput {
+  template_code: string;
+  sub_plot_ids: string[];
+  /** "" = cancel the assignment */
+  assignee_id: string;
+  note: string;
+  notify: boolean;
+}
+
+export async function assignTasks(
+  input: AssignTasksInput,
+): Promise<ActionResult & { saved?: number; emailed?: string; emailError?: string }> {
+  const { profile, userId } = await requireSession();
+  if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือผู้ดูแลระบบเท่านั้นที่มอบหมายงานได้" };
+  const ids = [...new Set(input.sub_plot_ids)].filter(Boolean);
+  if (!ids.length) return { ok: false, error: "กรุณาเลือกแปลงย่อยอย่างน้อย 1 แปลง" };
+  if (ids.length > 500) return { ok: false, error: "เลือกได้ครั้งละไม่เกิน 500 แปลง" };
+
+  const supabase = await createClient();
+  // Same schedule the page shows, so cycle / due dates always match what the user saw.
+  const data = await loadCropTasks(supabase, { today: todayInBangkok() });
+  if (!data.assignReady) return { ok: false, error: NOT_READY_ASSIGN };
+  const wanted = new Set(ids);
+  const tasks = data.tasks.filter((t) => t.template.code === input.template_code && wanted.has(t.subPlot.id));
+  if (!tasks.length) return { ok: false, error: "ไม่พบงานนี้ในรอบปัจจุบันของแปลงที่เลือก" };
+
+  // Cancel
+  if (!input.assignee_id) {
+    const { error } = await supabase
+      .from("crop_task_assignments")
+      .delete()
+      .eq("template_code", input.template_code)
+      .in("sub_plot_id", tasks.map((t) => t.subPlot.id))
+      .in("cycle_start", [...new Set(tasks.map((t) => t.cycleStart))]);
+    if (error) return { ok: false, error: thaiDbError(error) };
+    refresh();
+    return { ok: true, saved: tasks.length };
+  }
+
+  const { data: assignee } = await supabase
+    .from("profiles")
+    .select("id, full_name")
+    .eq("id", input.assignee_id)
+    .maybeSingle<{ id: string; full_name: string }>();
+  if (!assignee) return { ok: false, error: "ไม่พบผู้ใช้ที่เลือก" };
+
+  const note = input.note.trim().slice(0, 500);
+  const rows = tasks.map((t) => ({
+    plant_id: t.subPlot.plantId,
+    sub_plot_id: t.subPlot.id,
+    template_code: t.template.code,
+    cycle_start: t.cycleStart,
+    assignee_id: assignee.id,
+    note,
+    assigned_by: userId,
+    assigned_at: new Date().toISOString(),
+    notified_at: null,
+    notify_error: null,
+  }));
+  const { error } = await supabase
+    .from("crop_task_assignments")
+    .upsert(rows, { onConflict: "sub_plot_id,template_code,cycle_start" });
+  if (error) return { ok: false, error: error.code === "42P01" || error.code === "PGRST205" ? NOT_READY_ASSIGN : thaiDbError(error) };
+
+  let emailed: string | undefined;
+  let emailError: string | undefined;
+  if (input.notify) {
+    const res = await emailAssignee(tasks, assignee, profile.full_name || "ผู้ดูแลระบบ", note);
+    if (res.ok) emailed = res.to;
+    else emailError = res.error;
+    const stamp = res.ok ? { notified_at: new Date().toISOString(), notify_error: null } : { notify_error: res.error.slice(0, 500) };
+    await supabase
+      .from("crop_task_assignments")
+      .update(stamp)
+      .eq("template_code", input.template_code)
+      .eq("assignee_id", assignee.id)
+      .in("sub_plot_id", tasks.map((t) => t.subPlot.id))
+      .in("cycle_start", [...new Set(tasks.map((t) => t.cycleStart))]);
+  }
+
+  refresh();
+  return { ok: true, saved: tasks.length, emailed, emailError };
+}
+
+async function emailAssignee(
+  tasks: ScheduledTask[],
+  assignee: { id: string; full_name: string },
+  assignerName: string,
+  note: string,
+): Promise<{ ok: true; to: string } | { ok: false; error: string }> {
+  let to = "";
+  try {
+    const { data } = await createAdminClient().auth.admin.getUserById(assignee.id);
+    to = data?.user?.email ?? "";
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "อ่านอีเมลผู้ใช้ไม่ได้" };
+  }
+  if (!to) return { ok: false, error: "ผู้ใช้นี้ไม่มีอีเมลในระบบ" };
+
+  // Earliest due date first; the email shows the tightest window across the chosen plots.
+  const sorted = [...tasks].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const first = sorted[0];
+  const base = await appBaseUrl();
+  const res = await sendAssignEmail({
+    to,
+    assigneeName: assignee.full_name || to,
+    assignerName,
+    taskName: first.template.name,
+    dayLabel: `วันที่ ${first.template.dayOffset} ${first.cycleKind === "cut" ? "หลังตัด" : "หลังปลูก"}`,
+    dueDate: first.dueDate,
+    windowStart: sorted.map((t) => t.windowStart).sort()[0],
+    windowEnd: sorted.map((t) => t.windowEnd).sort()[0],
+    plots: sorted.map((t) => ({ name: t.subPlot.name, source: t.subPlot.source, areaRai: t.subPlot.areaRai })),
+    note,
+    url: `${base}/tasks?mine=1`,
+  });
+  return res.ok ? { ok: true, to } : { ok: false, error: res.error };
 }

@@ -10,7 +10,7 @@ import type { ScheduledTask, TaskKind } from "@/lib/crop-tasks";
 import { formatThaiShortDate } from "@/lib/format";
 import { windowLabel } from "@/components/tasks/task-ui";
 
-const QUESTION: Partial<Record<TaskKind, { label: string; yes: string; no: string }>> = {
+export const QUESTION: Partial<Record<TaskKind, { label: string; yes: string; no: string }>> = {
   germination: { label: "อัตราการงอกผ่านหรือไม่", yes: "ผ่าน", no: "ไม่ผ่าน (ต้องปลูกซ่อม)" },
   replant: { label: "ได้ทำการปลูกซ่อมหรือไม่", yes: "ปลูกซ่อมแล้ว", no: "ไม่ได้ปลูกซ่อม" },
   weed: { label: "มีวัชพืชต้องกำจัดหรือไม่", yes: "มี ต้องกำจัด", no: "ไม่มี" },

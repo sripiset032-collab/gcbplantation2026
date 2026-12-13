@@ -3,12 +3,23 @@
 import { useMemo, useState } from "react";
 import clsx from "clsx";
 import { PlotLink } from "@/components/plots/plot-link";
-import { CalendarDays, CircleCheck, ListChecks, Repeat, Scissors, Search, Sprout } from "lucide-react";
+import Link from "next/link";
+import { CalendarDays, CircleCheck, ClipboardCheck, FileText, ListChecks, PlusCircle, Mail, MailWarning, Repeat, Scissors, Search, Sprout, UserPlus, UserRound } from "lucide-react";
 import { Button, inputClass } from "@/components/ui/form";
 import { Modal } from "@/components/ui/modal";
 import { KindIcon, TaskStatusBadge, windowLabel } from "@/components/tasks/task-ui";
 import { TaskRecordForm } from "@/components/tasks/task-record-form";
 import { PlantingDateForm } from "@/components/tasks/planting-date-form";
+import { TaskAssignForm, type AssignablePerson } from "@/components/tasks/task-assign-form";
+import dynamic from "next/dynamic";
+
+// Photo upload + map code loads only when someone opens the report form.
+const TaskReportForm = dynamic(() => import("@/components/tasks/task-report-form").then((m) => m.TaskReportForm), {
+  ssr: false,
+  loading: () => <p className="py-8 text-center text-sm text-slate-500">กำลังโหลดฟอร์ม…</p>,
+});
+
+export type { AssignablePerson };
 import { addDays, currentCycle, logSummary, type CropTaskData, type ScheduledTask } from "@/lib/crop-tasks";
 import { CutTaskSettings } from "@/components/tasks/cut-task-settings";
 import { daysBetween, formatThaiShortDate } from "@/lib/format";
@@ -41,12 +52,24 @@ export function TasksView({
   role,
   userId,
   writablePlantIds,
+  people = [],
+  initialMine = false,
+  plants = [],
+  reportReady = false,
 }: {
   data: CropTaskData;
   scopeName: string;
   role: Role;
   userId: string;
   writablePlantIds: string[];
+  /** owner/admin: users that tasks can be assigned to */
+  people?: AssignablePerson[];
+  /** ?mine=1 (link in the assignment email) */
+  initialMine?: boolean;
+  /** Plants the user can write (work outside the plan) */
+  plants?: { id: string; name: string }[];
+  /** step-33 SQL run */
+  reportReady?: boolean;
 }) {
   const { today, tasks, subPlots } = data;
   const [tab, setTab] = useState<Tab>("todo");
@@ -56,8 +79,25 @@ export function TasksView({
   const [planting, setPlanting] = useState<"plant" | "cut" | null>(null);
   const [timelineId, setTimelineId] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [reporting, setReporting] = useState<ScheduledTask[] | null>(null);
+  const [assigning, setAssigning] = useState<ScheduledTask[] | null>(null);
+  /** "" = everyone, "mine", "none" = not assigned, or a user id */
+  const [who, setWho] = useState(initialMine ? "mine" : "");
 
   const canManage = role === "owner" || role === "admin";
+  const canAssign = canManage && data.assignReady && people.length > 0;
+  const assignees = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const t of tasks) if (t.assignment) m.set(t.assignment.assigneeId, t.assignment.assigneeName);
+    return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1], "th"));
+  }, [tasks]);
+  const mineCount = useMemo(
+    () => tasks.filter((t) => t.assignment?.assigneeId === userId && t.status !== "done").length,
+    [tasks, userId],
+  );
+  const whoMatch = (t: ScheduledTask) =>
+    !who ||
+    (who === "mine" ? t.assignment?.assigneeId === userId : who === "none" ? !t.assignment : t.assignment?.assigneeId === who);
   const writable = useMemo(() => new Set(writablePlantIds), [writablePlantIds]);
   const weekEnd = addDays(today, 7);
   const sources = useMemo(() => [...new Set(subPlots.map((s) => s.source))], [subPlots]);
@@ -91,7 +131,7 @@ export function TasksView({
   };
   const q = query.trim().toLowerCase();
   const visible = tasks.filter(
-    (t) => inTab(t) && (!source || t.subPlot.source === source) && (!q || t.subPlot.name.toLowerCase().includes(q)),
+    (t) => inTab(t) && whoMatch(t) && (!source || t.subPlot.source === source) && (!q || t.subPlot.name.toLowerCase().includes(q)),
   );
 
   const groups: Group[] = (() => {
@@ -140,6 +180,17 @@ export function TasksView({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link
+            href={`/report/tasks?date=${today}`}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+          >
+            <FileText className="size-4" aria-hidden /> รายงานประจำวัน
+          </Link>
+          {reportReady && writablePlantIds.length > 0 && (
+            <Button type="button" variant="secondary" onClick={() => { setNotice(null); setReporting([]); }}>
+              <PlusCircle className="size-4" aria-hidden /> งานนอกแผน
+            </Button>
+          )}
           {data.cutReady && cuttable.length > 0 && (
             <Button type="button" variant="secondary" onClick={() => { setNotice(null); setPlanting("cut"); }}>
               <Scissors className="size-4" aria-hidden /> บันทึกการตัด
@@ -157,6 +208,22 @@ export function TasksView({
         <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           ยังไม่ได้รัน SQL ขั้นที่ 17 (step17-crop-tasks.sql) ใน Supabase จึงยังบันทึกงานไม่ได้ ตารางด้านล่างเป็นตัวอย่างจากแม่แบบ
         </p>
+      )}
+
+      {canManage && data.ready && !data.assignReady && (
+        <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800">
+          ยังไม่ได้รัน SQL ขั้นที่ 32 (step32-task-assign.sql) ใน Supabase จึงยังมอบหมายงาน + ส่งอีเมลแจ้งไม่ได้
+        </p>
+      )}
+
+      {mineCount > 0 && who !== "mine" && (
+        <button
+          type="button"
+          onClick={() => setWho("mine")}
+          className="flex w-full items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-left text-sm text-sky-900 hover:bg-sky-100"
+        >
+          <UserRound className="size-4 shrink-0" aria-hidden /> มีงานที่มอบหมายให้คุณ {mineCount} งาน (ยังไม่บันทึก) · กดเพื่อดูเฉพาะงานของฉัน
+        </button>
       )}
 
       {notice && (
@@ -212,7 +279,21 @@ export function TasksView({
                 </button>
               ))}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2 lg:flex-nowrap">
+              {(assignees.length > 0 || canAssign) && (
+                <select aria-label="ผู้รับผิดชอบ" className={clsx(inputClass, "min-w-0 flex-1 lg:w-auto lg:flex-none")} value={who} onChange={(e) => setWho(e.target.value)}>
+                  <option value="">ทุกผู้รับผิดชอบ</option>
+                  <option value="mine">งานของฉัน</option>
+                  <option value="none">ยังไม่มอบหมาย</option>
+                  {assignees
+                    .filter(([id]) => id !== userId)
+                    .map(([id, name]) => (
+                      <option key={id} value={id}>
+                        {name}
+                      </option>
+                    ))}
+                </select>
+              )}
               {sources.length > 1 && (
                 <select aria-label="Source" className={clsx(inputClass, "min-w-0 flex-1 lg:w-auto lg:flex-none")} value={source} onChange={(e) => setSource(e.target.value)}>
                   <option value="">ทุก Source</option>
@@ -265,7 +346,29 @@ export function TasksView({
                           )}
                         </p>
                       </div>
-                      {actionable && (
+                      {canAssign && g.worst.status !== "done" && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="shrink-0 px-3 py-2"
+                          title="มอบหมายงานนี้ให้ผู้รับผิดชอบ และส่งอีเมลแจ้ง"
+                          onClick={() => { setNotice(null); setAssigning(g.tasks.filter((x) => x.status !== "done")); }}
+                        >
+                          <UserPlus className="size-4" aria-hidden /> <span className="hidden sm:inline">มอบหมาย</span>
+                        </Button>
+                      )}
+                      {reportReady && g.tasks.some((x) => x.status !== "done" && canWriteTask(x)) && (
+                        <Button
+                          type="button"
+                          variant={g.tasks.some((x) => x.assignment) ? "primary" : "secondary"}
+                          className="shrink-0 px-3 py-2"
+                          title="รายงานผลเทียบแผน พร้อมรูปและพื้นที่บนแผนที่"
+                          onClick={() => { setNotice(null); setReporting(g.tasks.filter((x) => x.status !== "done" && canWriteTask(x))); }}
+                        >
+                          <ClipboardCheck className="size-4" aria-hidden /> <span className="hidden sm:inline">รายงานผล</span>
+                        </Button>
+                      )}
+                      {actionable && !(reportReady && g.worst.status !== "done" && g.tasks.some((x) => x.assignment)) && (
                         <Button
                           type="button"
                           variant={g.worst.status === "done" ? "secondary" : "primary"}
@@ -276,6 +379,7 @@ export function TasksView({
                         </Button>
                       )}
                     </div>
+                    <AssigneeLine tasks={g.tasks} userId={userId} />
                     <div className="mt-3 flex flex-wrap gap-1.5 sm:pl-[52px]">
                       {g.tasks.map((x) => {
                         const clickable = x.status === "done" ? canEditLog(x) : canWriteTask(x);
@@ -361,6 +465,7 @@ export function TasksView({
                             {x.log
                               ? `ทำ ${formatThaiShortDate(x.log.doneDate)} · ${logSummary(x.template.kind, x.log)}${x.log.note ? ` · ${x.log.note}` : ""}`
                               : `ครบกำหนด ${formatThaiShortDate(x.dueDate)}${x.windowStart !== x.windowEnd ? ` (ทำได้ ${windowLabel(x)})` : ""}`}
+                            {x.assignment && <span className="text-sky-700"> · ผู้รับผิดชอบ {x.assignment.assigneeName}</span>}
                           </p>
                         </div>
                         <TaskStatusBadge task={x} today={today} />
@@ -395,6 +500,47 @@ export function TasksView({
             canDelete={recording.length === 1 && canEditLog(recording[0])}
             onDone={(m) => {
               setRecording(null);
+              setNotice(m);
+            }}
+          />
+        )}
+      </Modal>
+
+      <Modal
+        open={reporting !== null}
+        onClose={() => setReporting(null)}
+        title={reporting?.[0] ? `รายงานผล: ${reporting[0].template.name}` : "รายงานงานนอกแผน"}
+        description={reporting?.length ? "เทียบกับแผน · วาดพื้นที่ที่ทำบนแผนที่ · แนบรูป · เพิ่มงานนอกแผนได้" : "งานที่ทำวันนี้ที่ไม่อยู่ในปฏิทินงาน"}
+        size="lg"
+      >
+        {reporting && (
+          <TaskReportForm
+            key={reporting.map((r) => r.key).join(",") || "extra"}
+            tasks={reporting}
+            today={today}
+            subPlots={subPlots.filter((s) => writable.has(s.plantId))}
+            plants={plants}
+            onDone={(m) => {
+              setReporting(null);
+              setNotice(m);
+            }}
+          />
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(assigning?.length)}
+        onClose={() => setAssigning(null)}
+        title={assigning?.[0] ? `มอบหมายงาน: ${assigning[0].template.name}` : ""}
+        description="เลือกผู้รับผิดชอบ ระบบจะส่งอีเมลแจ้งพร้อมรายละเอียดงานและแปลง"
+      >
+        {assigning?.length && (
+          <TaskAssignForm
+            key={assigning.map((r) => r.key).join(",")}
+            tasks={assigning}
+            people={people}
+            onDone={(m) => {
+              setAssigning(null);
               setNotice(m);
             }}
           />
@@ -472,5 +618,46 @@ function Stat({
       </p>
       {sub && <p className="mt-0.5 text-xs text-slate-500">{sub}</p>}
     </Tag>
+  );
+}
+
+/** "ผู้รับผิดชอบ: สมชาย (3 แปลง) ✉" under a task card. */
+function AssigneeLine({ tasks, userId }: { tasks: ScheduledTask[]; userId: string }) {
+  const by = new Map<string, { name: string; count: number; mailed: boolean; failed: boolean; note: string }>();
+  for (const t of tasks) {
+    const a = t.assignment;
+    if (!a) continue;
+    const g = by.get(a.assigneeId) ?? { name: a.assigneeName, count: 0, mailed: false, failed: false, note: a.note };
+    g.count++;
+    g.mailed ||= Boolean(a.notifiedAt);
+    g.failed ||= Boolean(a.notifyError) && !a.notifiedAt;
+    by.set(a.assigneeId, g);
+  }
+  if (!by.size) return null;
+  const unassigned = tasks.filter((t) => !t.assignment).length;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs sm:pl-[52px]">
+      <span className="text-slate-500">ผู้รับผิดชอบ:</span>
+      {[...by.entries()].map(([id, g]) => (
+        <span
+          key={id}
+          title={g.note || undefined}
+          className={clsx(
+            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium",
+            id === userId ? "bg-sky-600 text-white" : "bg-sky-50 text-sky-800 ring-1 ring-sky-200",
+          )}
+        >
+          <UserRound className="size-3" aria-hidden />
+          {id === userId ? "คุณ" : g.name}
+          {tasks.length > 1 && <span className="font-normal opacity-80">({g.count} แปลง)</span>}
+          {g.mailed ? (
+            <Mail className="size-3 opacity-80" aria-label="ส่งอีเมลแจ้งแล้ว" />
+          ) : g.failed ? (
+            <MailWarning className="size-3 text-rose-500" aria-label="ส่งอีเมลไม่สำเร็จ" />
+          ) : null}
+        </span>
+      ))}
+      {unassigned > 0 && <span className="text-slate-400">ยังไม่มอบหมาย {unassigned} แปลง</span>}
+    </div>
   );
 }
