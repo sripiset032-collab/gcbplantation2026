@@ -5,6 +5,7 @@ import { canSeeProfit, requireSession } from "@/lib/auth";
 import { loadDashboard } from "@/lib/dashboard";
 import { loadTrends } from "@/lib/dashboard-trends";
 import { buildFollowUps } from "@/lib/follow-ups";
+import { loadCropTasks } from "@/lib/crop-tasks";
 import { formatThaiDate, todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { loadMonthCompare } from "@/lib/sales-targets";
@@ -51,11 +52,15 @@ export default async function DashboardPage({
   const today = todayInBangkok();
   const plantId = selectedPlant?.id ?? null;
   const supabase = await createClient();
-  const [data, compare, trends] = await Promise.all([
+  const [data, compare, trends, crop] = await Promise.all([
     loadDashboard({ plants, selectedPlant, showProfit }),
     loadMonthCompare(supabase, today, plantId),
     loadTrends(supabase, today, plantId),
+    loadCropTasks(supabase, { today, plantId }).catch(() => null),
   ]);
+  // Step 34: crop-task calendar follow-ups (assigned work that is late and not reported)
+  const lateAssigned = (crop?.tasks ?? []).filter((t) => t.assignment && t.status === "overdue");
+  const carried = (crop?.tasks ?? []).filter((t) => t.report?.result === "moved" && t.status !== "done");
   const areaCards = selectedPlant ? data.plants.filter((p) => p.code === selectedPlant.code) : data.plants;
   const q = selectedPlant ? `?plant=${encodeURIComponent(selectedPlant.code)}` : "";
   const followUps = buildFollowUps({
@@ -67,6 +72,20 @@ export default async function DashboardPage({
     canPlan: session.profile.role !== "staff",
     q,
   });
+  if (lateAssigned.length)
+    followUps.unshift({
+      icon: "sprout",
+      text: `งานที่มอบหมายเลยกำหนดยังไม่รายงาน ${lateAssigned.length} งาน (${[...new Set(lateAssigned.map((t) => t.template.name))].slice(0, 2).join(", ")})`,
+      level: "urgent",
+      href: `/tasks${q}`,
+    });
+  if (carried.length)
+    followUps.unshift({
+      icon: "sprout",
+      text: `งานที่ยกไปจากรายงานผล ${carried.length} แปลง ยังไม่ได้ทำ`,
+      level: "important",
+      href: `/report/tasks?date=${carried.map((t) => t.report!.date).sort().reverse()[0]}`,
+    });
 
   return (
     <div className="space-y-5">

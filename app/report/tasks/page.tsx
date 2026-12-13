@@ -49,7 +49,17 @@ export default async function DailyTaskReportPage({
   const extra = r.reports.filter((x) => x.kind === "extra");
 
   // Section 1: one line per task × reporter (plots joined), extras on their own lines
-  const actualRows: { key: string; task: string; plots: string; who: string; time: string; workers: string; actual: string; note: string; extra: boolean }[] = [];
+  const actualRows: { key: string; task: string; plots: string; who: string; time: string; workers: string; actual: string; note: string; extra: boolean; cost: number | null }[] = [];
+  // Step 35: cost = bills linked to the report's activity (each group once) + fuel drawn for the plots that day
+  const costOf = (list: TaskReportRow[]): number | null => {
+    const groups = new Set(list.map((x) => x.activityGroupId).filter(Boolean) as string[]);
+    let sum = 0;
+    let any = false;
+    for (const g of groups) if (r.costs.groups[g]) { sum += r.costs.groups[g].amount; any = true; }
+    for (const k of new Set(list.filter((x) => x.subPlotId).map((x) => `${x.subPlotId}|${x.reportDate}`)))
+      if (r.costs.draws[k]) { sum += r.costs.draws[k].baht; any = true; }
+    return any ? sum : null;
+  };
   const grouped = new Map<string, TaskReportRow[]>();
   for (const x of plan) {
     const k = `${x.templateCode}|${x.reporterId}`;
@@ -70,6 +80,7 @@ export default async function DailyTaskReportPage({
         : "ยังไม่ได้ทำ",
       note: [...new Set(list.map((x) => x.note).filter(Boolean))].join(" · ") || a.source,
       extra: false,
+      cost: costOf(list),
     });
   }
   for (const x of extra)
@@ -83,6 +94,7 @@ export default async function DailyTaskReportPage({
       actual: x.note || "ทำแล้ว",
       note: x.plotName ? x.source : "",
       extra: true,
+      cost: costOf([x]),
     });
 
   const mapPlots: ReportMapPlot[] = plan
@@ -114,6 +126,11 @@ export default async function DailyTaskReportPage({
       cls: "bg-amber-50 border-amber-200 text-amber-800",
     },
     { big: `${st.extra} งานนอกแผน`, small: extra.slice(0, 2).map((x) => x.taskName).join(" · ") || "-", cls: "bg-violet-50 border-violet-200 text-violet-800" },
+    {
+      big: r.costs.total ? `฿${Math.round(r.costs.total).toLocaleString("th-TH")}` : "N/A",
+      small: r.costs.total ? "ต้นทุน (บิลที่ผูก + น้ำมันเบิก)" : "ยังไม่มีบิลผูกกับงานวันนี้",
+      cls: "bg-slate-50 border-slate-200 text-slate-800",
+    },
   ];
 
   return (
@@ -150,7 +167,7 @@ export default async function DailyTaskReportPage({
           </p>
         )}
 
-        <section className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4 print:grid-cols-4">
+        <section className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5 print:grid-cols-5">
           {kpis.map((k) => (
             <div key={k.big} className={`rounded-lg border px-3 py-2 ${k.cls}`}>
               <p className="text-lg font-bold">{k.big}</p>
@@ -166,7 +183,7 @@ export default async function DailyTaskReportPage({
         {actualRows.length === 0 ? (
           <p className="py-3 text-slate-500">ยังไม่มีรายงานผลของวันนี้</p>
         ) : (
-          <Table head={["#", "งาน", "ผู้รายงาน", "ช่วงเวลา", "คน", "Actual", "หมายเหตุ"]}>
+          <Table head={["#", "งาน", "ผู้รายงาน", "ช่วงเวลา", "คน", "Actual", "ต้นทุน", "หมายเหตุ"]}>
             {actualRows.map((x, i) => (
               <tr key={x.key} className="rp-avoid">
                 <Td>{i + 1}</Td>
@@ -179,6 +196,7 @@ export default async function DailyTaskReportPage({
                 <Td>{x.time}</Td>
                 <Td>{x.workers}</Td>
                 <Td>{x.actual}</Td>
+                <Td className="whitespace-nowrap tabular-nums">{x.cost === null ? <span className="text-slate-400">N/A</span> : `฿${Math.round(x.cost).toLocaleString("th-TH")}`}</Td>
                 <Td>{x.note}</Td>
               </tr>
             ))}

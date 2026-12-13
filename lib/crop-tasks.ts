@@ -1,7 +1,21 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { daysBetween } from "@/lib/format";
 
-export type TaskKind = "water" | "germination" | "replant" | "weed" | "fertilizer" | "harvest_check";
+export type TaskKind =
+  | "water"
+  | "germination"
+  | "replant"
+  | "weed"
+  | "fertilizer"
+  | "harvest_check"
+  | "stump"
+  | "cut"
+  | "planting"
+  | "other";
+
+/** What a template counts its days from (step 34). new = the planned date of a new planting. */
+export type AppliesTo = "plant" | "cut" | "both" | "new";
+export type CycleKind = "plant" | "cut" | "new";
 
 export interface TaskTemplate {
   code: string;
@@ -14,6 +28,34 @@ export interface TaskTemplate {
   dependsOn: string | null;
   /** comes back after each harvest cut (counted from the cut date) */
   repeatAfterCut: boolean;
+  appliesTo: AppliesTo;
+  active: boolean;
+}
+
+export function templateFits(t: Pick<TaskTemplate, "appliesTo">, cycle: CycleKind): boolean {
+  if (cycle === "new") return t.appliesTo === "new";
+  if (cycle === "cut") return t.appliesTo === "cut" || t.appliesTo === "both";
+  return t.appliesTo === "plant" || t.appliesTo === "both";
+}
+
+/** "หลังปลูก" / "หลังตัด" / "จากแผนปลูก" */
+export function cycleWord(kind: CycleKind): string {
+  return kind === "cut" ? "หลังตัด" : kind === "new" ? "จากวันแผนปลูก" : "หลังปลูก";
+}
+
+/** The 6 plan types tid sends to people (step 34) + other. */
+export const PLAN_TYPES: { id: string; label: string; short: string; kinds: TaskKind[] }[] = [
+  { id: "water", label: "แผนการให้น้ำ", short: "ให้น้ำ", kinds: ["water"] },
+  { id: "stump", label: "แผนการเจียนตอ", short: "เจียนตอ", kinds: ["stump"] },
+  { id: "cut", label: "แผนการตัด", short: "ตัด", kinds: ["cut", "harvest_check"] },
+  { id: "fertilizer", label: "แผนการให้ปุ๋ย", short: "ให้ปุ๋ย", kinds: ["fertilizer"] },
+  { id: "replant", label: "แผนการปลูกซ่อม", short: "ปลูกซ่อม", kinds: ["germination", "replant"] },
+  { id: "planting", label: "ติดตามการปลูกใหม่", short: "ปลูกใหม่", kinds: ["planting"] },
+  { id: "other", label: "งานอื่นๆ", short: "อื่นๆ", kinds: ["weed", "other"] },
+];
+
+export function planTypeOf(kind: TaskKind): string {
+  return PLAN_TYPES.find((p) => p.kinds.includes(kind))?.id ?? "other";
 }
 
 /** Used when the step-17 SQL has not been run yet (page shows a setup notice). */
@@ -36,6 +78,7 @@ export const DEFAULT_TEMPLATES: TaskTemplate[] = [
   ["W11", "รดน้ำครั้งที่ 11", "water", 75, 2, 2],
   ["W12", "รดน้ำครั้งที่ 12", "water", 90, 2, 2],
   ["H1", "ตรวจความพร้อมก่อนเก็บเกี่ยว", "harvest_check", 120, 30, 30],
+  ["C1", "ตัดหญ้ารอบแรก", "cut", 120, 15, 15],
 ].map(([code, name, kind, dayOffset, daysBefore, daysAfter, dependsOn], i) => ({
   code: code as string,
   sortOrder: (i + 1) * 10,
@@ -46,6 +89,8 @@ export const DEFAULT_TEMPLATES: TaskTemplate[] = [
   daysAfter: daysAfter as number,
   dependsOn: (dependsOn as string | undefined) ?? null,
   repeatAfterCut: ["W3", "W4", "W5"].includes(code as string),
+  appliesTo: (["W3", "W4", "W5"].includes(code as string) ? "both" : "plant") as AppliesTo,
+  active: true,
 }));
 
 export const KIND_LABEL: Record<TaskKind, string> = {
@@ -55,6 +100,10 @@ export const KIND_LABEL: Record<TaskKind, string> = {
   weed: "วัชพืช",
   fertilizer: "ใส่ปุ๋ย",
   harvest_check: "ก่อนเก็บเกี่ยว",
+  stump: "เจียนตอ",
+  cut: "ตัด",
+  planting: "ปลูกใหม่",
+  other: "อื่นๆ",
 };
 
 export interface TaskLog {
@@ -87,11 +136,15 @@ export interface ScheduleSubPlot {
   plantingDate: string | null;
   /** latest harvest cut (only counts when after the planting date) */
   lastCutDate: string | null;
+  /** step 34: planting date is a guess (old plot, month only) */
+  plantingApprox?: boolean;
+  /** step 34: planned date of a new planting (plot not planted yet) */
+  planDate?: string | null;
 }
 
 /** The cycle the calendar follows now: from planting, or from the latest cut. */
-export function currentCycle(sp: ScheduleSubPlot): { start: string; kind: "plant" | "cut" } | null {
-  if (!sp.plantingDate) return null;
+export function currentCycle(sp: ScheduleSubPlot): { start: string; kind: CycleKind } | null {
+  if (!sp.plantingDate) return sp.planDate ? { start: sp.planDate, kind: "new" } : null;
   if (sp.lastCutDate && sp.lastCutDate > sp.plantingDate) return { start: sp.lastCutDate, kind: "cut" };
   return { start: sp.plantingDate, kind: "plant" };
 }
@@ -104,7 +157,7 @@ export interface ScheduledTask {
   template: TaskTemplate;
   subPlot: ScheduleSubPlot;
   cycleStart: string;
-  cycleKind: "plant" | "cut";
+  cycleKind: CycleKind;
   dueDate: string;
   windowStart: string;
   windowEnd: string;
@@ -114,6 +167,8 @@ export interface ScheduledTask {
   log: TaskLog | null;
   /** who this task was assigned to (step 32), null = not assigned */
   assignment: TaskAssignment | null;
+  /** step 33/34: latest report of this task (for links to the report, activity, map) */
+  report: { date: string; activityGroupId: string | null; result: string } | null;
 }
 
 /** Step 32: a task (sub-plot × template × cycle) assigned to one user. */
@@ -152,22 +207,32 @@ export function buildSchedule(
   logs: TaskLog[],
   today: string,
   assignments: TaskAssignment[] = [],
+  reports: { subPlotId: string; templateCode: string; cycleStart: string; date: string; activityGroupId: string | null; result: string }[] = [],
 ): ScheduledTask[] {
   const logIndex = new Map<string, TaskLog>();
   for (const l of logs) logIndex.set(`${l.subPlotId}|${l.templateCode}|${l.cycleStart}`, l);
   const assignIndex = new Map<string, TaskAssignment>();
   for (const a of assignments) assignIndex.set(`${a.subPlotId}|${a.templateCode}|${a.cycleStart}`, a);
-  const cutTemplates = templates.filter((t) => t.repeatAfterCut);
-  const lengths = { plant: cycleLength(templates), cut: cycleLength(cutTemplates) };
+  const reportIndex = new Map<string, (typeof reports)[number]>();
+  for (const r of [...reports].sort((a, b) => a.date.localeCompare(b.date))) reportIndex.set(`${r.subPlotId}|${r.templateCode}|${r.cycleStart}`, r);
+  const byCycle: Record<CycleKind, TaskTemplate[]> = {
+    plant: templates.filter((t) => templateFits(t, "plant")),
+    cut: templates.filter((t) => templateFits(t, "cut")),
+    new: templates.filter((t) => templateFits(t, "new")),
+  };
+  const lengths = { plant: cycleLength(byCycle.plant), cut: cycleLength(byCycle.cut), new: cycleLength(byCycle.new) };
   const out: ScheduledTask[] = [];
 
   for (const sp of subPlots) {
     const cycle = currentCycle(sp);
     if (!cycle) continue;
     const start = cycle.start;
-    if (daysBetween(start, today) > lengths[cycle.kind]) continue; // cycle finished
+    // Cycle finished: only an unfinished cut stays (overdue until the plot is cut).
+    // A planned new planting stays until it is planted.
+    const finished = cycle.kind !== "new" && daysBetween(start, today) > lengths[cycle.kind];
 
-    for (const t of cycle.kind === "cut" ? cutTemplates : templates) {
+    for (const t of byCycle[cycle.kind]) {
+      if (finished && t.kind !== "cut") continue;
       const log = logIndex.get(`${sp.id}|${t.code}|${start}`) ?? null;
       if (t.dependsOn && !log) {
         const parent = logIndex.get(`${sp.id}|${t.dependsOn}|${start}`);
@@ -195,6 +260,10 @@ export function buildSchedule(
         status,
         log,
         assignment: assignIndex.get(`${sp.id}|${t.code}|${start}`) ?? null,
+        report: (() => {
+          const r = reportIndex.get(`${sp.id}|${t.code}|${start}`);
+          return r ? { date: r.date, activityGroupId: r.activityGroupId, result: r.result } : null;
+        })(),
       });
     }
   }
@@ -216,6 +285,7 @@ interface TemplateRow {
   depends_on: string | null;
   active: boolean;
   repeat_after_cut?: boolean;
+  applies_to?: AppliesTo | null;
 }
 
 export interface CropTaskData {
@@ -227,6 +297,10 @@ export interface CropTaskData {
   /** false = step-32 SQL (task assignments) not run yet */
   assignReady: boolean;
   templates: TaskTemplate[];
+  /** every template incl. inactive (owner settings) */
+  allTemplates: TaskTemplate[];
+  /** false = step-34 SQL not run yet */
+  planTypesReady: boolean;
   subPlots: ScheduleSubPlot[];
   tasks: ScheduledTask[];
 }
@@ -247,9 +321,8 @@ export async function loadCropTasks(
     supabase.from("plants").select("*"),
   ]);
   const ready = !tplRes.error;
-  const templates: TaskTemplate[] = ready
+  const allTemplates: TaskTemplate[] = ready
     ? ((tplRes.data ?? []) as TemplateRow[])
-        .filter((r) => r.active)
         .map((r) => ({
           code: r.code,
           sortOrder: Number(r.sort_order),
@@ -260,15 +333,27 @@ export async function loadCropTasks(
           daysAfter: Number(r.days_after),
           dependsOn: r.depends_on,
           repeatAfterCut: Boolean(r.repeat_after_cut),
+          appliesTo: r.applies_to ?? (r.repeat_after_cut ? "both" : "plant"),
+          active: Boolean(r.active),
         }))
     : DEFAULT_TEMPLATES;
+  const templates = allTemplates.filter((t) => t.active);
 
   if (spRes.error) throw new Error(`โหลดแปลงย่อยไม่สำเร็จ: ${spRes.error.message}`);
   const plantInfo = new Map<string, { name: string; source: string | null }>();
   for (const p of (plantRes.data ?? []) as { id: string; name: string; source?: string | null }[])
     plantInfo.set(p.id, { name: p.name, source: p.source ?? null });
 
-  type SpRow = { id: string; plant_id: string; name: string; area_rai: number; planting_date: string | null; last_cut_date?: string | null };
+  type SpRow = {
+    id: string;
+    plant_id: string;
+    name: string;
+    area_rai: number;
+    planting_date: string | null;
+    last_cut_date?: string | null;
+    planting_date_approx?: boolean | null;
+    planting_plan_date?: string | null;
+  };
   const subPlots: ScheduleSubPlot[] = ((spRes.data ?? []) as SpRow[]).map((r) => {
     const p = plantInfo.get(r.plant_id);
     return {
@@ -280,6 +365,8 @@ export async function loadCropTasks(
       areaRai: Number(r.area_rai) || 0,
       plantingDate: r.planting_date ? String(r.planting_date).slice(0, 10) : null,
       lastCutDate: r.last_cut_date ? String(r.last_cut_date).slice(0, 10) : null,
+      plantingApprox: Boolean(r.planting_date_approx),
+      planDate: r.planting_plan_date ? String(r.planting_plan_date).slice(0, 10) : null,
     };
   });
   subPlots.sort((a, b) => a.source.localeCompare(b.source, "th") || a.name.localeCompare(b.name, "th", { numeric: true }));
@@ -314,6 +401,21 @@ export async function loadCropTasks(
       notifiedAt: (r.notified_at as string | null) ?? null,
       notifyError: (r.notify_error as string | null) ?? null,
     }));
+  }
+  let reportRows: Parameters<typeof buildSchedule>[5] = [];
+  if (starts.length) {
+    let rq = supabase.from("crop_task_reports").select("sub_plot_id, template_code, cycle_start, report_date, activity_group_id, result").eq("kind", "plan").in("cycle_start", starts);
+    if (opts.plantId) rq = rq.eq("plant_id", opts.plantId);
+    const { data, error } = await rq;
+    if (!error)
+      reportRows = ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+        subPlotId: String(r.sub_plot_id),
+        templateCode: String(r.template_code),
+        cycleStart: String(r.cycle_start).slice(0, 10),
+        date: String(r.report_date).slice(0, 10),
+        activityGroupId: (r.activity_group_id as string | null) ?? null,
+        result: String(r.result),
+      }));
   }
   if (ready) {
     if (starts.length) {
@@ -354,9 +456,11 @@ export async function loadCropTasks(
     ready,
     cutReady: ready && Boolean(firstTpl && "repeat_after_cut" in firstTpl),
     assignReady,
+    planTypesReady: ready && Boolean(firstTpl && "applies_to" in firstTpl),
     templates,
+    allTemplates,
     subPlots,
-    tasks: buildSchedule(templates, subPlots, logs, opts.today, assignments),
+    tasks: buildSchedule(templates, subPlots, logs, opts.today, assignments, reportRows),
   };
 }
 
@@ -383,5 +487,13 @@ export function logSummary(kind: TaskKind, log: TaskLog): string {
       ].filter(Boolean);
       return parts.join(" · ") || "ตรวจแล้ว";
     }
+    case "stump":
+      return "เจียนตอแล้ว";
+    case "cut":
+      return "ตัดแล้ว";
+    case "planting":
+      return "ปลูกแล้ว";
+    default:
+      return "ทำแล้ว";
   }
 }

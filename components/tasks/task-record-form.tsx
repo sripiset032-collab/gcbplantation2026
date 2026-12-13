@@ -6,7 +6,7 @@ import clsx from "clsx";
 import { Trash2 } from "lucide-react";
 import { deleteTaskLog, recordTasks, type TaskRecordInput } from "@/app/(app)/tasks/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
-import type { ScheduledTask, TaskKind } from "@/lib/crop-tasks";
+import { cycleWord, type ScheduledTask, type TaskKind } from "@/lib/crop-tasks";
 import { formatThaiShortDate } from "@/lib/format";
 import { windowLabel } from "@/components/tasks/task-ui";
 
@@ -78,7 +78,7 @@ export function TaskRecordForm({
       const r = await recordTasks({ ...form, skip, template_code: first.template.code, sub_plot_ids: [...selected] });
       if (!r.ok) return setError(r.error);
       router.refresh();
-      onDone(`${skip ? "ข้าม" : "บันทึก"} "${first.template.name}" แล้ว ${r.saved ?? selected.size} แปลง`);
+      onDone(`${skip ? "ข้าม" : "บันทึก"} "${first.template.name}" แล้ว ${r.saved ?? selected.size} แปลง${r.note ? ` · ${r.note}` : ""}`);
     });
   }
 
@@ -101,7 +101,7 @@ export function TaskRecordForm({
   return (
     <form onSubmit={submit} className="space-y-5">
       <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
-        วันที่ {first.template.dayOffset} {first.cycleKind === "cut" ? "หลังตัด" : "หลังปลูก"} · ครบกำหนด {formatThaiShortDate(first.dueDate)} · ช่วงที่ทำได้{" "}
+        วันที่ {first.template.dayOffset} {cycleWord(first.cycleKind)} · ครบกำหนด {formatThaiShortDate(first.dueDate)} · ช่วงที่ทำได้{" "}
         {windowLabel(first)}
       </p>
 

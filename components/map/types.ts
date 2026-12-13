@@ -24,6 +24,8 @@ export interface WorkItem {
   taskName: string;
   stageIndex: number;
   circles: WorkCircle[];
+  /** step 34: drawn in a crop-task report (link to the daily report) */
+  report?: { date: string; reporter: string } | null;
 }
 
 export interface NdviSceneMeta {

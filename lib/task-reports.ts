@@ -2,8 +2,9 @@
  * Step 33: reports of work done against the crop-task plan (actual vs plan, photos, drawn areas)
  * and the daily "สรุปงาน Operation ประจำวัน เทียบแผน" report built from them.
  */
+import { loadDrawCosts, loadGroupCosts, type GroupCost } from "@/lib/task-costs";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { addDays, loadCropTasks, type ScheduledTask } from "@/lib/crop-tasks";
+import { addDays, cycleWord, loadCropTasks, type ScheduledTask } from "@/lib/crop-tasks";
 import type { PolygonGeometry } from "@/lib/geo";
 import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
 
@@ -52,6 +53,8 @@ export interface TaskReportRow {
   reporterId: string | null;
   reporterName: string;
   assigneeName: string | null;
+  /** step 35: activity this report created (bills are linked to it) */
+  activityGroupId: string | null;
 }
 
 export interface NextPlanRow {
@@ -73,6 +76,8 @@ export interface DailyReport {
   boundaries: Record<string, { name: string; boundary: PolygonGeometry | null }>;
   reporters: number;
   workers: number;
+  /** step 35: linked bills per activity group + fuel drawn per "subPlotId|date" */
+  costs: { groups: Record<string, GroupCost>; draws: Record<string, { liters: number; baht: number }>; total: number };
 }
 
 export function cleanPhotos(input: unknown): ReportPhoto[] {
@@ -142,6 +147,7 @@ export async function loadDailyReport(
       reporterId: (r.reported_by as string | null) ?? null,
       reporterName: r.reported_by ? names.get(String(r.reported_by)) ?? "" : "",
       assigneeName: assignOf(r.sub_plot_id, r.template_code),
+      activityGroupId: (r.activity_group_id as string | null) ?? null,
     };
   };
   const reports = raw.map(toRow);
@@ -173,9 +179,17 @@ export async function loadDailyReport(
   const perReporter = new Map<string, number>();
   for (const r of reports) if (r.workers !== null) perReporter.set(r.reporterId ?? "", Math.max(perReporter.get(r.reporterId ?? "") ?? 0, r.workers));
 
+  const [groupCosts, drawCosts] = await Promise.all([
+    loadGroupCosts(supabase, reports.map((x) => x.activityGroupId ?? "")),
+    loadDrawCosts(supabase, reports.filter((x) => x.subPlotId).map((x) => ({ subPlotId: x.subPlotId!, date: x.reportDate }))),
+  ]);
+  const costs = { groups: Object.fromEntries(groupCosts), draws: Object.fromEntries(drawCosts), total: 0 };
+  costs.total = [...groupCosts.values()].reduce((s, g) => s + g.amount, 0) + [...drawCosts.values()].reduce((s, d) => s + d.baht, 0);
+
   return {
     date: opts.date,
     next,
+    costs,
     ready,
     reports,
     unreported: [...unreportedMap.values()],
@@ -219,7 +233,7 @@ function buildNextPlan(tasks: ScheduledTask[], next: string, moved: TaskReportRo
       plots: g.plots,
       areaRai: g.area,
       assignee: g.assignees.size ? [...g.assignees].join(", ") : null,
-      detail: `วันที่ ${g.t.template.dayOffset} ${g.t.cycleKind === "cut" ? "หลังตัด" : "หลังปลูก"} · ครบกำหนด ${shortDate(g.t.dueDate)}${g.t.status === "overdue" ? " (เลยกำหนด)" : ""}`,
+      detail: `วันที่ ${g.t.template.dayOffset} ${cycleWord(g.t.cycleKind)} · ครบกำหนด ${shortDate(g.t.dueDate)}${g.t.status === "overdue" ? " (เลยกำหนด)" : ""}`,
     });
   }
   return out.slice(0, 40);

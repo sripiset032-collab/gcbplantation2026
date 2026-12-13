@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { requireSession } from "@/lib/auth";
 import { loadCropTasks } from "@/lib/crop-tasks";
+import { loadDrawCosts, loadGroupCosts } from "@/lib/task-costs";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { createClient } from "@/lib/supabase/server";
@@ -44,6 +45,20 @@ export default async function TasksPage({
   ]);
   const reportReady = data.ready && !reportProbe.error;
 
+  // Step 35: cost on task cards = bills linked to the reports' activities + fuel drawn on the report day
+  const reported = data.tasks.filter((t) => t.report);
+  const [groupCostMap, drawCostMap] = reportReady
+    ? await Promise.all([
+        loadGroupCosts(supabase, reported.map((t) => t.report!.activityGroupId ?? "")),
+        loadDrawCosts(supabase, reported.map((t) => ({ subPlotId: t.subPlot.id, date: t.report!.date }))),
+      ])
+    : [new Map(), new Map()];
+  const groupCosts: Record<string, number> = {};
+  for (const [k, v] of groupCostMap) groupCosts[k] = v.amount;
+  const drawCosts: Record<string, number> = {};
+  for (const [k, v] of drawCostMap) drawCosts[k] = v.baht;
+  const updatedAt = new Intl.DateTimeFormat("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }).format(new Date());
+
   const writablePlantIds =
     role === "staff" && assigned_plant_id ? [assigned_plant_id] : plants.map((p) => p.id);
 
@@ -58,6 +73,9 @@ export default async function TasksPage({
       initialMine={mine === "1"}
       plants={plants.filter((p) => writablePlantIds.includes(p.id)).map((p) => ({ id: p.id, name: p.source || p.name }))}
       reportReady={reportReady}
+      groupCosts={groupCosts}
+      drawCosts={drawCosts}
+      updatedAt={updatedAt}
     />
   );
 }

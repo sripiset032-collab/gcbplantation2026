@@ -515,7 +515,7 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
       </Section>
 
       {/* --- Task calendar --- */}
-      <Section id="tasks" icon={CalendarCheck} title="ปฏิทินงาน (รอบปัจจุบัน)" description={taskSummary(tasks)}>
+      <Section id="tasks" icon={CalendarCheck} title="ปฏิทินงาน & รายงานผล (รอบปัจจุบัน)" description={taskSummary(tasks)}>
         {!detail.tasksReady ? (
           <Empty>ยังไม่ได้เปิดใช้ปฏิทินงาน (รัน SQL ขั้นที่ 17)</Empty>
         ) : tasks.length ? (
@@ -537,7 +537,20 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
                     กำหนด {fmtDate(t.dueDate)}
                     {t.log && ` · ทำเมื่อ ${fmtDate(t.log.doneDate)} · ${logSummary(t.template.kind, t.log)}`}
                     {t.log?.creatorName && ` · ${t.log.creatorName}`}
+                    {t.assignment && <span className="text-sky-700"> · ผู้รับผิดชอบ {t.assignment.assigneeName}</span>}
                   </p>
+                  {t.report && (
+                    <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs">
+                      <Link href={`/report/tasks?date=${t.report.date}`} className="text-sky-700 underline">
+                        รายงานผล {fmtDate(t.report.date)} (PDF)
+                      </Link>
+                      {t.report.activityGroupId && (
+                        <Link href={`/activities?tab=list&edit=${t.report.activityGroupId}`} className="text-sky-700 underline">
+                          ดูในกิจกรรม
+                        </Link>
+                      )}
+                    </p>
+                  )}
                 </div>
                 <TaskChip status={t.status} days={t.daysToDue} />
               </li>

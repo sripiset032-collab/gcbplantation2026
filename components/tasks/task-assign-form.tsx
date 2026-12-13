@@ -7,7 +7,7 @@ import { Mail, UserX } from "lucide-react";
 import { assignTasks } from "@/app/(app)/tasks/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
 import { windowLabel } from "@/components/tasks/task-ui";
-import type { ScheduledTask } from "@/lib/crop-tasks";
+import { cycleWord, type ScheduledTask } from "@/lib/crop-tasks";
 import { formatThaiShortDate } from "@/lib/format";
 import type { Role } from "@/lib/types";
 
@@ -91,7 +91,7 @@ export function TaskAssignForm({
       className="space-y-5"
     >
       <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
-        วันที่ {first.template.dayOffset} {first.cycleKind === "cut" ? "หลังตัด" : "หลังปลูก"} · ครบกำหนด {formatThaiShortDate(first.dueDate)} · ช่วงที่ทำได้{" "}
+        วันที่ {first.template.dayOffset} {cycleWord(first.cycleKind)} · ครบกำหนด {formatThaiShortDate(first.dueDate)} · ช่วงที่ทำได้{" "}
         {windowLabel(first)}
       </p>
 

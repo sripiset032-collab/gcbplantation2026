@@ -73,12 +73,29 @@ export default async function MapPage({
     // Step 27: circles drawn with activities (column missing before its SQL → just empty)
     supabase
       .from("activities")
-      .select("id, sub_plot_id, task_name, stage_index, actual_date, plan_date, work_areas")
+      .select("id, group_id, sub_plot_id, task_name, stage_index, actual_date, plan_date, work_areas")
       .in("plant_id", plantIds)
       .not("work_areas", "is", null)
       .or(`actual_date.gte.${workSince},and(actual_date.is.null,plan_date.gte.${workSince})`)
       .limit(2000),
   ]);
+  // Step 34: circles that came from a crop-task report link back to that report
+  const groupIds = [...new Set((workRes.error ? [] : (workRes.data ?? [])).map((a) => a.group_id as string | null).filter(Boolean))] as string[];
+  const fromReport = new Map<string, { date: string; reporter: string }>();
+  if (groupIds.length) {
+    const { data: reps } = await supabase
+      .from("crop_task_reports")
+      .select("activity_group_id, report_date, reported_by")
+      .in("activity_group_id", groupIds.slice(0, 500));
+    const who = [...new Set((reps ?? []).map((r) => r.reported_by as string | null).filter(Boolean))] as string[];
+    const names = new Map<string, string>();
+    if (who.length) {
+      const { data: profs } = await supabase.from("profiles").select("id, full_name").in("id", who);
+      for (const p of profs ?? []) names.set(p.id as string, p.full_name as string);
+    }
+    for (const r of reps ?? [])
+      fromReport.set(r.activity_group_id as string, { date: String(r.report_date).slice(0, 10), reporter: names.get(r.reported_by as string) ?? "" });
+  }
   const workItems = (workRes.error ? [] : (workRes.data ?? [])).map((a) => ({
     id: a.id as string,
     subPlotId: a.sub_plot_id as string,
@@ -86,6 +103,7 @@ export default async function MapPage({
     taskName: a.task_name as string,
     stageIndex: Number(a.stage_index),
     circles: cleanCircles(a.work_areas),
+    report: (a.group_id && fromReport.get(a.group_id as string)) || null,
   }));
   const growthReady = !scenesRes.error && !surveysRes.error;
   const surveySummary: Record<string, { lastDate: string; rounds: number }> = {};

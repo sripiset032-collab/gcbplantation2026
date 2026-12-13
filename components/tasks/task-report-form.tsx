@@ -7,6 +7,7 @@ import clsx from "clsx";
 import { Camera, LoaderCircle, Plus, Trash2, X } from "lucide-react";
 import { submitTaskReport, type ReportExtraInput, type ReportPlotInput } from "@/app/(app)/tasks/report-actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
+import { ReportCostPicker } from "@/components/tasks/report-cost-picker";
 import { WorkAreaPicker } from "@/components/activities/work-area-picker";
 import { QUESTION } from "@/components/tasks/task-record-form";
 import { windowLabel } from "@/components/tasks/task-ui";
@@ -58,6 +59,7 @@ export function TaskReportForm({
     tasks.map((t) => ({ sub_plot_id: t.subPlot.id, result: "done", actual_rai: t.subPlot.areaRai || null, moved_to: null, work_areas: [], note: "", areaDrawn: null })),
   );
   const [extras, setExtras] = useState<(ReportExtraInput & { key: number })[]>(() => (tasks.length ? [] : [newExtra(0)]));
+  const [expenseIds, setExpenseIds] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
@@ -93,6 +95,7 @@ export function TaskReportForm({
         note,
         photos,
         extras: extras.map((x) => ({ ...x, key: undefined }) as unknown as ReportExtraInput),
+        expense_ids: expenseIds,
       });
       if (!r.ok) return setError(r.error);
       router.refresh();
@@ -263,6 +266,13 @@ export function TaskReportForm({
           <Field label="หมายเหตุ" htmlFor="rp-note">
             <textarea id="rp-note" rows={2} maxLength={500} className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
+          <ReportCostPicker
+            subPlots={tasks.map((t) => ({ id: t.subPlot.id, name: t.subPlot.name }))}
+            date={date}
+            value={expenseIds}
+            onChange={setExpenseIds}
+            disabledReason={kind === "cut" ? "งานตัด: ต้นทุนผูกกับใบส่งมอบ/กิจกรรมเก็บเกี่ยวอยู่แล้ว (ไม่ผูกซ้ำที่นี่)" : !needsCalendar ? "ผูกบิลได้เมื่อมีแปลงที่ทำแล้ว (ตามแผน / ทำบางส่วน)" : undefined}
+          />
         </>
       )}
 

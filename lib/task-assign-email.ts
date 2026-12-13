@@ -11,6 +11,8 @@ export interface AssignEmailInput {
   assigneeName: string;
   assignerName: string;
   taskName: string;
+  /** e.g. "แผนการให้น้ำ" (step 34) */
+  planLabel?: string;
   /** e.g. "วันที่ 5 หลังปลูก" */
   dayLabel: string;
   dueDate: string;
@@ -23,8 +25,8 @@ export interface AssignEmailInput {
 
 const rai = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 2 });
 
-export function assignEmailSubject(i: Pick<AssignEmailInput, "taskName" | "plots" | "windowEnd">): string {
-  return `มอบหมายงาน: ${i.taskName} · ${i.plots.length} แปลง · ทำให้เสร็จภายใน ${thaiDate(i.windowEnd)}`;
+export function assignEmailSubject(i: Pick<AssignEmailInput, "taskName" | "plots" | "windowEnd" | "planLabel">): string {
+  return `มอบหมาย${i.planLabel ?? "งาน"}: ${i.taskName} · ${i.plots.length} แปลง · ทำให้เสร็จภายใน ${thaiDate(i.windowEnd)}`;
 }
 
 /** HTML body of the "you were assigned a task" email (also used for the preview image). */
@@ -44,7 +46,7 @@ export function assignEmailHtml(i: AssignEmailInput): string {
 <p style="margin:0 0 6px;font-size:16px">เรียน คุณ${escapeHtml(i.assigneeName)}</p>
 <p style="margin:0 0 16px;font-size:14px;color:#475569">คุณ${escapeHtml(i.assignerName)} มอบหมายงานในปฏิทินงานแปลงให้คุณ รายละเอียดดังนี้</p>
 <div style="margin:0 0 18px;padding:14px 18px;border-radius:12px;background:#ecfdf5;border:1px solid #a7f3d0">
-<div style="font-size:20px;font-weight:700;color:#065f46">${escapeHtml(i.taskName)}</div>
+${i.planLabel ? `<div style="font-size:12px;color:#047857;font-weight:700">${escapeHtml(i.planLabel)}</div>` : ""}<div style="font-size:20px;font-weight:700;color:#065f46">${escapeHtml(i.taskName)}</div>
 <div style="font-size:13px;color:#047857;margin-top:2px">${escapeHtml(i.dayLabel)} · ${i.plots.length} แปลง · ${rai(area)} ไร่</div>
 </div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 16px">
@@ -56,8 +58,8 @@ ${i.note.trim() ? row("หมายเหตุจากผู้มอบหม
 <tr style="background:#f8fafc"><th style="padding:8px 10px;text-align:left;font-size:13px;color:#475569">แปลงย่อย</th><th style="padding:8px 10px;text-align:left;font-size:13px;color:#475569">Source</th><th style="padding:8px 10px;text-align:right;font-size:13px;color:#475569">ไร่</th></tr>
 ${plotRows}
 </table>
-<p style="margin:0 0 8px">${emailButton(i.url, "เปิดปฏิทินงาน (งานของฉัน)")}</p>
-<p style="margin:8px 0 0;font-size:13px;color:#64748b">ทำเสร็จแล้วกด “บันทึก” ที่งานนี้ในแอป ระบบจะแจ้งผลให้ผู้มอบหมายเห็นทันที</p>`;
+<p style="margin:0 0 8px">${emailButton(i.url, "เปิดงานของฉัน / รายงานผล")}</p>
+<p style="margin:8px 0 0;font-size:13px;color:#64748b">ทำเสร็จแล้วกด “รายงานผล” ที่งานนี้ในแอป ใส่ผลเทียบแผน วาดพื้นที่บนแผนที่ และแนบรูป ระบบจะส่งรายงานให้ผู้มอบหมายทางอีเมลทันที</p>`;
   return emailLayout(assignEmailSubject(i), body);
 }
 

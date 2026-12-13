@@ -525,7 +525,10 @@ export default function MapWorkspace({
       const plotName = plotById.get(w.subPlotId)?.name ?? "";
       for (const c of w.circles) {
         L.circle([c.lat, c.lng], { radius: c.r, color, weight: 2, fillColor: color, fillOpacity: 0.35, pane: "growth" })
-          .bindTooltip(`${w.date ? formatThaiShortDate(w.date) : ""} · ${w.taskName} · ${plotName}`, { direction: "top" })
+          .bindTooltip(
+            `${w.date ? formatThaiShortDate(w.date) : ""} · ${w.taskName} · ${plotName}${w.report ? ` · รายงานโดย ${w.report.reporter || "-"}` : ""}`,
+            { direction: "top" },
+          )
           .addTo(wl);
       }
     }
@@ -1276,6 +1279,11 @@ export default function MapWorkspace({
                           </span>
                           <span className="shrink-0 tabular-nums text-slate-600">≈ {formatRai(rai)} ไร่</span>
                         </button>
+                        {w.report && (
+                          <a href={`/report/tasks?date=${w.report.date}`} className="mb-1.5 ml-[18px] inline-block text-xs text-violet-700 underline">
+                            รายงานผลโดย {w.report.reporter || "-"} · ดูรายงาน/PDF
+                          </a>
+                        )}
                       </li>
                     );
                   })}

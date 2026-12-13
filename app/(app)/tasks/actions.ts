@@ -5,7 +5,7 @@ import { requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { todayInBangkok } from "@/lib/format";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
-import { addDays, currentCycle, loadCropTasks, type ScheduledTask, type ScheduleSubPlot, type TaskKind } from "@/lib/crop-tasks";
+import { addDays, currentCycle, cycleWord, loadCropTasks, PLAN_TYPES, planTypeOf, templateFits, type AppliesTo, type ScheduledTask, type ScheduleSubPlot, type TaskKind } from "@/lib/crop-tasks";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendAssignEmail } from "@/lib/task-assign-email";
 import { appBaseUrl } from "@/lib/email";
@@ -98,7 +98,7 @@ function refresh() {
 }
 
 /** Records one task for one or many sub-plots (same task, same answers). */
-export async function recordTasks(input: TaskRecordInput): Promise<ActionResult & { saved?: number }> {
+export async function recordTasks(input: TaskRecordInput): Promise<ActionResult & { saved?: number; note?: string }> {
   const { userId } = await requireSession();
   const ids = [...new Set(input.sub_plot_ids)].filter(Boolean);
   if (!ids.length) return { ok: false, error: "กรุณาเลือกแปลงย่อยอย่างน้อย 1 แปลง" };
@@ -109,7 +109,7 @@ export async function recordTasks(input: TaskRecordInput): Promise<ActionResult 
     .from("crop_task_templates")
     .select("*")
     .eq("code", input.template_code)
-    .maybeSingle<{ code: string; kind: TaskKind; repeat_after_cut?: boolean }>();
+    .maybeSingle<{ code: string; kind: TaskKind; repeat_after_cut?: boolean; applies_to?: AppliesTo | null }>();
   if (tplErr) return { ok: false, error: NOT_READY };
   const kind = tpl?.kind;
   if (!tpl || !kind) return { ok: false, error: "ไม่พบงานนี้ในแม่แบบ" };
@@ -120,13 +120,28 @@ export async function recordTasks(input: TaskRecordInput): Promise<ActionResult 
   // The cycle is the sub-plot's current planting date or latest cut (read from the database).
   const { data: subs, error: spErr } = await supabase.from("sub_plots").select("*").in("id", ids);
   if (spErr) return { ok: false, error: thaiDbError(spErr) };
-  const plots = ((subs ?? []) as { id: string; plant_id: string; planting_date: string | null; last_cut_date?: string | null }[]).map(
-    (s) => ({ ...s, cycle: currentCycle({ plantingDate: s.planting_date ? String(s.planting_date).slice(0, 10) : null, lastCutDate: s.last_cut_date ? String(s.last_cut_date).slice(0, 10) : null } as ScheduleSubPlot) }),
-  );
+  const plots = (
+    (subs ?? []) as { id: string; plant_id: string; planting_date: string | null; last_cut_date?: string | null; planting_plan_date?: string | null }[]
+  ).map((s) => ({
+    ...s,
+    cycle: currentCycle({
+      plantingDate: s.planting_date ? String(s.planting_date).slice(0, 10) : null,
+      lastCutDate: s.last_cut_date ? String(s.last_cut_date).slice(0, 10) : null,
+      planDate: s.planting_plan_date ? String(s.planting_plan_date).slice(0, 10) : null,
+    } as ScheduleSubPlot),
+  }));
   if (plots.some((s) => !s.cycle) || plots.length !== ids.length)
     return { ok: false, error: "บางแปลงยังไม่ได้ตั้งวันเพาะปลูก หรือถูกลบไปแล้ว" };
-  if (plots.some((s) => s.cycle!.kind === "cut") && !tpl.repeat_after_cut)
-    return { ok: false, error: `บางแปลงอยู่ในรอบหลังตัด ซึ่ง "${tpl.code}" ไม่ใช่งานที่วนหลังตัด` };
+  const appliesTo: AppliesTo = tpl.applies_to ?? (tpl.repeat_after_cut ? "both" : "plant");
+  const misfit = plots.find((s) => !templateFits({ appliesTo }, s.cycle!.kind));
+  if (misfit)
+    return {
+      ok: false,
+      error:
+        misfit.cycle!.kind === "cut"
+          ? `บางแปลงอยู่ในรอบหลังตัด ซึ่ง "${tpl.code}" ไม่ใช่งานที่วนหลังตัด`
+          : `งาน "${tpl.code}" ไม่ใช่งานของรอบนี้ของแปลงที่เลือก`,
+    };
 
   const starts = [...new Set(plots.map((s) => s.cycle!.start))];
   const { data: existing } = await supabase
@@ -143,7 +158,7 @@ export async function recordTasks(input: TaskRecordInput): Promise<ActionResult 
   const updateIds: string[] = [];
   for (const s of plots) {
     const start = s.cycle!.start;
-    if (input.done_date < start && kind !== "water")
+    if (input.done_date < start && kind !== "water" && kind !== "planting")
       return { ok: false, error: "วันที่ทำต้องไม่ก่อนวันเริ่มรอบ (วันเพาะปลูกหรือวันตัด)" };
     const found = existingBy.get(`${s.id}|${start}`);
     if (found) updateIds.push(found);
@@ -173,8 +188,39 @@ export async function recordTasks(input: TaskRecordInput): Promise<ActionResult 
       return { ok: false, error: "บางแปลงมีคนอื่นบันทึกไว้แล้ว ให้ผู้ดูแลระบบเป็นผู้แก้ไข" };
   }
 
+  // Step 34: a planting / cut that is recorded as done moves the plot's calendar on.
+  let note = "";
+  if (!input.skip && (kind === "planting" || kind === "cut")) note = await applyMilestone(kind, plots.map((p) => p.id), input.done_date);
+
   refresh();
-  return { ok: true, saved: plots.length };
+  revalidatePath("/plants");
+  return { ok: true, saved: plots.length, ...(note ? { note } : {}) };
+}
+
+/** planting done → planting date = that day (plan cleared); cut done → new cut cycle from that day. */
+async function applyMilestone(kind: "planting" | "cut", ids: string[], date: string): Promise<string> {
+  try {
+    const admin = createAdminClient();
+    if (kind === "planting") {
+      const { data } = await admin
+        .from("sub_plots")
+        .update({ planting_date: date, planting_plan_date: null, planting_date_approx: false, last_cut_date: null })
+        .in("id", ids)
+        .is("planting_date", null)
+        .select("id");
+      return data?.length ? `ตั้งวันเพาะปลูก ${data.length} แปลงให้แล้ว ปฏิทินรดน้ำเริ่มนับจากวันนี้` : "";
+    }
+    const { data } = await admin
+      .from("sub_plots")
+      .update({ last_cut_date: date })
+      .in("id", ids)
+      .lt("planting_date", date)
+      .or(`last_cut_date.is.null,last_cut_date.lt.${date}`)
+      .select("id");
+    return data?.length ? `เริ่มรอบตัดใหม่ ${data.length} แปลง (เจียนตอ/รดน้ำหลังตัดจะขึ้นต่อ)` : "";
+  } catch {
+    return "";
+  }
 }
 
 export async function deleteTaskLog(id: string): Promise<ActionResult> {
@@ -192,7 +238,8 @@ export async function setPlantingDate(
   subPlotIds: string[],
   date: string | null,
   skipPast = false,
-): Promise<ActionResult & { saved?: number; skipped?: number }> {
+  opts: { approx?: boolean; fillCuts?: boolean } = {},
+): Promise<ActionResult & { saved?: number; skipped?: number; cuts?: number }> {
   const { profile, userId } = await requireSession();
   if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือผู้ดูแลระบบเท่านั้นที่ตั้งวันเพาะปลูกได้" };
   const ids = [...new Set(subPlotIds)].filter(Boolean);
@@ -205,6 +252,8 @@ export async function setPlantingDate(
   if (!data?.length) return { ok: false, error: NO_PERMISSION };
   // A new planting starts over: forget the previous cut (column exists after step-17b SQL).
   await supabase.from("sub_plots").update({ last_cut_date: null }).in("id", ids).not("last_cut_date", "is", null);
+  // Step 34 columns (ignored before that SQL): approximate date for old plots, planned date no longer needed.
+  await supabase.from("sub_plots").update({ planting_date_approx: Boolean(date && opts.approx), planting_plan_date: null }).in("id", ids);
 
   // Planted long ago: mark tasks whose window already closed as "ข้าม" so they don't show as overdue.
   let skipped = 0;
@@ -244,11 +293,93 @@ export async function setPlantingDate(
     }
   }
 
+  // Old plots: the calendar follows the latest harvest already on record (deliveries / harvest activities).
+  let cuts = 0;
+  if (date && opts.fillCuts) {
+    const { data: n } = await supabase.rpc("fill_last_cut_from_history", { p_ids: ids });
+    cuts = Number(n) || 0;
+  }
+
   refresh();
   revalidatePath("/activities");
   revalidatePath("/plants");
   revalidatePath("/dashboard");
-  return { ok: true, saved: data.length, skipped };
+  return { ok: true, saved: data.length, skipped, cuts };
+}
+
+/** Owner/Admin: plan (or clear) a new planting for plots that are not planted yet. */
+export async function setPlantingPlan(subPlotIds: string[], date: string | null): Promise<ActionResult & { saved?: number }> {
+  const { profile } = await requireSession();
+  if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือผู้ดูแลระบบเท่านั้นที่ตั้งแผนปลูกได้" };
+  const ids = [...new Set(subPlotIds)].filter(Boolean);
+  if (!ids.length) return { ok: false, error: "กรุณาเลือกแปลงย่อยอย่างน้อย 1 แปลง" };
+  if (date !== null && !DATE_RE.test(date)) return { ok: false, error: "กรุณาเลือกวันแผนปลูก" };
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("sub_plots")
+    .update({ planting_plan_date: date })
+    .in("id", ids)
+    .is("planting_date", null)
+    .select("id");
+  if (error) return { ok: false, error: error.code === "42703" || error.code === "PGRST204" ? NOT_READY_34 : thaiDbError(error) };
+  if (!data?.length) return { ok: false, error: "แปลงที่เลือกมีวันเพาะปลูกแล้ว (แผนปลูกใช้กับแปลงที่ยังไม่ได้ปลูก)" };
+  refresh();
+  return { ok: true, saved: data.length };
+}
+
+const NOT_READY_34 = "ยังไม่ได้รัน SQL ขั้นที่ 34 (step34-plan-types.sql) ใน Supabase";
+
+export interface TemplateInput {
+  /** "" = new template */
+  code: string;
+  name: string;
+  kind: TaskKind;
+  applies_to: AppliesTo;
+  day_offset: number;
+  days_before: number;
+  days_after: number;
+  active: boolean;
+}
+
+const KINDS: TaskKind[] = ["water", "germination", "replant", "weed", "fertilizer", "harvest_check", "stump", "cut", "planting", "other"];
+
+/** Owner: add or edit a calendar task (name, plan type, counted from, day, window). */
+export async function saveTaskTemplate(input: TemplateInput): Promise<ActionResult> {
+  const { profile } = await requireSession();
+  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่แก้แผนงานได้" };
+  const name = input.name.trim();
+  if (!name) return { ok: false, error: "กรุณากรอกชื่องาน" };
+  if (!KINDS.includes(input.kind)) return { ok: false, error: "ประเภทงานไม่ถูกต้อง" };
+  if (!["plant", "cut", "both", "new"].includes(input.applies_to)) return { ok: false, error: "กรุณาเลือกว่านับจากอะไร" };
+  for (const n of [input.day_offset, input.days_before, input.days_after])
+    if (!Number.isInteger(n) || n < 0 || n > 3650) return { ok: false, error: "จำนวนวันต้องเป็นจำนวนเต็ม 0–3650" };
+
+  const row = {
+    name: name.slice(0, 120),
+    kind: input.kind,
+    applies_to: input.applies_to,
+    repeat_after_cut: input.applies_to === "cut" || input.applies_to === "both",
+    day_offset: input.day_offset,
+    days_before: input.days_before,
+    days_after: input.days_after,
+    active: input.active,
+  };
+  const supabase = await createClient();
+  if (input.code) {
+    const { data, error } = await supabase.from("crop_task_templates").update(row).eq("code", input.code).select("code");
+    if (error) return { ok: false, error: error.code === "42703" || error.code === "PGRST204" ? NOT_READY_34 : thaiDbError(error) };
+    if (!data?.length) return { ok: false, error: NO_PERMISSION };
+  } else {
+    const { data: all } = await supabase.from("crop_task_templates").select("code, sort_order");
+    const rows = (all ?? []) as { code: string; sort_order: number }[];
+    let n = rows.length + 1;
+    while (rows.some((r) => r.code === `U${n}`)) n++;
+    const sort = Math.max(0, ...rows.map((r) => Number(r.sort_order))) + 10;
+    const { error } = await supabase.from("crop_task_templates").insert({ ...row, code: `U${n}`, sort_order: sort });
+    if (error) return { ok: false, error: error.code === "23514" ? NOT_READY_34 : thaiDbError(error) };
+  }
+  refresh();
+  return { ok: true };
 }
 
 const NOT_READY_CUT = "ยังไม่ได้รัน SQL ขั้นที่ 17b (step17b-cut-cycle.sql) ใน Supabase";
@@ -275,6 +406,7 @@ export async function setRepeatAfterCut(code: string, on: boolean): Promise<Acti
   if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ตั้งค่างานที่วนหลังตัดได้" };
   const supabase = await createClient();
   const { data, error } = await supabase.from("crop_task_templates").update({ repeat_after_cut: on }).eq("code", code).select("code");
+  if (!error) await supabase.from("crop_task_templates").update({ applies_to: on ? "both" : "plant" }).eq("code", code).in("applies_to", ["both", "plant"]);
   if (error) return { ok: false, error: error.code === "42703" || error.code === "PGRST204" ? NOT_READY_CUT : thaiDbError(error) };
   if (!data?.length) return { ok: false, error: NO_PERMISSION };
   refresh();
@@ -395,7 +527,8 @@ async function emailAssignee(
     assigneeName: assignee.full_name || to,
     assignerName,
     taskName: first.template.name,
-    dayLabel: `วันที่ ${first.template.dayOffset} ${first.cycleKind === "cut" ? "หลังตัด" : "หลังปลูก"}`,
+    planLabel: PLAN_TYPES.find((p) => p.id === planTypeOf(first.template.kind))?.label,
+    dayLabel: `วันที่ ${first.template.dayOffset} ${cycleWord(first.cycleKind)}`,
     dueDate: first.dueDate,
     windowStart: sorted.map((t) => t.windowStart).sort()[0],
     windowEnd: sorted.map((t) => t.windowEnd).sort()[0],

@@ -11,6 +11,7 @@ import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
 import { cleanPhotos, type ReportPhoto, type ReportResult } from "@/lib/task-reports";
 import { appBaseUrl } from "@/lib/email";
 import { notifyTaskReport } from "@/lib/task-report-notify";
+import { loadCostOptions } from "@/lib/task-costs";
 import { recordTasks } from "@/app/(app)/tasks/actions";
 import { saveActivity, type ActivityPlotInput } from "@/app/(app)/activities/actions";
 
@@ -54,9 +55,24 @@ export interface TaskReportInput {
   note: string;
   photos: ReportPhoto[];
   extras: ReportExtraInput[];
+  /** step 35: bills from บันทึกค่าใช้จ่าย to link to the activity (no re-entry of money) */
+  expense_ids?: string[];
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Step 35: bills + fuel draws the report form offers for linking (loaded when the form opens). */
+export async function getReportCostOptions(input: { sub_plot_ids: string[]; date: string }) {
+  await requireSession();
+  if (!DATE_RE.test(input.date)) return { ok: false as const, error: "วันที่ไม่ถูกต้อง" };
+  const supabase = await createClient();
+  const ids = input.sub_plot_ids.slice(0, 200);
+  const { data: sps } = ids.length ? await supabase.from("sub_plots").select("id, plant_id").in("id", ids) : { data: [] };
+  const plantIds = [...new Set(((sps ?? []) as { plant_id: string }[]).map((s) => s.plant_id))];
+  const r = await loadCostOptions(supabase, { plantIds, subPlotIds: ids, date: input.date });
+  if (!r.ok) return { ok: false as const, error: "โหลดรายการค่าใช้จ่ายไม่สำเร็จ" };
+  return { ok: true as const, linksReady: r.linksReady, bills: r.bills, draws: r.draws };
+}
 
 export async function submitTaskReport(
   input: TaskReportInput,
@@ -109,6 +125,7 @@ export async function submitTaskReport(
     if (doneIds.length) {
       const r = await recordTasks({ ...base, sub_plot_ids: doneIds });
       if (!r.ok) return { ok: false, error: r.error };
+      if (r.note) warnings.push(r.note);
     }
     if (skipIds.length) {
       const r = await recordTasks({ ...base, sub_plot_ids: skipIds, skip: true });
@@ -116,8 +133,16 @@ export async function submitTaskReport(
     }
 
     // 2) activities (one per Plant) so the drawn circles show on the map's "งานที่ทำ" layer
-    const worked = input.plots.filter((p) => p.result === "done" || p.result === "partial");
+    // A cut becomes a harvest activity through its delivery (step 24b), so it is not added here twice.
+    const worked = tpl.kind === "cut" ? [] : input.plots.filter((p) => p.result === "done" || p.result === "partial");
     const groupByPlot = new Map<string, string>();
+    const billPlant = new Map<string, string>();
+    const wantBills = [...new Set((input.expense_ids ?? []).filter((x) => typeof x === "string"))].slice(0, 100);
+    if (wantBills.length) {
+      const { data: ex } = await supabase.from("expenses").select("id, plant_id").in("id", wantBills);
+      for (const e of (ex ?? []) as { id: string; plant_id: string }[]) billPlant.set(e.id, e.plant_id);
+    }
+    if (wantBills.length && !worked.length) warnings.push("ไม่ได้ผูกบิล เพราะงานนี้ไม่ได้สร้างกิจกรรม (งานตัดผูกบิลที่ใบส่งมอบ/หน้ากิจกรรม)");
     for (const plantId of [...new Set(worked.map((p) => byPlot.get(p.sub_plot_id)!.subPlot.plantId))]) {
       const mine = worked.filter((p) => byPlot.get(p.sub_plot_id)!.subPlot.plantId === plantId);
       const plots: ActivityPlotInput[] = mine.map((p) => {
@@ -138,13 +163,14 @@ export async function submitTaskReport(
         group_id: null,
         legacy_id: null,
         plant_id: plantId,
-        stage_index: tpl.kind === "replant" ? 1 : 2,
+        stage_index: tpl.kind === "replant" || tpl.kind === "planting" ? 1 : 2,
         task_name: tpl.name,
         plan_date: tasks.find((t) => t.subPlot.plantId === plantId)!.dueDate,
         actual_date: date,
         status: mine.some((p) => p.result === "partial") ? "กำลังดำเนินการ" : "เสร็จสิ้น",
         photo_url: photos[0]?.url ?? null,
         plots,
+        ...(wantBills.length ? { expense_ids: wantBills.filter((id) => billPlant.get(id) === plantId) } : {}),
         details: {
           responsible_name: "",
           contractor: "",

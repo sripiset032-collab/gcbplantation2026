@@ -1,19 +1,23 @@
 import clsx from "clsx";
-import { CircleCheck, Clock, Droplets, FlaskConical, Leaf, Ruler, Shovel, Sprout, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Axe, CircleCheck, Clock, Droplets, FlaskConical, Leaf, ListTodo, Ruler, Scissors, Shovel, Sprout, TreePine, TriangleAlert, type LucideIcon } from "lucide-react";
 import type { ScheduledTask, TaskKind } from "@/lib/crop-tasks";
 import { daysBetween, formatThaiShortDate } from "@/lib/format";
 
 export const KIND_STYLE: Record<TaskKind, { icon: LucideIcon; tile: string }> = {
   water: { icon: Droplets, tile: "bg-sky-100 text-sky-700" },
-  germination: { icon: Sprout, tile: "bg-emerald-100 text-emerald-700" },
-  replant: { icon: Shovel, tile: "bg-lime-100 text-lime-800" },
+  germination: { icon: Sprout, tile: "bg-teal-100 text-teal-700" },
+  replant: { icon: Shovel, tile: "bg-teal-100 text-teal-700" },
   weed: { icon: Leaf, tile: "bg-amber-100 text-amber-800" },
   fertilizer: { icon: FlaskConical, tile: "bg-violet-100 text-violet-700" },
   harvest_check: { icon: Ruler, tile: "bg-orange-100 text-orange-700" },
+  stump: { icon: Axe, tile: "bg-yellow-100 text-yellow-800" },
+  cut: { icon: Scissors, tile: "bg-orange-100 text-orange-700" },
+  planting: { icon: TreePine, tile: "bg-green-100 text-green-800" },
+  other: { icon: ListTodo, tile: "bg-slate-100 text-slate-700" },
 };
 
 export function KindIcon({ kind, className }: { kind: TaskKind; className?: string }) {
-  const { icon: Icon, tile } = KIND_STYLE[kind];
+  const { icon: Icon, tile } = KIND_STYLE[kind] ?? KIND_STYLE.other;
   return (
     <span className={clsx("grid size-10 shrink-0 place-items-center rounded-xl", tile, className)}>
       <Icon className="size-5" aria-hidden />

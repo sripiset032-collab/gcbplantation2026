@@ -83,6 +83,14 @@ export function ActivityList({
                     อัตโนมัติจากการส่งมอบ
                   </span>
                 )}
+                {a.details?.resultNote?.startsWith("รายงานจากปฏิทินงาน") && date && (
+                  <Link
+                    href={`/report/tasks?date=${date}`}
+                    className="rounded-md bg-violet-50 px-1.5 py-0.5 text-xs font-medium text-violet-800 ring-1 ring-violet-200 ring-inset hover:bg-violet-100"
+                  >
+                    จากรายงานผล · ดูรายงาน/PDF
+                  </Link>
+                )}
                 {dup && (
                   <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-900">
                     <Copy className="size-3" aria-hidden /> อาจบันทึกซ้ำ
