@@ -179,11 +179,9 @@ async function processCluster(plots: PlotShape[], date: string): Promise<Cluster
     PROCESS_PATHS,
     {
       input: {
-        bounds: {
-          bbox,
-          geometry: { type: "MultiPolygon", coordinates: plots.map((p) => p.boundary.coordinates) },
-          properties: { crs: CRS84 },
-        },
+        // Only the bbox is sent. Plot outlines are applied here (analyse) instead: Copernicus rejects
+        // a MultiPolygon whose plots overlap or whose outline crosses itself (COMMON_BAD_PAYLOAD).
+        bounds: { bbox, properties: { crs: CRS84 } },
         data: [
           {
             type: "sentinel-2-l2a",
@@ -215,7 +213,26 @@ export function analyse(
   const classIdx = new Int8Array(width * height).fill(-1);
   const ndviVal = new Float32Array(width * height).fill(NaN);
 
+  // Pixels whose centre lies inside any plot of this cluster; everything else stays transparent.
+  const inPlot = new Uint8Array(width * height);
+  for (const p of plots) {
+    const ring = openRing(p.boundary);
+    const lngs = ring.map((q) => q[0]);
+    const lats = ring.map((q) => q[1]);
+    const c0 = Math.max(0, Math.floor((Math.min(...lngs) - w) / dLng));
+    const c1 = Math.min(width - 1, Math.ceil((Math.max(...lngs) - w) / dLng));
+    const r0 = Math.max(0, Math.floor((n - Math.max(...lats)) / dLat));
+    const r1 = Math.min(height - 1, Math.ceil((n - Math.min(...lats)) / dLat));
+    for (let r = r0; r <= r1; r++) {
+      const lat = n - (r + 0.5) * dLat;
+      for (let c = c0; c <= c1; c++) {
+        if (!inPlot[r * width + c] && pointInRing([w + (c + 0.5) * dLng, lat] as LngLat, ring)) inPlot[r * width + c] = 1;
+      }
+    }
+  }
+
   for (let i = 0; i < width * height; i++) {
+    if (!inPlot[i]) continue;
     const v = data[i * channels];
     const alpha = channels === 2 || channels === 4 ? data[i * channels + channels - 1] : 255;
     if (alpha === 0) continue;

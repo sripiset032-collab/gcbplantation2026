@@ -89,6 +89,9 @@ export function parsePolygon(input: unknown): { ok: true; geom: PolygonGeometry 
   const open = openRing({ type: "Polygon", coordinates: [points] });
   if (open.length < 3) return { ok: false, error: "ต้องมีอย่างน้อย 3 จุดจึงจะเป็นแปลงได้" };
   if (open.length > 2000) return { ok: false, error: "จุดมากเกินไป (สูงสุด 2,000 จุด)" };
+  if (ringSelfIntersects(open)) {
+    return { ok: false, error: "เส้นขอบแปลงตัดกันเอง กรุณาลากจุดให้เรียงรอบแปลงตามลำดับ (ไม่ไขว้กัน)" };
+  }
   return { ok: true, geom: toPolygon(open) };
 }
 
@@ -172,4 +175,26 @@ export function parseLatLng(text: string): { lat: number; lng: number } | null {
   if (Math.abs(lat) > 90) [lat, lng] = [lng, lat];
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
   return { lat, lng };
+}
+
+/** True when two non-adjacent edges of the (open) ring cross, e.g. a bow-tie drawn out of order. */
+export function ringSelfIntersects(ring: LngLat[]): boolean {
+  const n = ring.length;
+  if (n < 4) return false;
+  const cross = (o: LngLat, a: LngLat, b: LngLat) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  for (let i = 0; i < n; i++) {
+    const a1 = ring[i];
+    const a2 = ring[(i + 1) % n];
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue; // adjacent through the closing edge
+      const b1 = ring[j];
+      const b2 = ring[(j + 1) % n];
+      const d1 = cross(b1, b2, a1);
+      const d2 = cross(b1, b2, a2);
+      const d3 = cross(a1, a2, b1);
+      const d4 = cross(a1, a2, b2);
+      if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+    }
+  }
+  return false;
 }
