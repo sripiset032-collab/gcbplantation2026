@@ -7,7 +7,7 @@ import { Mail, UserX } from "lucide-react";
 import { assignTasks } from "@/app/(app)/tasks/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
 import { windowLabel } from "@/components/tasks/task-ui";
-import { cycleWord, type ScheduledTask } from "@/lib/crop-tasks";
+import { cycleWord, type ScheduledTask, workArea } from "@/lib/crop-tasks";
 import { formatThaiShortDate } from "@/lib/format";
 import type { Role } from "@/lib/types";
 
@@ -51,7 +51,7 @@ export function TaskAssignForm({
     [people, plantIds],
   );
   const person = people.find((p) => p.id === assignee) ?? null;
-  const area = tasks.filter((t) => selected.has(t.subPlot.id)).reduce((s, t) => s + t.subPlot.areaRai, 0);
+  const area = tasks.filter((t) => selected.has(t.subPlot.id)).reduce((s, t) => s + workArea(t.subPlot), 0);
 
   function toggle(id: string) {
     setSelected((prev) => {
@@ -135,7 +135,7 @@ export function TaskAssignForm({
       ) : (
         <p className="text-sm text-slate-700">
           แปลง <span className="font-semibold">{first.subPlot.name}</span> · {first.subPlot.source} ·{" "}
-          {first.subPlot.areaRai.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่
+          {workArea(first.subPlot).toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่
         </p>
       )}
 

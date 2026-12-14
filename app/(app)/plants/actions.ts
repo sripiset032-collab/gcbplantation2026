@@ -30,6 +30,8 @@ export interface SubPlotInput {
   target_revenue: number;
   planting_date: string | null;
   harvest_status_note: string;
+  /** step 36: rai actually planted (null = whole area) · undefined = column not there yet (don't send) */
+  planted_rai?: number | null;
 }
 
 const blank = (v: string) => v.trim() || null;
@@ -124,7 +126,9 @@ export async function saveSubPlot(input: SubPlotInput): Promise<ActionResult> {
     target_revenue: input.target_revenue,
     planting_date: input.planting_date || null,
     harvest_status_note: blank(input.harvest_status_note),
+    ...(input.planted_rai !== undefined ? { planted_rai: input.planted_rai } : {}),
   };
+  if (input.planted_rai !== undefined && input.planted_rai !== null && !validNumber(input.planted_rai)) return { ok: false, error: "ไร่ที่ปลูกจริงต้องเป็น 0 หรือมากกว่า" };
 
   const supabase = await createClient();
   if (input.id) {

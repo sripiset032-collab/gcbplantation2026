@@ -248,7 +248,27 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
             </Info>
             {single && <Info label="พืช">{single.cropType || "–"}</Info>}
             {single && <Info label="วันปลูก">{fmtDate(single.plantingDate)}</Info>}
-            <Info label="ตัดล่าสุด">{fmtDate(lastCut)}</Info>
+            {single && single.plantedRai !== null && (
+              <Info label="ปลูกจริง">
+                {formatRai(Math.min(single.plantedRai, single.areaRai))} / {formatRai(single.areaRai)} ไร่ (
+                {single.areaRai ? Math.round((Math.min(single.plantedRai, single.areaRai) / single.areaRai) * 100) : 0}%)
+                {single.plantedRai < single.areaRai - 0.01 && (
+                  <span className="block text-xs font-medium text-amber-700">เหลือปลูกเพิ่ม {formatRai(single.areaRai - single.plantedRai)} ไร่</span>
+                )}
+              </Info>
+            )}
+            <Info label="ตัดล่าสุด">
+              {fmtDate(lastCut)}
+              {single && single.lastFullCut !== lastCut && (
+                <span className="block text-xs text-slate-500">ตัดครบทั้งพื้นที่ล่าสุด {single.lastFullCut ? fmtDate(single.lastFullCut) : "ยังไม่มี"}</span>
+              )}
+              {single?.cutProgress && (
+                <span className="block text-xs font-medium text-orange-700">
+                  รอบนี้ตัดแล้ว {formatRai(single.cutProgress.rai)}/{formatRai(single.cutProgress.target)} ไร่ · เหลือ{" "}
+                  {formatRai(Math.max(0, single.cutProgress.target - single.cutProgress.rai))} ไร่
+                </span>
+              )}
+            </Info>
             <Info label="งบประมาณ">{budget ? formatBaht(budget) : "–"}</Info>
             <Info label="เป้าผลผลิต">{targetTons ? `${fmtTons(targetTons)} ตัน` : "–"}</Info>
             {single?.note && <Info label="หมายเหตุ">{single.note}</Info>}

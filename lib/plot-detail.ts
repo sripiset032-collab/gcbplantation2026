@@ -23,6 +23,11 @@ export interface PlotInfo {
   targetRevenue: number;
   plantingDate: string | null;
   lastCutDate: string | null;
+  /** step 36: rai planted (null = whole area or SQL not run) */
+  plantedRai: number | null;
+  /** step 36: latest cut that completed the planted area, and the round in progress */
+  lastFullCut: string | null;
+  cutProgress: { rai: number; target: number; since: string } | null;
   note: string | null;
   boundary: PolygonGeometry | null;
   boundaryAreaRai: number | null;
@@ -231,6 +236,9 @@ export async function loadPlotDetail(
         targetRevenue: num(r.target_revenue),
         plantingDate: day(r.planting_date),
         lastCutDate: day(r.last_cut_date),
+        plantedRai: nullableNum(r.planted_rai),
+        lastFullCut: taskData?.subPlots.find((x) => x.id === String(r.id))?.lastCutDate ?? null,
+        cutProgress: taskData?.subPlots.find((x) => x.id === String(r.id))?.cutProgress ?? null,
         note: (r.harvest_status_note as string | null) ?? null,
         boundary: (r.boundary as PolygonGeometry | null | undefined) ?? null,
         boundaryAreaRai: nullableNum(r.boundary_area_rai),

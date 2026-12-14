@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import clsx from "clsx";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { addDays, PLAN_TYPES, planTypeOf, type ScheduledTask } from "@/lib/crop-tasks";
+import { addDays, PLAN_TYPES, planTypeOf, type ScheduledTask, workArea } from "@/lib/crop-tasks";
 import { formatThaiShortDate } from "@/lib/format";
 import { KindIcon, TaskStatusBadge } from "@/components/tasks/task-ui";
 
@@ -36,10 +36,17 @@ export function groupTasks(list: ScheduledTask[]): TaskGroup[] {
       tasks,
       first: tasks[0],
       worst,
-      area: tasks.reduce((s, t) => s + t.subPlot.areaRai, 0),
-      doneArea: tasks.filter((t) => t.status === "done" && !t.log?.skipped).reduce((s, t) => s + t.subPlot.areaRai, 0),
+      area: tasks.reduce((s, t) => s + workArea(t.subPlot), 0),
+      doneArea: tasks.reduce((s, t) => s + doneRaiOf(t), 0),
     };
   });
+}
+
+/** Rai done for a task: whole plot when recorded; a cut still in progress counts the rai cut so far (step 36). */
+export function doneRaiOf(t: ScheduledTask): number {
+  if (t.status === "done") return t.log?.skipped ? 0 : workArea(t.subPlot);
+  if (t.template.kind === "cut" && t.subPlot.cutProgress) return Math.min(workArea(t.subPlot), t.subPlot.cutProgress.rai);
+  return 0;
 }
 
 /** Category colours tid asked for: water blue, stump yellow, cut orange, fertilizer purple, replant teal, new planting green. */
@@ -342,8 +349,8 @@ export function WeeklyProgress({ tasks, today, costThisWeek }: { tasks: Schedule
   const pct = week.length ? Math.round((done / week.length) * 100) : null;
   const rows = PLAN_TYPES.map((p) => {
     const list = week.filter((t) => planTypeOf(t.template.kind) === p.id);
-    const area = list.reduce((s, t) => s + t.subPlot.areaRai, 0);
-    const doneArea = list.filter((t) => t.status === "done" && !t.log?.skipped).reduce((s, t) => s + t.subPlot.areaRai, 0);
+    const area = list.reduce((s, t) => s + workArea(t.subPlot), 0);
+    const doneArea = list.reduce((s, t) => s + doneRaiOf(t), 0);
     return { ...p, count: list.length, area, doneArea };
   }).filter((r) => r.count > 0);
   const late = week.filter((t) => t.status === "overdue").length;

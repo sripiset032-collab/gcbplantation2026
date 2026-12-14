@@ -1,6 +1,7 @@
 "use client";
 
 /* eslint-disable @next/next/no-img-element -- report photos come from Supabase Storage */
+import { workArea } from "@/lib/crop-tasks";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
@@ -56,7 +57,7 @@ export function TaskReportForm({
   const [note, setNote] = useState("");
   const [photos, setPhotos] = useState<ReportPhoto[]>([]);
   const [plots, setPlots] = useState<PlotState[]>(() =>
-    tasks.map((t) => ({ sub_plot_id: t.subPlot.id, result: "done", actual_rai: t.subPlot.areaRai || null, moved_to: null, work_areas: [], note: "", areaDrawn: null })),
+    tasks.map((t) => ({ sub_plot_id: t.subPlot.id, result: "done", actual_rai: (t.template.kind === "cut" && t.subPlot.cutProgress ? Math.max(0, workArea(t.subPlot) - t.subPlot.cutProgress.rai) : workArea(t.subPlot)) || null, moved_to: null, work_areas: [], note: "", areaDrawn: null })),
   );
   const [extras, setExtras] = useState<(ReportExtraInput & { key: number })[]>(() => (tasks.length ? [] : [newExtra(0)]));
   const [expenseIds, setExpenseIds] = useState<string[]>([]);
@@ -70,7 +71,7 @@ export function TaskReportForm({
   const setPlot = (id: string, patch: Partial<PlotState>) =>
     setPlots((ps) => ps.map((p) => (p.sub_plot_id === id ? { ...p, ...patch } : p)));
 
-  const planArea = tasks.reduce((s, t) => s + t.subPlot.areaRai, 0);
+  const planArea = tasks.reduce((s, t) => s + workArea(t.subPlot), 0);
   const actualArea = plots.reduce((s, p) => s + (p.result === "moved" || p.result === "skipped" ? 0 : p.actual_rai ?? 0), 0);
   const needsCalendar = plots.some((p) => p.result === "done" || p.result === "partial");
 
@@ -135,7 +136,7 @@ export function TaskReportForm({
         return (
           <fieldset key={p.sub_plot_id} className="space-y-2.5 rounded-xl border border-slate-200 p-3">
             <legend className="px-1 text-sm font-semibold text-slate-800">
-              {t.subPlot.name} <span className="font-normal text-slate-500">· แผน {rai(t.subPlot.areaRai)} ไร่</span>
+              {t.subPlot.name} <span className="font-normal text-slate-500">· แผน {rai(workArea(t.subPlot))} ไร่</span>
             </legend>
             <div className="grid grid-cols-4 gap-1.5">
               {RESULTS.map((r) => (

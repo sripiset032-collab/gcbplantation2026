@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { daysBetween } from "@/lib/format";
+import { cutRounds, type CutEvent } from "@/lib/cut-rounds";
 
 export type TaskKind =
   | "water"
@@ -140,6 +141,17 @@ export interface ScheduleSubPlot {
   plantingApprox?: boolean;
   /** step 34: planned date of a new planting (plot not planted yet) */
   planDate?: string | null;
+  /** step 36: rai actually planted (null = whole area) */
+  plantedRai?: number | null;
+  /** step 36: harvest round in progress (partial cuts since the last complete round) */
+  cutProgress?: { rai: number; target: number; since: string } | null;
+  /** step 36: sub_plots.last_cut_date as stored (latest cut of any size) */
+  lastCutAny?: string | null;
+}
+
+/** Rai the work is planned on: planted rai when set, else the plot area (step 36). */
+export function workArea(sp: Pick<ScheduleSubPlot, "areaRai" | "plantedRai">): number {
+  return sp.plantedRai !== null && sp.plantedRai !== undefined && sp.plantedRai > 0 ? Math.min(sp.plantedRai, sp.areaRai || sp.plantedRai) : sp.areaRai;
 }
 
 /** The cycle the calendar follows now: from planting, or from the latest cut. */
@@ -301,6 +313,8 @@ export interface CropTaskData {
   allTemplates: TaskTemplate[];
   /** false = step-34 SQL not run yet */
   planTypesReady: boolean;
+  /** false = step-36 SQL (sub_plots.planted_rai) not run yet */
+  plantedReady?: boolean;
   subPlots: ScheduleSubPlot[];
   tasks: ScheduledTask[];
 }
@@ -353,6 +367,7 @@ export async function loadCropTasks(
     last_cut_date?: string | null;
     planting_date_approx?: boolean | null;
     planting_plan_date?: string | null;
+    planted_rai?: number | string | null;
   };
   const subPlots: ScheduleSubPlot[] = ((spRes.data ?? []) as SpRow[]).map((r) => {
     const p = plantInfo.get(r.plant_id);
@@ -367,8 +382,11 @@ export async function loadCropTasks(
       lastCutDate: r.last_cut_date ? String(r.last_cut_date).slice(0, 10) : null,
       plantingApprox: Boolean(r.planting_date_approx),
       planDate: r.planting_plan_date ? String(r.planting_plan_date).slice(0, 10) : null,
+      plantedRai: r.planted_rai === null || r.planted_rai === undefined || r.planted_rai === "" ? null : Number(r.planted_rai),
+      lastCutAny: r.last_cut_date ? String(r.last_cut_date).slice(0, 10) : null,
     };
   });
+  await applyCutRounds(supabase, subPlots, tplRes.error ? DEFAULT_TEMPLATES : allTemplates);
   subPlots.sort((a, b) => a.source.localeCompare(b.source, "th") || a.name.localeCompare(b.name, "th", { numeric: true }));
 
   let logs: TaskLog[] = [];
@@ -457,6 +475,7 @@ export async function loadCropTasks(
     cutReady: ready && Boolean(firstTpl && "repeat_after_cut" in firstTpl),
     assignReady,
     planTypesReady: ready && Boolean(firstTpl && "applies_to" in firstTpl),
+    plantedReady: Boolean(spRes.data?.[0] && "planted_rai" in (spRes.data[0] as object)),
     templates,
     allTemplates,
     subPlots,
@@ -495,5 +514,50 @@ export function logSummary(kind: TaskKind, log: TaskLog): string {
       return "ปลูกแล้ว";
     default:
       return "ทำแล้ว";
+  }
+}
+
+/**
+ * Step 36: the calendar's "last cut" = the latest cut that completed the planted area.
+ * Cut rai comes from harvest activities (deliveries → stage 3, step 24b) and calendar cut reports.
+ * A last_cut_date set later than every recorded cut (the "บันทึกการตัด" button) still counts as a full cut.
+ */
+async function applyCutRounds(supabase: SupabaseClient, subPlots: ScheduleSubPlot[], templates: TaskTemplate[]): Promise<void> {
+  const planted = subPlots.filter((s) => s.plantingDate);
+  if (!planted.length) return;
+  const ids = planted.map((s) => s.id);
+  const cutCodes = templates.filter((t) => t.kind === "cut").map((t) => t.code);
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += 150) chunks.push(ids.slice(i, i + 150));
+  const events = new Map<string, CutEvent[]>();
+  const add = (id: string, e: CutEvent) => events.set(id, [...(events.get(id) ?? []), e]);
+  try {
+    const res = await Promise.all(
+      chunks.flatMap((c) => [
+        supabase.from("activities").select("sub_plot_id, actual_date, actual_rai").eq("stage_index", 3).in("sub_plot_id", c).not("actual_date", "is", null).limit(5000),
+        cutCodes.length
+          ? supabase.from("crop_task_reports").select("sub_plot_id, report_date, actual_rai, result").eq("kind", "plan").in("template_code", cutCodes).in("result", ["done", "partial"]).in("sub_plot_id", c)
+          : Promise.resolve({ data: [], error: null }),
+      ]),
+    );
+    if (res[0]?.error) return; // keep the stored last_cut_date
+    for (let i = 0; i < res.length; i += 2) {
+      for (const r of (res[i].data ?? []) as { sub_plot_id: string; actual_date: string; actual_rai: number | string | null }[])
+        add(r.sub_plot_id, { date: String(r.actual_date).slice(0, 10), rai: r.actual_rai === null ? null : Number(r.actual_rai) });
+      if (!res[i + 1].error)
+        for (const r of (res[i + 1].data ?? []) as { sub_plot_id: string; report_date: string; actual_rai: number | string | null; result: string }[])
+          add(r.sub_plot_id, { date: String(r.report_date).slice(0, 10), rai: r.actual_rai === null ? (r.result === "done" ? null : 0) : Number(r.actual_rai) });
+    }
+  } catch {
+    return;
+  }
+  for (const sp of planted) {
+    const list = (events.get(sp.id) ?? []).filter((e) => e.date > sp.plantingDate!);
+    if (!list.length) continue; // nothing recorded with rai: keep last_cut_date as before
+    const latest = list.reduce((m, e) => (e.date > m ? e.date : m), "");
+    if (sp.lastCutAny && sp.lastCutAny > latest) list.push({ date: sp.lastCutAny, rai: null });
+    const st = cutRounds(list, workArea(sp));
+    sp.lastCutDate = st.lastFull;
+    sp.cutProgress = st.currentRai > 0 && st.currentSince ? { rai: st.currentRai, target: st.target, since: st.currentSince } : null;
   }
 }

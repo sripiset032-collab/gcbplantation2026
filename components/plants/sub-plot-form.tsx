@@ -6,8 +6,9 @@ import { Button, Field, FormActions, FormError, inputClass } from "@/components/
 
 const CROP_SUGGESTIONS = ["หญ้าเนเปียร์ปากช่อง 1", "หญ้าเนเปียร์สุวรรณภูมิ", "หญ้าเนเปียร์", "ข้าวฟ่างยักษ์", "ซูเปอร์ข้าวฟ่าง"];
 
-type FormValues = Omit<SubPlotInput, "area_rai" | "budget" | "target_tons" | "target_revenue" | "planting_date"> & {
+type FormValues = Omit<SubPlotInput, "area_rai" | "budget" | "target_tons" | "target_revenue" | "planting_date" | "planted_rai"> & {
   area_rai: string;
+  planted_rai: string;
   budget: string;
   target_tons: string;
   target_revenue: string;
@@ -17,6 +18,7 @@ type FormValues = Omit<SubPlotInput, "area_rai" | "budget" | "target_tons" | "ta
 const toForm = (v: SubPlotInput): FormValues => ({
   ...v,
   area_rai: String(v.area_rai),
+  planted_rai: v.planted_rai === null || v.planted_rai === undefined ? "" : String(v.planted_rai),
   budget: String(v.budget),
   target_tons: String(v.target_tons),
   target_revenue: String(v.target_revenue),
@@ -48,13 +50,15 @@ export function SubPlotForm({
     setError(null);
     const num = (s: string) => (s.trim() === "" ? 0 : Number(s));
     startTransition(async () => {
+      const { planted_rai: plantedText, ...rest } = values;
       const result = await saveSubPlot({
-        ...values,
+        ...rest,
         area_rai: num(values.area_rai),
         budget: num(values.budget),
         target_tons: num(values.target_tons),
         target_revenue: num(values.target_revenue),
         planting_date: values.planting_date || null,
+        ...(initial.planted_rai !== undefined ? { planted_rai: plantedText.trim() === "" ? null : Number(plantedText) } : {}),
       });
       if (result.ok) onDone();
       else setError(result.error);
@@ -90,6 +94,11 @@ export function SubPlotForm({
         <Field label="พื้นที่ (ไร่)" htmlFor="sp-area">
           <input id="sp-area" type="number" inputMode="decimal" min={0} step="0.01" value={values.area_rai} onChange={set("area_rai")} className={inputClass} />
         </Field>
+        {initial.planted_rai !== undefined && (
+          <Field label="ปลูกจริง (ไร่)" htmlFor="sp-planted" hint="ว่าง = ปลูกเต็มพื้นที่ · ใช้เป็นเป้าการตัดให้ครบรอบ">
+            <input id="sp-planted" type="number" inputMode="decimal" min={0} step="0.01" value={values.planted_rai} onChange={set("planted_rai")} className={inputClass} placeholder="เต็มพื้นที่" />
+          </Field>
+        )}
         <Field label="งบประมาณ (บาท)" htmlFor="sp-budget">
           <input id="sp-budget" type="number" inputMode="decimal" min={0} step="0.01" value={values.budget} onChange={set("budget")} className={inputClass} />
         </Field>

@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { todayInBangkok } from "@/lib/format";
 import { thaiDbError, type ActionResult } from "@/lib/errors";
-import { loadCropTasks, type ScheduledTask } from "@/lib/crop-tasks";
+import { loadCropTasks, type ScheduledTask, workArea } from "@/lib/crop-tasks";
 import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
 import { cleanPhotos, type ReportPhoto, type ReportResult } from "@/lib/task-reports";
 import { appBaseUrl } from "@/lib/email";
@@ -126,6 +126,19 @@ export async function submitTaskReport(
       const r = await recordTasks({ ...base, sub_plot_ids: doneIds });
       if (!r.ok) return { ok: false, error: r.error };
       if (r.note) warnings.push(r.note);
+      // Step 36: planting reported with fewer rai than the plot = planted area (เหลือปลูกเพิ่ม)
+      if (tpl.kind === "planting") {
+        try {
+          const admin = createAdminClient();
+          for (const p of input.plots.filter((x) => doneIds.includes(x.sub_plot_id))) {
+            const area = byPlot.get(p.sub_plot_id)!.subPlot.areaRai;
+            const planted = p.actual_rai !== null && area && p.actual_rai < area - 0.01 ? round2(p.actual_rai) : null;
+            await admin.from("sub_plots").update({ planted_rai: planted }).eq("id", p.sub_plot_id);
+          }
+        } catch {
+          // column missing before step-36 SQL: the planting date is still set
+        }
+      }
     }
     if (skipIds.length) {
       const r = await recordTasks({ ...base, sub_plot_ids: skipIds, skip: true });
@@ -146,7 +159,7 @@ export async function submitTaskReport(
     for (const plantId of [...new Set(worked.map((p) => byPlot.get(p.sub_plot_id)!.subPlot.plantId))]) {
       const mine = worked.filter((p) => byPlot.get(p.sub_plot_id)!.subPlot.plantId === plantId);
       const plots: ActivityPlotInput[] = mine.map((p) => {
-        const area = byPlot.get(p.sub_plot_id)!.subPlot.areaRai;
+        const area = workArea(byPlot.get(p.sub_plot_id)!.subPlot);
         const actual = p.actual_rai ?? (p.result === "done" ? area : null);
         const circles = cleanCircles(p.work_areas);
         return {
@@ -208,8 +221,8 @@ export async function submitTaskReport(
         cycle_start: t.cycleStart,
         task_name: tpl.name,
         result: p.result,
-        plan_rai: t.subPlot.areaRai || null,
-        actual_rai: p.result === "moved" || p.result === "skipped" ? 0 : p.actual_rai ?? (p.result === "done" ? t.subPlot.areaRai : null),
+        plan_rai: workArea(t.subPlot) || null,
+        actual_rai: p.result === "moved" || p.result === "skipped" ? 0 : p.actual_rai ?? (p.result === "done" ? workArea(t.subPlot) : null),
         moved_to: p.result === "moved" || p.result === "partial" ? p.moved_to || null : null,
         time_range: input.time_range.trim().slice(0, 60),
         workers: input.workers,

@@ -19,6 +19,7 @@ export interface ManagedSubPlot {
   name: string;
   crop_type: string;
   area_rai: number;
+  planted_rai?: number | string | null;
   budget: number;
   target_tons: number;
   target_revenue: number;
@@ -185,6 +186,7 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
                               subPlot: {
                                 ...sp,
                                 area_rai: Number(sp.area_rai),
+                                planted_rai: sp.planted_rai === undefined ? undefined : sp.planted_rai === null ? null : Number(sp.planted_rai),
                                 budget: Number(sp.budget),
                                 target_tons: Number(sp.target_tons),
                                 target_revenue: Number(sp.target_revenue),

@@ -4,7 +4,7 @@
  */
 import { loadDrawCosts, loadGroupCosts, type GroupCost } from "@/lib/task-costs";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { addDays, cycleWord, loadCropTasks, type ScheduledTask } from "@/lib/crop-tasks";
+import { addDays, cycleWord, loadCropTasks, type ScheduledTask, workArea } from "@/lib/crop-tasks";
 import type { PolygonGeometry } from "@/lib/geo";
 import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
 
@@ -223,7 +223,7 @@ function buildNextPlan(tasks: ScheduledTask[], next: string, moved: TaskReportRo
     const k = `${t.template.code}|${t.dueDate}`;
     const g = groups.get(k) ?? { t, plots: [], area: 0, assignees: new Set<string>() };
     g.plots.push(t.subPlot.name);
-    g.area += t.subPlot.areaRai;
+    g.area += workArea(t.subPlot);
     if (t.assignment) g.assignees.add(t.assignment.assigneeName);
     groups.set(k, g);
   }

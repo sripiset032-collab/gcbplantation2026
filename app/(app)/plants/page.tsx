@@ -14,7 +14,7 @@ export default async function PlantsPage() {
   const { data, error } = await supabase
     .from("plants")
     .select(
-      "*, sub_plots(id, plant_id, name, crop_type, area_rai, budget, target_tons, target_revenue, planting_date, harvest_status_note)",
+      "*, sub_plots(*)",
     )
     .order("code")
     .order("name", { referencedTable: "sub_plots" });

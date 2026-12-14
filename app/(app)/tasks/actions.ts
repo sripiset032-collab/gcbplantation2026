@@ -538,3 +538,29 @@ async function emailAssignee(
   });
   return res.ok ? { ok: true, to } : { ok: false, error: res.error };
 }
+
+const NOT_READY_36 = "ยังไม่ได้รัน SQL ขั้นที่ 36 (step36-planted-week-plan.sql) ใน Supabase";
+
+/** Step 36 · Owner/Admin: rai actually planted per sub-plot (null = whole area). */
+export async function setPlantedRai(rows: { id: string; planted_rai: number | null }[]): Promise<ActionResult & { saved?: number }> {
+  const { profile } = await requireSession();
+  if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือผู้ดูแลระบบเท่านั้นที่แก้พื้นที่ปลูกได้" };
+  const list = rows.filter((r) => r.id).slice(0, 500);
+  for (const r of list)
+    if (r.planted_rai !== null && (!Number.isFinite(r.planted_rai) || r.planted_rai < 0)) return { ok: false, error: "ไร่ที่ปลูกจริงต้องเป็น 0 หรือมากกว่า" };
+  const supabase = await createClient();
+  let saved = 0;
+  for (const r of list) {
+    const { data, error } = await supabase
+      .from("sub_plots")
+      .update({ planted_rai: r.planted_rai === null ? null : Math.round(r.planted_rai * 100) / 100 })
+      .eq("id", r.id)
+      .select("id");
+    if (error) return { ok: false, error: error.code === "42703" || error.code === "PGRST204" ? NOT_READY_36 : thaiDbError(error) };
+    if (!data?.length) return { ok: false, error: NO_PERMISSION };
+    saved++;
+  }
+  refresh();
+  revalidatePath("/plots", "layout");
+  return { ok: true, saved };
+}

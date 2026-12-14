@@ -23,6 +23,7 @@ import {
   PlusCircle,
   Receipt,
   Repeat,
+  Ruler,
   Scissors,
   Search,
   Sprout,
@@ -38,6 +39,7 @@ import { TaskRecordForm } from "@/components/tasks/task-record-form";
 import { PlantingDateForm } from "@/components/tasks/planting-date-form";
 import { TaskAssignForm, type AssignablePerson } from "@/components/tasks/task-assign-form";
 import { BulkAssignForm } from "@/components/tasks/bulk-assign-form";
+import { PlantedAreaForm } from "@/components/tasks/planted-area-form";
 import { CalendarMonth, GanttView, groupTasks, KanbanBoard, mondayOf, PLAN_COLOR, STATUS_RANK, WeekBoard, WeeklyProgress, type TaskGroup } from "@/components/tasks/smart-views";
 import dynamic from "next/dynamic";
 
@@ -48,7 +50,7 @@ const TaskReportForm = dynamic(() => import("@/components/tasks/task-report-form
 });
 
 export type { AssignablePerson };
-import { addDays, currentCycle, cycleWord, logSummary, PLAN_TYPES, planTypeOf, type CropTaskData, type ScheduledTask, type TaskStatus } from "@/lib/crop-tasks";
+import { addDays, currentCycle, cycleWord, logSummary, PLAN_TYPES, planTypeOf, type CropTaskData, type ScheduledTask, type TaskStatus, workArea } from "@/lib/crop-tasks";
 import { CutTaskSettings } from "@/components/tasks/cut-task-settings";
 import { TaskTemplateManager } from "@/components/tasks/task-template-manager";
 import { daysBetween, formatThaiShortDate } from "@/lib/format";
@@ -131,6 +133,7 @@ export function TasksView({
   const [reporting, setReporting] = useState<ScheduledTask[] | null>(null);
   const [assigning, setAssigning] = useState<ScheduledTask[] | null>(null);
   const [bulkAssign, setBulkAssign] = useState<ScheduledTask[] | null>(null);
+  const [plantedOpen, setPlantedOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   /** "" = everyone, "mine", "none" = not assigned, or a user id */
@@ -211,7 +214,7 @@ export function TasksView({
   const kpi = useMemo(() => {
     const pick = (f: (t: ScheduledTask) => boolean) => {
       const list = scoped.filter(f);
-      return { n: list.length, plots: new Set(list.map((t) => t.subPlot.id)).size, area: list.reduce((s, t) => s + t.subPlot.areaRai, 0) };
+      return { n: list.length, plots: new Set(list.map((t) => t.subPlot.id)).size, area: list.reduce((s, t) => s + workArea(t.subPlot), 0) };
     };
     return {
       overdue: pick((t) => t.status === "overdue"),
@@ -272,7 +275,7 @@ export function TasksView({
       const id = planTypeOf(t.template.kind);
       const c = m.get(id) ?? { open: 0, late: 0, area: 0 };
       c.open++;
-      c.area += t.subPlot.areaRai;
+      c.area += workArea(t.subPlot);
       if (t.status === "overdue") c.late++;
       m.set(id, c);
     }
@@ -346,6 +349,12 @@ export function TasksView({
         >
           <FileText className="size-4 text-[#166534]" aria-hidden /> รายงานประจำวัน
         </Link>
+        <Link
+          href="/tasks/week"
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+        >
+          <CalendarRange className="size-4 text-[#166534]" aria-hidden /> แผนสัปดาห์ / ตอบกลับ
+        </Link>
         {reportReady && writablePlantIds.length > 0 && (
           <Button type="button" variant="secondary" className="rounded-xl" onClick={() => { setNotice(null); setReporting([]); }}>
             <PlusCircle className="size-4" aria-hidden /> งานนอกแผน
@@ -366,6 +375,11 @@ export function TasksView({
             <Sprout className="size-4" aria-hidden /> ตั้งวันเพาะปลูก
           </Button>
         )}
+        {canManage && data.plantedReady && (
+          <Button type="button" variant="secondary" className="rounded-xl" onClick={() => { setNotice(null); setPlantedOpen(true); }}>
+            <Ruler className="size-4" aria-hidden /> พื้นที่ปลูกจริง
+          </Button>
+        )}
         <Link
           href="/activities?tab=list"
           className="inline-flex items-center gap-2 rounded-xl bg-[#166534] px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#14532d]"
@@ -383,6 +397,12 @@ export function TasksView({
       {canManage && data.ready && !data.assignReady && (
         <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800">
           ยังไม่ได้รัน SQL ขั้นที่ 32 (step32-task-assign.sql) ใน Supabase จึงยังมอบหมายงาน + ส่งอีเมลแจ้งไม่ได้
+        </p>
+      )}
+
+      {canManage && data.ready && data.plantedReady === false && (
+        <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800">
+          ยังไม่ได้รัน SQL ขั้นที่ 36 (step36-planted-week-plan.sql) จึงยังใส่พื้นที่ปลูกจริงและส่งแผนสัปดาห์ไม่ได้
         </p>
       )}
 
@@ -687,6 +707,17 @@ export function TasksView({
                             {t.template.dayOffset} {cycleWord(t.cycleKind)} · ครบกำหนด {formatThaiShortDate(t.dueDate)}
                             {t.windowStart !== t.windowEnd && <> · ทำได้ {windowLabel(t)}</>}
                           </p>
+                          {t.template.kind === "cut" && g.tasks.some((x) => x.subPlot.cutProgress) && (
+                            <p className="mt-0.5 text-xs font-medium text-orange-700">
+                              <Scissors className="mr-0.5 inline size-3 -translate-y-px" aria-hidden />
+                              ตัดรอบนี้แล้ว{" "}
+                              {g.tasks
+                                .filter((x) => x.subPlot.cutProgress)
+                                .map((x) => `${x.subPlot.name} ${rai(x.subPlot.cutProgress!.rai)}/${rai(x.subPlot.cutProgress!.target)} ไร่`)
+                                .join(" · ")}{" "}
+                              · ยังไม่ครบ ปฏิทินยังนับจากรอบที่ตัดครบล่าสุด
+                            </p>
+                          )}
                           <div className="mt-1.5 flex flex-wrap gap-1">
                             {g.tasks.slice(0, isOpen ? g.tasks.length : 8).map((x) => (
                               <span
@@ -776,7 +807,7 @@ export function TasksView({
                                       <PlotLink id={x.subPlot.id} name={x.subPlot.name} className="w-28 shrink-0 font-medium text-slate-800">
                                         {x.subPlot.name}
                                       </PlotLink>
-                                      <span className="text-slate-500">{rai(x.subPlot.areaRai)} ไร่</span>
+                                      <span className="text-slate-500">{rai(workArea(x.subPlot))} ไร่</span>
                                       <span className="min-w-0 flex-1 text-slate-600">
                                         {x.log
                                           ? `${x.log.skipped ? "ข้าม" : "ทำ"} ${formatThaiShortDate(x.log.doneDate)} · ${logSummary(x.template.kind, x.log)}${x.log.creatorName ? ` · ${x.log.creatorName}` : ""}${x.log.note ? ` · ${x.log.note}` : ""}`
@@ -810,6 +841,8 @@ export function TasksView({
                 })}
               </ul>
             ))}
+
+          <AreaFollowUps subPlots={subPlots} canEdit={canManage && Boolean(data.plantedReady)} onEdit={() => setPlantedOpen(true)} />
 
           <div className="grid gap-4 xl:grid-cols-[1fr_1.1fr]">
             <WeeklyProgress tasks={filtered} today={today} costThisWeek={weekCost} />
@@ -845,7 +878,17 @@ export function TasksView({
                       ตัดล่าสุด {formatThaiShortDate(timelineCycle.start)} ({daysBetween(timelineCycle.start, today)} วันหลังตัด) ·{" "}
                     </span>
                   )}
-                  {rai(timelinePlot.areaRai)} ไร่ ·{" "}
+                  {rai(timelinePlot.areaRai)} ไร่
+                  {timelinePlot.plantedRai !== null && timelinePlot.plantedRai !== undefined && timelinePlot.plantedRai < timelinePlot.areaRai && (
+                    <span className="text-[#D97706]"> (ปลูกจริง {rai(timelinePlot.plantedRai)} ไร่)</span>
+                  )}
+                  {timelinePlot.cutProgress && (
+                    <span className="text-orange-700">
+                      {" "}
+                      · ตัดรอบนี้แล้ว {rai(timelinePlot.cutProgress.rai)}/{rai(timelinePlot.cutProgress.target)} ไร่
+                    </span>
+                  )}{" "}
+                  ·{" "}
                   <PlotLink id={timelinePlot.id} name={timelinePlot.name}>
                     ดูรายละเอียดแปลง {timelinePlot.name}
                   </PlotLink>
@@ -940,6 +983,18 @@ export function TasksView({
         )}
       </Modal>
 
+      <Modal open={plantedOpen} onClose={() => setPlantedOpen(false)} title="พื้นที่ปลูกจริง" description="ใส่ไร่ที่ปลูกจริงของแต่ละแปลง เพื่อรู้ว่าเหลือปลูกเพิ่มเท่าไร และใช้เป็นเป้าการตัดให้ครบรอบ" size="lg">
+        {plantedOpen && (
+          <PlantedAreaForm
+            subPlots={subPlots.filter((s) => s.plantingDate || s.planDate)}
+            onDone={(m) => {
+              setPlantedOpen(false);
+              setNotice(m);
+            }}
+          />
+        )}
+      </Modal>
+
       <Modal
         open={Boolean(bulkAssign?.length)}
         onClose={() => setBulkAssign(null)}
@@ -1008,6 +1063,58 @@ export function TasksView({
         )}
       </Modal>
     </div>
+  );
+}
+
+/** Step 36: what is left on the ground — plots not fully planted and harvest rounds not finished. */
+function AreaFollowUps({ subPlots, canEdit, onEdit }: { subPlots: CropTaskData["subPlots"]; canEdit: boolean; onEdit: () => void }) {
+  const partial = subPlots.filter((s) => s.plantedRai !== null && s.plantedRai !== undefined && s.plantedRai < s.areaRai - 0.01);
+  const cutting = subPlots.filter((s) => s.cutProgress);
+  if (!partial.length && !cutting.length) return null;
+  const left = partial.reduce((t, s) => t + (s.areaRai - (s.plantedRai ?? 0)), 0);
+  return (
+    <section className="grid gap-3 md:grid-cols-2" aria-label="งานที่ต้องทำต่อ">
+      {partial.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1.5 font-semibold text-amber-900">
+              <Sprout className="size-4" aria-hidden /> ปลูกยังไม่เต็มพื้นที่ {partial.length} แปลง · เหลือปลูก {rai(left)} ไร่
+            </h2>
+            {canEdit && (
+              <button type="button" onClick={onEdit} className="shrink-0 text-xs font-medium text-amber-800 hover:underline">
+                แก้ไข
+              </button>
+            )}
+          </div>
+          <ul className="mt-2 flex flex-wrap gap-1.5">
+            {partial.slice(0, 30).map((s) => (
+              <li key={s.id}>
+                <PlotLink id={s.id} name={s.name} className="inline-flex rounded-full bg-white px-2.5 py-1 text-xs text-amber-900 ring-1 ring-amber-200">
+                  {s.name} ปลูก {rai(s.plantedRai ?? 0)}/{rai(s.areaRai)} ไร่ ({s.areaRai ? Math.round(((s.plantedRai ?? 0) / s.areaRai) * 100) : 0}%)
+                </PlotLink>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {cutting.length > 0 && (
+        <div className="rounded-2xl border border-orange-200 bg-orange-50/60 p-4">
+          <h2 className="flex items-center gap-1.5 font-semibold text-orange-900">
+            <Scissors className="size-4" aria-hidden /> ตัดรอบนี้ยังไม่ครบ {cutting.length} แปลง
+          </h2>
+          <ul className="mt-2 flex flex-wrap gap-1.5">
+            {cutting.slice(0, 30).map((s) => (
+              <li key={s.id}>
+                <PlotLink id={s.id} name={s.name} className="inline-flex rounded-full bg-white px-2.5 py-1 text-xs text-orange-900 ring-1 ring-orange-200">
+                  {s.name} ตัดแล้ว {rai(s.cutProgress!.rai)}/{rai(s.cutProgress!.target)} ไร่ · เหลือ {rai(Math.max(0, s.cutProgress!.target - s.cutProgress!.rai))}
+                </PlotLink>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[11px] text-orange-800/80">รอบตัดถัดไปเริ่มนับเมื่อตัดครบ 95% ของไร่ที่ปลูกจริง</p>
+        </div>
+      )}
+    </section>
   );
 }
 
