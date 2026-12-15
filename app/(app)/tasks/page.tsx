@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/auth";
-import { loadCropTasks } from "@/lib/crop-tasks";
+import { addDays, loadCropTasks } from "@/lib/crop-tasks";
+import { parseDayPlan } from "@/lib/day-plan";
 import { loadDrawCosts, loadGroupCosts } from "@/lib/task-costs";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
@@ -41,11 +42,15 @@ export default async function TasksPage({
   const supabase = await createClient();
   const { role, assigned_plant_id } = session.profile;
   const canAssign = role === "owner" || role === "admin";
-  const [data, people, reportProbe] = await Promise.all([
+  const today = todayInBangkok();
+  const [data, people, reportProbe, dayPlanRes] = await Promise.all([
     loadCropTasks(supabase, { today: todayInBangkok(), plantId: selectedPlant?.id ?? null }),
     canAssign ? loadPeople(supabase) : Promise.resolve([] as AssignablePerson[]),
     supabase.from("crop_task_reports").select("id").limit(1),
+    // step 41: day plans around now (shown on the month calendar)
+    supabase.from("crop_day_plans").select("*").gte("plan_date", addDays(today, -120)).lte("plan_date", addDays(today, 120)),
   ]);
+  const dayPlans = dayPlanRes.error ? [] : ((dayPlanRes.data ?? []) as Record<string, unknown>[]).map((r) => parseDayPlan(r)!).filter(Boolean);
   const reportReady = data.ready && !reportProbe.error;
 
   // Step 35: cost on task cards = bills linked to the reports' activities + fuel drawn on the report day
@@ -74,6 +79,7 @@ export default async function TasksPage({
       writablePlantIds={writablePlantIds}
       people={people}
       initialMine={mine === "1"}
+      dayPlans={dayPlans}
       initialView={mine === "1" || view === "list" ? "list" : "calendar"}
       plants={plants.filter((p) => writablePlantIds.includes(p.id)).map((p) => ({ id: p.id, name: p.source || p.name }))}
       reportReady={reportReady}

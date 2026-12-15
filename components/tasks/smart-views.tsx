@@ -124,7 +124,27 @@ function Chip({ g, onClick, compact }: { g: TaskGroup; onClick: () => void; comp
 }
 
 /** Month grid; tasks sit on their due date. Clicking a day opens the list for that day. */
-export function CalendarMonth({ tasks, today, onPickDay, onOpen }: { tasks: ScheduledTask[]; today: string; onPickDay: (iso: string) => void; onOpen: (g: TaskGroup) => void }) {
+/** Step 41: a day plan shown on the month calendar (count + hand-added task names). */
+export interface CalendarDayPlan {
+  date: string;
+  count: number;
+  extras: string[];
+}
+
+export function CalendarMonth({
+  tasks,
+  today,
+  onPickDay,
+  onOpen,
+  dayPlans = [],
+}: {
+  tasks: ScheduledTask[];
+  today: string;
+  onPickDay: (iso: string) => void;
+  onOpen: (g: TaskGroup) => void;
+  dayPlans?: CalendarDayPlan[];
+}) {
+  const planOf = new Map(dayPlans.map((p) => [p.date, p]));
   const [month, setMonth] = useState(today.slice(0, 7));
   const first = `${month}-01`;
   const start = addDays(first, -dow(first));
@@ -168,6 +188,16 @@ export function CalendarMonth({ tasks, today, onPickDay, onOpen }: { tasks: Sche
               )}
             >
               <p className="mb-0.5 w-full text-left font-medium text-slate-600">{day(d)}</p>
+              {planOf.get(d) && (
+                <div className="mb-0.5 space-y-0.5">
+                  <p className="truncate rounded bg-emerald-700 px-1 py-px text-[10px] font-semibold text-white">📋 แผนรายวัน {planOf.get(d)!.count} งาน</p>
+                  {planOf.get(d)!.extras.slice(0, 2).map((x, i) => (
+                    <p key={i} className="truncate rounded bg-slate-100 px-1 py-px text-[10px] font-medium text-slate-700">
+                      + {x}
+                    </p>
+                  ))}
+                </div>
+              )}
               <div className="space-y-0.5" onClick={(e) => e.stopPropagation()}>
                 {list.slice(0, 3).map((g) => (
                   <Chip key={g.key} g={g} onClick={() => onOpen(g)} compact />

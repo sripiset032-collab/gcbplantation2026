@@ -15,6 +15,8 @@ import { PLAN_COLOR } from "@/components/tasks/smart-views";
 import { addDays, cycleWord, logSummary, PLAN_TYPES, planTypeOf, workArea, type CropTaskData, type ScheduledTask } from "@/lib/crop-tasks";
 import { daysBetween, formatThaiShortDate } from "@/lib/format";
 import type { Role } from "@/lib/types";
+import { extraPeople, extraWho, qtyText, type DayExtra } from "@/lib/day-plan";
+import { reportDayExtra } from "@/app/(app)/tasks/day-actions";
 
 const TaskReportForm = dynamic(() => import("@/components/tasks/task-report-form").then((m) => m.TaskReportForm), {
   ssr: false,
@@ -64,6 +66,9 @@ export function TodayView({
   writablePlantIds,
   plants,
   initialAll,
+  dayExtras = [],
+  dayNote = "",
+  extraResults = {},
 }: {
   data: CropTaskData;
   userId: string;
@@ -72,6 +77,11 @@ export function TodayView({
   writablePlantIds: string[];
   plants: { id: string; name: string }[];
   initialAll: boolean;
+  /** step 41: tasks added by hand in today's day plan */
+  dayExtras?: DayExtra[];
+  dayNote?: string;
+  /** step 41b: answers already given today (extra id → result) */
+  extraResults?: Record<string, { result: string; actualQty: number | null }>;
 }) {
   const { today, tasks, subPlots } = data;
   const writable = useMemo(() => new Set(writablePlantIds), [writablePlantIds]);
@@ -137,6 +147,24 @@ export function TodayView({
           {notice}
         </p>
       )}
+
+      {dayNote && <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">📋 {dayNote}</p>}
+      {dayExtras
+        .filter((e) => all || extraPeople(e).includes(userId))
+        .map((e) => (
+          <ExtraCard
+            key={e.id}
+            extra={e}
+            today={today}
+            answered={extraResults[e.id] ?? null}
+            plotName={subPlots.find((s) => s.id === e.sub_plot_id)?.name ?? ""}
+            plantName={plants.find((p) => p.id === e.plant_id)?.name ?? ""}
+            onSaved={(m) => {
+              setNotice(m);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
+        ))}
 
       {!data.ready ? (
         <p className="rounded-2xl bg-white p-6 text-center text-slate-600">ยังไม่ได้ตั้งค่าปฏิทินงาน (SQL ขั้นที่ 17)</p>
@@ -438,5 +466,131 @@ function CardActions({ pending, onSave, onCancel, onDetail }: { pending: boolean
         )}
       </div>
     </div>
+  );
+}
+
+const RESULT_TH: Record<string, string> = { done: "เสร็จแล้ว", partial: "ทำบางส่วน", moved: "เลื่อนไปวันอื่น", skipped: "ไม่ต้องทำ" };
+
+/** Step 41b: a task from the day plan (area + quantity) — answer with ✅ / 🟡 / ✖. */
+function ExtraCard({
+  extra: e,
+  today,
+  answered,
+  plotName,
+  plantName,
+  onSaved,
+}: {
+  extra: DayExtra;
+  today: string;
+  answered: { result: string; actualQty: number | null } | null;
+  plotName: string;
+  plantName: string;
+  onSaved: (m: string) => void;
+}) {
+  const router = useRouter();
+  const color = PLAN_COLOR[e.plan_type ?? "other"] ?? PLAN_COLOR.other;
+  const [mode, setMode] = useState<null | "partial" | "not">(null);
+  const [qty, setQty] = useState("");
+  const [movedTo, setMovedTo] = useState(addDays(today, 1));
+  const [notKind, setNotKind] = useState<"moved" | "skipped">("moved");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const target = qtyText(e.qty, e.unit);
+  const label = `${e.task_name}${plotName ? ` แปลง ${plotName}` : ""}`;
+
+  function send(result: "done" | "partial" | "moved" | "skipped", actual: number | null, moved: string | null, note: string) {
+    setError(null);
+    start(async () => {
+      const r = await reportDayExtra({ date: today, extra_id: e.id, result, actual_qty: actual, moved_to: moved, note });
+      if (!r.ok) return setError(r.error);
+      setMode(null);
+      router.refresh();
+      onSaved(`บันทึกแล้ว: ${label} ${RESULT_TH[result]}`);
+    });
+  }
+
+  return (
+    <article className="rounded-2xl bg-white p-4 shadow-sm" style={{ borderLeft: `6px solid ${color.bar}` }}>
+      <div className="flex items-start justify-between gap-2">
+        <span className="rounded-full px-2.5 py-0.5 text-sm font-semibold" style={{ background: color.soft, color: color.text }}>
+          📋 แผนรายวัน
+        </span>
+        {answered && <span className="text-sm font-semibold text-emerald-700">✓ {RESULT_TH[answered.result] ?? answered.result}{answered.actualQty !== null ? ` ${qtyText(answered.actualQty, e.unit)}` : ""}</span>}
+      </div>
+      <h3 className="mt-1.5 text-lg font-bold text-slate-900">
+        {e.task_name}
+        {plotName ? ` · แปลง ${plotName}` : ""}
+      </h3>
+      <p className="text-sm text-slate-500">
+        {plantName}
+        {target ? ` · เป้า ${target}` : ""}
+        {extraWho(e) ? ` · ${extraWho(e)}` : ""}
+        {e.note ? ` · ${e.note}` : ""}
+      </p>
+
+      {mode === null && (
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <button type="button" disabled={pending} onClick={() => send("done", null, null, "")} className="rounded-xl bg-green-600 py-3 text-base font-bold text-white disabled:opacity-60">
+            {pending ? <LoaderCircle className="mx-auto size-5 animate-spin" aria-label="กำลังบันทึก" /> : "✅ เสร็จ"}
+          </button>
+          <button type="button" disabled={pending} onClick={() => setMode("partial")} className="rounded-xl border border-amber-300 bg-amber-50 py-3 text-base font-bold text-amber-800">
+            🟡 บางส่วน
+          </button>
+          <button type="button" disabled={pending} onClick={() => setMode("not")} className="rounded-xl border border-red-300 bg-white py-3 text-base font-bold text-red-700">
+            ✖ ไม่ได้ทำ
+          </button>
+        </div>
+      )}
+
+      {mode === "partial" && (
+        <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50/60 p-3">
+          <p className="font-semibold text-amber-900">🟡 วันนี้ทำได้เท่าไร{target ? ` (เป้า ${target})` : ""}?</p>
+          <label className="flex items-center gap-2">
+            <input type="number" inputMode="decimal" min="0" step="0.5" className={clsx(inputClass, "text-lg")} value={qty} onChange={(ev) => setQty(ev.target.value)} />
+            <span className="shrink-0">{e.unit || ""}</span>
+          </label>
+          <label className="flex flex-wrap items-center gap-2 text-sm">
+            ส่วนที่เหลือจะทำวันที่
+            <input type="date" className={clsx(inputClass, "w-auto py-1.5")} min={addDays(today, 1)} value={movedTo} onChange={(ev) => setMovedTo(ev.target.value)} />
+          </label>
+          <input className={inputClass} placeholder="หมายเหตุ (ถ้ามี)" value={reason} onChange={(ev) => setReason(ev.target.value)} maxLength={300} />
+          <CardActions
+            pending={pending}
+            onSave={() => {
+              if (!qty.trim()) return setError("กรุณาใส่จำนวนที่ทำได้");
+              send("partial", Number(qty), movedTo || null, reason);
+            }}
+            onCancel={() => setMode(null)}
+          />
+        </div>
+      )}
+
+      {mode === "not" && (
+        <div className="mt-3 space-y-2 rounded-xl border border-red-200 bg-red-50/50 p-3">
+          <div className="grid grid-cols-2 gap-2">
+            {(["moved", "skipped"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setNotKind(k)}
+                className={clsx("rounded-xl border py-2.5 text-sm font-semibold", notKind === k ? "border-red-500 bg-white text-red-700 ring-2 ring-red-200" : "border-slate-200 bg-white text-slate-600")}
+              >
+                {k === "moved" ? "เลื่อนไปทำวันอื่น" : "ไม่ต้องทำ"}
+              </button>
+            ))}
+          </div>
+          {notKind === "moved" && (
+            <label className="flex flex-wrap items-center gap-2 text-sm">
+              จะทำวันที่
+              <input type="date" className={clsx(inputClass, "w-auto py-1.5")} min={addDays(today, 1)} value={movedTo} onChange={(ev) => setMovedTo(ev.target.value)} />
+            </label>
+          )}
+          <input className={inputClass} placeholder="เหตุผล เช่น ฝนตก, เครื่องเสีย" value={reason} onChange={(ev) => setReason(ev.target.value)} maxLength={300} />
+          <CardActions pending={pending} onSave={() => send(notKind, 0, notKind === "moved" ? movedTo : null, reason)} onCancel={() => setMode(null)} />
+        </div>
+      )}
+      {error && <p className="mt-2 text-sm font-medium text-red-600">{error}</p>}
+    </article>
   );
 }

@@ -3,6 +3,7 @@
  * and the daily "สรุปงาน Operation ประจำวัน เทียบแผน" report built from them.
  */
 import { loadDrawCosts, loadGroupCosts, type GroupCost } from "@/lib/task-costs";
+import { extraWho, qtyText, type DayExtra } from "@/lib/day-plan";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays, cycleWord, loadCropTasks, type ScheduledTask, workArea } from "@/lib/crop-tasks";
 import type { PolygonGeometry } from "@/lib/geo";
@@ -55,6 +56,11 @@ export interface TaskReportRow {
   assigneeName: string | null;
   /** step 35: activity this report created (bills are linked to it) */
   activityGroupId: string | null;
+  /** step 41b: answer to a task of the day plan (area + quantity) */
+  dayExtraId: string | null;
+  planQty: number | null;
+  actualQty: number | null;
+  qtyUnit: string;
 }
 
 export interface NextPlanRow {
@@ -102,12 +108,17 @@ export async function loadDailyReport(
   if (opts.plantId) rq = rq.eq("plant_id", opts.plantId);
   let mq = supabase.from("crop_task_reports").select("*").eq("moved_to", next);
   if (opts.plantId) mq = mq.eq("plant_id", opts.plantId);
-  const [rRes, mRes, today, tomorrow] = await Promise.all([
+  const [rRes, mRes, today, tomorrow, dpRes] = await Promise.all([
     rq,
     mq,
     loadCropTasks(supabase, { today: opts.date, plantId: opts.plantId }),
     loadCropTasks(supabase, { today: next, plantId: opts.plantId }),
+    supabase.from("crop_day_plans").select("plan_date, extras").in("plan_date", [opts.date, next]),
   ]);
+  // step 41b: tasks of the day plan (today's = plan vs actual, tomorrow's = section 2)
+  const dayPlans = new Map<string, DayExtra[]>();
+  for (const d of (dpRes.error ? [] : dpRes.data ?? []) as { plan_date: string; extras: DayExtra[] }[])
+    dayPlans.set(String(d.plan_date).slice(0, 10), (Array.isArray(d.extras) ? d.extras : []).filter((e) => !opts.plantId || e.plant_id === opts.plantId));
   const ready = !rRes.error;
   const raw = ready ? ((rRes.data ?? []) as Record<string, unknown>[]) : [];
   const moved = mRes.error ? [] : ((mRes.data ?? []) as Record<string, unknown>[]);
@@ -148,6 +159,10 @@ export async function loadDailyReport(
       reporterName: r.reported_by ? names.get(String(r.reported_by)) ?? "" : "",
       assigneeName: assignOf(r.sub_plot_id, r.template_code),
       activityGroupId: (r.activity_group_id as string | null) ?? null,
+      dayExtraId: (r.day_extra_id as string | null) ?? null,
+      planQty: num(r.plan_qty),
+      actualQty: num(r.actual_qty),
+      qtyUnit: String(r.qty_unit ?? ""),
     };
   };
   const reports = raw.map(toRow);
@@ -164,7 +179,22 @@ export async function loadDailyReport(
     unreportedMap.set(k, g);
   }
 
-  const nextPlan = buildNextPlan(tomorrow.tasks, next, moved.map(toRow));
+  const plotLabel = (id: string) => (id ? plots.get(id)?.name ?? "" : "");
+  const answered = new Set(reports.map((x) => x.dayExtraId).filter(Boolean));
+  for (const e of dayPlans.get(opts.date) ?? [])
+    if (!answered.has(e.id))
+      unreportedMap.set(`day|${e.id}`, { taskName: `${e.task_name}${qtyText(e.qty, e.unit) ? ` (เป้า ${qtyText(e.qty, e.unit)})` : ""}`, plots: plotLabel(e.sub_plot_id) ? [plotLabel(e.sub_plot_id)] : [], assignee: extraWho(e) || null });
+
+  const nextPlan = [
+    ...(dayPlans.get(next) ?? []).map((e) => ({
+      taskName: e.task_name,
+      plots: plotLabel(e.sub_plot_id) ? [plotLabel(e.sub_plot_id)] : [],
+      areaRai: 0,
+      assignee: extraWho(e) || null,
+      detail: ["แผนรายวัน", qtyText(e.qty, e.unit) ? `เป้า ${qtyText(e.qty, e.unit)}` : "", e.note].filter(Boolean).join(" · "),
+    })),
+    ...buildNextPlan(tomorrow.tasks, next, moved.map(toRow)),
+  ].slice(0, 50);
 
   const boundaries: DailyReport["boundaries"] = {};
   const withAreas = [...new Set(reports.filter((r) => r.workAreas.length && r.subPlotId).map((r) => r.subPlotId!))];

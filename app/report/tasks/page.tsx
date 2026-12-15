@@ -2,6 +2,7 @@
 import type { Metadata } from "next";
 import { requireSession } from "@/lib/auth";
 import { addDays } from "@/lib/crop-tasks";
+import { qtyText } from "@/lib/day-plan";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { createClient } from "@/lib/supabase/server";
@@ -47,6 +48,8 @@ export default async function DailyTaskReportPage({
 
   const plan = r.reports.filter((x) => x.kind === "plan");
   const extra = r.reports.filter((x) => x.kind === "extra");
+  // step 41b: answers to the day plan count as plan vs actual too
+  const dayRows = extra.filter((x) => x.dayExtraId);
 
   // Section 1: one line per task × reporter (plots joined), extras on their own lines
   const actualRows: { key: string; task: string; plots: string; who: string; time: string; workers: string; actual: string; note: string; extra: boolean; cost: number | null }[] = [];
@@ -91,9 +94,11 @@ export default async function DailyTaskReportPage({
       who: x.reporterName,
       time: x.timeRange,
       workers: x.workers === null ? "" : String(x.workers),
-      actual: x.note || "ทำแล้ว",
-      note: x.plotName ? x.source : "",
-      extra: true,
+      actual: x.dayExtraId
+        ? `${x.result === "moved" || x.result === "skipped" ? RESULT_LABEL[x.result] : qtyText(x.actualQty, x.qtyUnit) || RESULT_LABEL[x.result]}${x.note ? ` · ${x.note}` : ""}`
+        : x.note || "ทำแล้ว",
+      note: x.dayExtraId ? "แผนรายวัน" : x.plotName ? x.source : "",
+      extra: !x.dayExtraId,
       cost: costOf([x]),
     });
 
@@ -203,7 +208,7 @@ export default async function DailyTaskReportPage({
           </Table>
         )}
 
-        {(plan.length > 0 || r.unreported.length > 0) && (
+        {(plan.length > 0 || dayRows.length > 0 || r.unreported.length > 0) && (
           <>
             <h2 className="mt-4 mb-1.5 border-l-4 border-emerald-600 pl-2 font-bold text-emerald-800">1.1 เทียบแผน {shortDate(date)}</h2>
             <div className={mapPlots.length ? "grid gap-3 sm:grid-cols-[1.15fr_1fr] print:grid-cols-[1.15fr_1fr]" : ""}>
@@ -222,6 +227,20 @@ export default async function DailyTaskReportPage({
                       {RESULT_LABEL[x.result]}
                       {x.result === "partial" && x.planRai ? ` ${Math.round(((x.actualRai ?? 0) / x.planRai) * 100)}%` : ""}
                       {x.movedTo ? ` ${shortDate(x.movedTo)}` : ""}
+                    </Td>
+                    <Td>{x.result === "done" ? "ปิดงาน" : x.movedTo ? `${shortDate(x.movedTo)} ${x.result === "partial" ? "เก็บตก" : "ทำต่อ"}` : x.note || "-"}</Td>
+                  </tr>
+                ))}
+                {dayRows.map((x) => (
+                  <tr key={x.id} className="rp-avoid">
+                    <Td>
+                      {x.taskName} {x.plotName} {x.planQty !== null && <span className="text-slate-500">{qtyText(x.planQty, x.qtyUnit)}</span>}
+                      <span className="block text-[11px] text-slate-500">แผนรายวัน · รายงานโดย {x.reporterName || "-"}</span>
+                    </Td>
+                    <Td>{x.result === "moved" || x.result === "skipped" ? "ยังไม่ได้ทำ" : qtyText(x.actualQty, x.qtyUnit) || "ทำแล้ว"}</Td>
+                    <Td className={`font-semibold ${RESULT_CLASS[x.result]}`}>
+                      {RESULT_LABEL[x.result]}
+                      {x.result === "partial" && x.planQty ? ` ${Math.round(((x.actualQty ?? 0) / x.planQty) * 100)}%` : ""}
                     </Td>
                     <Td>{x.result === "done" ? "ปิดงาน" : x.movedTo ? `${shortDate(x.movedTo)} ${x.result === "partial" ? "เก็บตก" : "ทำต่อ"}` : x.note || "-"}</Td>
                   </tr>
@@ -260,7 +279,7 @@ export default async function DailyTaskReportPage({
         )}
 
         <Bar>
-          ส่วนที่ 2 — แผนงาน {shortDate(r.next)}/{Number(r.next.slice(0, 4)) + 543} (จากปฏิทินงาน + งานที่ยกมา)
+          ส่วนที่ 2 — แผนงาน {shortDate(r.next)}/{Number(r.next.slice(0, 4)) + 543} (แผนรายวัน + ปฏิทินงาน + งานที่ยกมา)
         </Bar>
         {r.nextPlan.length === 0 ? (
           <p className="py-3 text-slate-500">ไม่มีงานในปฏิทินสำหรับวันนี้</p>

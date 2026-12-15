@@ -56,6 +56,7 @@ import { TaskTemplateManager } from "@/components/tasks/task-template-manager";
 import { daysBetween, formatThaiShortDate } from "@/lib/format";
 import { plotGroupOf } from "@/lib/plot-links";
 import type { Role } from "@/lib/types";
+import { extraWho, qtyText, type DayPlanRow } from "@/lib/day-plan";
 
 type Tab = "todo" | "overdue" | "week" | "done" | "cycle" | "all";
 type View = "list" | "calendar" | "week" | "timeline" | "kanban";
@@ -91,6 +92,7 @@ export function TasksView({
   people = [],
   initialMine = false,
   initialView = "calendar",
+  dayPlans = [],
   plants = [],
   reportReady = false,
   groupCosts = {},
@@ -108,6 +110,8 @@ export function TasksView({
   initialMine?: boolean;
   /** step 40: month calendar first; ?mine=1 opens the list */
   initialView?: View;
+  /** step 41: saved day plans around this month */
+  dayPlans?: DayPlanRow[];
   /** Plants the user can write (work outside the plan) */
   plants?: { id: string; name: string }[];
   /** step-33 SQL run */
@@ -619,6 +623,7 @@ export function TasksView({
               tasks={filtered}
               today={today}
               onOpen={openGroup}
+              dayPlans={dayPlans.map((p) => ({ date: p.date, count: p.planned.length + p.extras.length, extras: p.extras.map((x) => x.task_name) }))}
               onPickDay={(d) => {
                 setNotice(null);
                 setDayPick(d);
@@ -1012,6 +1017,7 @@ export function TasksView({
         {dayPick && (
           <DayPanel
             day={dayPick}
+            plan={dayPlans.find((p) => p.date === dayPick) ?? null}
             today={today}
             tasks={filtered.filter((t) => t.windowStart <= dayPick && (t.windowEnd >= dayPick || (t.status === "overdue" && dayPick === today)))}
             plotsTotal={subPlots.length}
@@ -1298,6 +1304,7 @@ function ResultLinks({ tasks }: { tasks: ScheduledTask[] }) {
 /** Step 40b: one day of the month calendar — what can be done that day, assign or report from here. */
 function DayPanel({
   day,
+  plan,
   today,
   tasks,
   plotsTotal,
@@ -1310,6 +1317,7 @@ function DayPanel({
   onSetDates,
 }: {
   day: string;
+  plan: DayPlanRow | null;
   today: string;
   tasks: ScheduledTask[];
   plotsTotal: number;
@@ -1324,11 +1332,41 @@ function DayPanel({
   const groups = groupTasks(tasks).sort((a, b) => STATUS_RANK[a.worst.status] - STATUS_RANK[b.worst.status]);
   const open = tasks.filter((t) => t.status !== "done");
   const unassigned = open.filter((t) => !t.assignment);
+  const planBox = (
+    <div className="space-y-2">
+      {canManage && (
+        <Link href={`/tasks/day?date=${day}`} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#166534] py-3 font-bold text-white">
+          📋 {plan ? "เปิดแผนรายวันนี้ (แก้ / ส่งใหม่)" : "วางแผนวันนี้ + ส่งให้ทีม"}
+        </Link>
+      )}
+      {plan && (plan.planned.length > 0 || plan.extras.length > 0) && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 text-sm">
+          <p className="font-semibold text-emerald-900">
+            แผนรายวัน{plan.recipients.length ? ` · ส่งแล้ว ${plan.recipients.filter((r) => r.ok).length} คน` : " · ยังไม่ได้ส่ง"}
+          </p>
+          <ul className="mt-1 space-y-0.5 text-slate-700">
+            {plan.planned.map((x) => (
+              <li key={x.key}>
+                • {x.task_name} · {x.where} <span className="text-slate-500">({x.assignee_name || "ยังไม่มีคน"})</span>
+              </li>
+            ))}
+            {plan.extras.map((x) => (
+              <li key={x.id}>
+                • {x.task_name}
+                {qtyText(x.qty, x.unit) ? ` ${qtyText(x.qty, x.unit)}` : ""} <span className="text-slate-500">({extraWho(x) || "ยังไม่มีคน"})</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
 
   if (!groups.length)
     return (
       <div className="space-y-3 text-sm text-slate-600">
-        <p className="rounded-xl bg-slate-50 p-4 text-center text-base font-medium text-slate-700">วันนี้ยังไม่มีงานตามแผน</p>
+        {planBox}
+        <p className="rounded-xl bg-slate-50 p-4 text-center text-base font-medium text-slate-700">วันนี้ไม่มีงานที่ระบบคำนวณจากปฏิทิน</p>
         <p>
           งานในปฏิทินคำนวณอัตโนมัติจาก<b>วันปลูก</b>และ<b>วันตัด</b>ของแต่ละแปลง ตอนนี้มีแปลงที่ตั้งวันแล้ว{" "}
           <b>
@@ -1356,6 +1394,7 @@ function DayPanel({
 
   return (
     <div className="space-y-3">
+      {planBox}
       {canAssign && unassigned.length > 0 && (
         <Button type="button" className="w-full" onClick={() => onAssign(unassigned)}>
           <UserPlus className="size-4" aria-hidden /> มอบหมายงานที่ยังไม่มีคน ({groupTasks(unassigned).length} งาน)

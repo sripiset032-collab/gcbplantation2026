@@ -8,6 +8,7 @@ import {
   CalendarCheck,
   ClipboardList,
   ListChecks,
+  Send,
   Fuel,
   LayoutDashboard,
   Map as MapIcon,
@@ -54,6 +55,14 @@ const TABS: Tab[] = [
     shortLabel: "งานวันนี้",
     icon: ListChecks,
     roles: ["owner", "admin", "staff"],
+    available: true,
+  },
+  {
+    href: "/tasks/day",
+    label: "แผนรายวัน (ส่งให้ทีม)",
+    shortLabel: "แผนรายวัน",
+    icon: Send,
+    roles: ["owner", "admin"],
     available: true,
   },
   {
@@ -145,7 +154,7 @@ function useNavQuery() {
 }
 
 function isActive(pathname: string, href: string) {
-  if (href === "/tasks" && pathname === "/tasks/today") return false;
+  if (href === "/tasks" && (pathname === "/tasks/today" || pathname === "/tasks/day")) return false;
   if (pathname === href || pathname.startsWith(`${href}/`)) return true;
   // หน้ารายละเอียดแปลงถือว่าอยู่ในเมนู "จัดการ Plant & แปลงย่อย" ไม่ได้ แต่ใกล้ "กิจกรรม" ที่สุด
   return href === "/activities" && pathname.startsWith("/plots");
