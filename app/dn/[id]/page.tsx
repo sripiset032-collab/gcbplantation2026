@@ -147,7 +147,6 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
   const product = d.product?.trim() || "หญ้าสดสับ";
   const productDoc = PRODUCT_DOC[product] ?? { th: product, en: "" };
   const plantLabel = plant?.dn_label?.trim() || plant?.name || "";
-  const source = plant?.source?.trim() || "";
   const weight = Number(d.net_weight_tons);
   const unitPrice = Number(d.price_per_ton);
   const total = Number(d.total_amount);
@@ -158,7 +157,8 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
   const hasPayment = Boolean(d.payment_slip_url || d.payment_paid_at || d.payment_ref);
   const companyTh = doc.company_name_th || "GCB Plantation";
   const attachRight = `เอกสารแนบ • เลขที่ ${d.dn_number}`;
-  const itemNote = [plantLabel, source && `Source: ${source}`, d.truck_plate && `ทะเบียนรถ ${d.truck_plate}`].filter(Boolean).join(" · ");
+  // Source (แหล่ง) is internal: shown in the accounting email, not on the customer DN (tid 2026-12-15)
+  const itemNote = [plantLabel, d.truck_plate && `ทะเบียนรถ ${d.truck_plate}`].filter(Boolean).join(" · ");
 
   return (
     <div className="dn-root min-h-screen bg-slate-100 py-6 print:bg-white print:py-0">

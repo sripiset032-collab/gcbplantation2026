@@ -2,7 +2,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { FileDown, Loader2, Share2 } from "lucide-react";
-import { buildPdfOfThisPage, printBlocked, shareOrDownload } from "@/lib/pdf-capture";
+import { fetchPdfOfThisPage, printBlocked, shareOrDownload } from "@/lib/pdf-capture";
 
 const noop = () => () => {};
 
@@ -29,12 +29,12 @@ export function PdfButton({ title, printHint }: { title: string; printHint: stri
     try {
       if (state === "ready" && blob) return await share(blob);
       setState("building");
-      const b = await buildPdfOfThisPage();
+      const b = await fetchPdfOfThisPage();
       setBlob(b);
       await share(b);
     } catch (e) {
       setState("idle");
-      setError(`${e instanceof Error ? e.message : "สร้าง PDF ไม่สำเร็จ"} · ลองใหม่อีกครั้ง หรือเปิดหน้านี้ใน Safari แล้วกดพิมพ์`);
+      setError(`${e instanceof Error ? e.message : "สร้าง PDF ไม่สำเร็จ"} · กดลองใหม่อีกครั้ง`);
     }
   }
 
@@ -68,7 +68,7 @@ export function PdfButton({ title, printHint }: { title: string; printHint: stri
       <p className="text-right text-xs text-slate-500">
         {standalone
           ? state === "building"
-            ? "กำลังเตรียมไฟล์ ประมาณ 5–15 วินาที"
+            ? "กำลังเตรียมไฟล์ ประมาณ 3–10 วินาที"
             : "ได้ไฟล์ PDF แล้วเลือก “บันทึกไปยังไฟล์” ส่ง LINE หรือ “พิมพ์” ได้"
           : printHint}
       </p>

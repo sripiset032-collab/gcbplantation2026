@@ -90,7 +90,8 @@ ${row("เลขที่ใบส่งสินค้า", escapeHtml(String(d
 ${row("ทะเบียนรถ", escapeHtml(String(d.truck_plate || "-")))}
 ${row("ต้นทาง", escapeHtml(plant.data ? `${plant.data.name} (${plant.data.code})` : "-"))}
 ${row(plots.length > 1 ? `แปลง (${plots.length} แปลง)` : "แปลง", plots.map((p) => `${escapeHtml(p.name)} · <strong>${tons.format(p.tons)} ตัน</strong>`).join("<br>"))}
-${row("ในใบส่งของ", escapeHtml(`${plant.data?.dn_label || plant.data?.name || "-"} · Source: ${plant.data?.source || "-"}`))}
+${row("แหล่ง (Source)", `<strong>${escapeHtml(plant.data?.source || "-")}</strong>`)}
+${row("ในใบส่งของ", escapeHtml(plant.data?.dn_label || plant.data?.name || "-"))}
 ${row("สถานะ PO", `<span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:600;${STATUS_COLOR[status] ?? ""}">${escapeHtml(status)}</span>`)}
 ${row("เลขที่ PO", escapeHtml(String(d.po_number || "-")))}
 ${row("ใบชั่งน้ำหนัก", fileLink(d.weighbridge_ticket_url as string | null, "เปิดรูปใบชั่ง"))}
