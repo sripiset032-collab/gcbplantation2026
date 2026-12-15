@@ -21,19 +21,21 @@ export async function GET(request: NextRequest) {
 
   const [{ default: chromium }, { default: puppeteer }] = await Promise.all([import("@sparticuz/chromium"), import("puppeteer-core")]);
   const origin = request.nextUrl.origin;
-  const browser = await puppeteer.launch({
-    args: chromium.args,
-    executablePath: process.env.CHROME_PATH || (await chromium.executablePath()),
-    headless: true,
-    defaultViewport: { width: 794, height: 1123 },
-  });
+  let browser: Awaited<ReturnType<typeof puppeteer.launch>> | null = null;
   try {
+    browser = await puppeteer.launch({
+      args: chromium.args,
+      executablePath: process.env.CHROME_PATH || (await chromium.executablePath()),
+      headless: true,
+      defaultViewport: { width: 794, height: 1123 },
+    });
     await browser.setCookie(
       ...request.cookies.getAll().map((c) => ({ name: c.name, value: c.value, domain: request.nextUrl.hostname, path: "/", secure: origin.startsWith("https") })),
     );
     const page = await browser.newPage();
     await page.emulateMediaType("print");
     await page.goto(origin + path, { waitUntil: "networkidle0", timeout: 40_000 });
+    if (new URL(page.url()).pathname.startsWith("/login")) throw new Error("server could not sign in as you (login page)");
     await page.evaluate(async () => {
       await document.fonts.ready;
       await Promise.all([...document.images].map((img) => (img.complete ? null : new Promise((r) => (img.onload = img.onerror = r)))));
@@ -49,8 +51,10 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (e) {
-    return new Response(e instanceof Error ? e.message : "pdf failed", { status: 500 });
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error("[api/pdf]", msg);
+    return new Response(msg.slice(0, 300), { status: 500, headers: { "content-type": "text/plain; charset=utf-8" } });
   } finally {
-    await browser.close();
+    await browser?.close().catch(() => undefined);
   }
 }

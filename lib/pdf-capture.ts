@@ -33,7 +33,10 @@ export async function fetchPdfOfThisPage(): Promise<Blob> {
   const t = setTimeout(() => ctrl.abort(), 70_000);
   try {
     const res = await fetch(`/api/pdf?path=${encodeURIComponent(path)}`, { signal: ctrl.signal, cache: "no-store" });
-    if (!res.ok) throw new Error(`สร้าง PDF ไม่สำเร็จ (${res.status})`);
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 160);
+      throw new Error(`สร้าง PDF ไม่สำเร็จ (${res.status}${detail ? `: ${detail}` : ""})`);
+    }
     const blob = await res.blob();
     if (blob.type !== "application/pdf") throw new Error("สร้าง PDF ไม่สำเร็จ (กรุณาเข้าสู่ระบบใหม่)");
     return blob;
