@@ -1,19 +1,19 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
-import { FileDown, Loader2, Printer, Share2 } from "lucide-react";
-import { buildPdfOfThisPage, isStandalone, shareOrDownload } from "@/lib/pdf-capture";
+import { FileDown, Loader2, Share2 } from "lucide-react";
+import { buildPdfOfThisPage, printBlocked, shareOrDownload } from "@/lib/pdf-capture";
 
 const noop = () => () => {};
 
 /**
  * Green "ดาวน์โหลด PDF / พิมพ์" button.
- * - Normal browser: opens the print dialog (Save as PDF), plus a small "สร้างไฟล์ PDF" option.
- * - Installed home-screen app (iPhone): window.print() does nothing there, so it builds a PDF file
+ * - Computers and phone browsers: opens the print dialog (Save as PDF), same as before.
+ * - Installed home-screen app on iPhone/iPad: window.print() does nothing there, so it builds a PDF file
  *   and opens the share sheet (Save to Files, LINE, Print...).
  */
 export function PdfButton({ title, printHint }: { title: string; printHint: string }) {
-  const standalone = useSyncExternalStore(noop, isStandalone, () => false);
+  const standalone = useSyncExternalStore(noop, printBlocked, () => false);
   const [state, setState] = useState<"idle" | "building" | "ready">("idle");
   const [blob, setBlob] = useState<Blob | null>(null);
   const [error, setError] = useState("");
@@ -34,7 +34,7 @@ export function PdfButton({ title, printHint }: { title: string; printHint: stri
       await share(b);
     } catch (e) {
       setState("idle");
-      setError(e instanceof Error ? e.message : "สร้าง PDF ไม่สำเร็จ");
+      setError(`${e instanceof Error ? e.message : "สร้าง PDF ไม่สำเร็จ"} · ลองใหม่อีกครั้ง หรือเปิดหน้านี้ใน Safari แล้วกดพิมพ์`);
     }
   }
 
@@ -66,14 +66,12 @@ export function PdfButton({ title, printHint }: { title: string; printHint: stri
         </button>
       )}
       <p className="text-right text-xs text-slate-500">
-        {standalone ? "ได้ไฟล์ PDF แล้วเลือก “บันทึกไปยังไฟล์” ส่ง LINE หรือ “พิมพ์” ได้" : printHint}
+        {standalone
+          ? state === "building"
+            ? "กำลังเตรียมไฟล์ ประมาณ 5–15 วินาที"
+            : "ได้ไฟล์ PDF แล้วเลือก “บันทึกไปยังไฟล์” ส่ง LINE หรือ “พิมพ์” ได้"
+          : printHint}
       </p>
-      {!standalone && (
-        <button type="button" onClick={makePdf} disabled={state === "building"} className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 underline disabled:opacity-60">
-          {state === "building" ? <Loader2 className="size-3 animate-spin" aria-hidden /> : <Printer className="size-3" aria-hidden />}
-          {state === "building" ? "กำลังสร้าง PDF…" : state === "ready" ? "แตะเพื่อบันทึก / แชร์ PDF" : "หรือ สร้างเป็นไฟล์ PDF (มือถือ)"}
-        </button>
-      )}
       {error && <p className="text-right text-xs text-rose-600">{error}</p>}
     </div>
   );

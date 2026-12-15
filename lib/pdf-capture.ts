@@ -20,33 +20,95 @@ export function isStandalone(): boolean {
   return window.matchMedia?.("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
 
-function waitImages(doc: Document) {
-  return Promise.all(
-    [...doc.images].map((img) =>
-      img.complete
-        ? null
-        : new Promise((r) => {
-            img.onload = img.onerror = r;
-          }),
-    ),
+/** iPhone / iPad (iPadOS reports itself as a Mac with a touch screen). */
+function isIOS(): boolean {
+  const ua = navigator.userAgent;
+  return /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+/**
+ * Only the installed iPhone/iPad app can't print. Computers (even with the app
+ * installed) and phones in Safari/Chrome keep the normal print dialog.
+ */
+export function printBlocked(): boolean {
+  return typeof window !== "undefined" && isStandalone() && isIOS();
+}
+
+/** Rejects if `p` takes longer than `ms` (Safari can leave an image load hanging forever). */
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${what} ใช้เวลานานเกินไป`)), ms);
+    p.then(
+      (v) => (clearTimeout(t), resolve(v)),
+      (e) => (clearTimeout(t), reject(e)),
+    );
+  });
+}
+
+/**
+ * Phone photos (weighbridge ticket, delivery photo, slip) are several MB each.
+ * Inlining them at full size makes Safari choke, so shrink every image to at most
+ * 1400px and swap it in as a small data URL before drawing the page.
+ */
+async function shrinkImages(root: ParentNode) {
+  const MAX = 1400;
+  await Promise.all(
+    [...root.querySelectorAll("img")].map(async (img) => {
+      const src = img.currentSrc || img.src;
+      if (!src || src.startsWith("data:")) return;
+      try {
+        const res = await withTimeout(fetch(src, { mode: "cors", credentials: "omit" }), 20_000, "รูป");
+        if (!res.ok) throw new Error(String(res.status));
+        const blob = await res.blob();
+        const bmp = await createImageBitmap(blob);
+        const k = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(bmp.width * k));
+        c.height = Math.max(1, Math.round(bmp.height * k));
+        const ctx = c.getContext("2d");
+        if (!ctx) return;
+        const png = blob.type === "image/png" || blob.type === "image/svg+xml"; // signatures keep transparency
+        if (!png) {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, c.width, c.height);
+        }
+        ctx.drawImage(bmp, 0, 0, c.width, c.height);
+        bmp.close?.();
+        img.removeAttribute("srcset");
+        img.removeAttribute("loading");
+        img.src = png ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", 0.82);
+        await img.decode().catch(() => undefined);
+      } catch {
+        // could not read it: leave a blank instead of hanging
+        img.removeAttribute("srcset");
+        img.src = TRANSPARENT;
+      }
+    }),
   );
 }
 
 /** Runs inside the iframe: turns every element matching `selector` into A4 pages. */
 export async function captureSheetsToPdf(selector: string): Promise<Blob> {
-  const [{ toCanvas }, { jsPDF }] = await Promise.all([import("html-to-image"), import("jspdf")]);
-  await (document.fonts?.ready ?? Promise.resolve());
-  await waitImages(document);
+  const [{ toCanvas, getFontEmbedCSS }, { jsPDF }] = await Promise.all([import("html-to-image"), import("jspdf")]);
+  await withTimeout(document.fonts?.ready ?? Promise.resolve(), 15_000, "ฟอนต์").catch(() => undefined);
   const sheets = [...document.querySelectorAll<HTMLElement>(selector)];
   if (!sheets.length) throw new Error("ไม่พบเอกสารในหน้านี้");
+  await shrinkImages(document);
+
+  // Fonts are the same on every sheet: embed them once, not once per sheet.
+  const fontEmbedCSS = await withTimeout(getFontEmbedCSS(document.body), 30_000, "ฟอนต์").catch(() => "");
+  const opts = {
+    pixelRatio: 2,
+    backgroundColor: "#ffffff",
+    imagePlaceholder: TRANSPARENT,
+    fontEmbedCSS,
+    style: { margin: "0", boxShadow: "none" },
+  };
 
   const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait", compress: true });
   let first = true;
   for (const el of sheets) {
-    const opts = { pixelRatio: 2, backgroundColor: "#ffffff", imagePlaceholder: TRANSPARENT, style: { margin: "0", boxShadow: "none" } };
-    // Safari sometimes leaves images blank on the first pass, so draw twice.
-    await toCanvas(el, opts).catch(() => null);
-    const canvas = await toCanvas(el, opts);
+    const canvas = await withTimeout(toCanvas(el, opts), 45_000, "การวาดหน้าเอกสาร");
     const pageH = Math.floor((canvas.width * A4_H) / A4_W);
     for (let y = 0; y < canvas.height; y += pageH) {
       const h = Math.min(pageH, canvas.height - y);
@@ -61,8 +123,10 @@ export async function captureSheetsToPdf(selector: string): Promise<Blob> {
       ctx.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
       if (!first) pdf.addPage();
       first = false;
-      pdf.addImage(part.toDataURL("image/jpeg", 0.9), "JPEG", 0, 0, A4_W, (h * A4_W) / canvas.width);
+      pdf.addImage(part.toDataURL("image/jpeg", 0.88), "JPEG", 0, 0, A4_W, (h * A4_W) / canvas.width);
+      part.width = part.height = 0; // free memory early (iPhone canvas limit)
     }
+    canvas.width = canvas.height = 0;
   }
   return pdf.output("blob");
 }
@@ -97,7 +161,7 @@ export function buildPdfOfThisPage(): Promise<Blob> {
       if (e.data.blob instanceof Blob) done(() => resolve(e.data.blob));
       else done(() => reject(new Error(e.data.error || "สร้าง PDF ไม่สำเร็จ")));
     };
-    const timer = setTimeout(() => done(() => reject(new Error("ใช้เวลานานเกินไป ลองใหม่อีกครั้ง"))), 90_000);
+    const timer = setTimeout(() => done(() => reject(new Error("ใช้เวลานานเกินไป ลองใหม่อีกครั้ง"))), 60_000);
     window.addEventListener("message", onMsg);
     frame.src = url.toString();
     document.body.appendChild(frame);

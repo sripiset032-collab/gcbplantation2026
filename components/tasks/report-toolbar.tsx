@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { PdfButton } from "@/components/print/pdf-button";
-import { isStandalone, runPdfAgentIfRequested } from "@/lib/pdf-capture";
+import { printBlocked, runPdfAgentIfRequested } from "@/lib/pdf-capture";
 
 /** Back link, day navigation and "save as PDF" for the daily report. `?print=1` opens print right away. */
 export function ReportToolbar({ title, date, prev, next, today }: { title: string; date: string; prev: string; next: string; today: string }) {
@@ -13,7 +13,7 @@ export function ReportToolbar({ title, date, prev, next, today }: { title: strin
     // inside the hidden PDF iframe: build the file instead of printing
     if (runPdfAgentIfRequested(".rp-sheet")) return;
     // window.print() does nothing in the installed iPhone app; the button makes a PDF file there
-    if (new URLSearchParams(window.location.search).get("print") !== "1" || isStandalone()) return;
+    if (new URLSearchParams(window.location.search).get("print") !== "1" || printBlocked()) return;
     let cancelled = false;
     const fonts = document.fonts?.ready ?? Promise.resolve();
     // wait for fonts and photos before opening the print dialog

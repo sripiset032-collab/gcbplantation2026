@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { ArrowLeft } from "lucide-react";
 import { PdfButton } from "@/components/print/pdf-button";
-import { isStandalone, runPdfAgentIfRequested } from "@/lib/pdf-capture";
+import { printBlocked, runPdfAgentIfRequested } from "@/lib/pdf-capture";
 
 export function PrintToolbar({ title }: { title: string }) {
   useEffect(() => {
@@ -11,7 +11,7 @@ export function PrintToolbar({ title }: { title: string }) {
     // inside the hidden PDF iframe: build the file instead of printing
     if (runPdfAgentIfRequested(".dn-sheet")) return;
     // window.print() does nothing in the installed iPhone app; the button makes a PDF file there
-    if (new URLSearchParams(window.location.search).get("print") !== "1" || isStandalone()) return;
+    if (new URLSearchParams(window.location.search).get("print") !== "1" || printBlocked()) return;
     let cancelled = false;
     const go = () => !cancelled && window.print();
     const fonts = document.fonts?.ready ?? Promise.resolve();
