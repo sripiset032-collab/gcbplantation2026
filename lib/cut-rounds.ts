@@ -16,6 +16,8 @@ export interface CutEvent {
 export interface CutRoundState {
   /** date the latest complete round finished */
   lastFull: string | null;
+  /** first cut day of the latest complete round (step 40: watering counts from it) */
+  lastFullStart: string | null;
   /** rai cut in the round still in progress (0 = none) */
   currentRai: number;
   /** first cut date of the round in progress */
@@ -37,6 +39,7 @@ export function cutRounds(events: CutEvent[], target: number): CutRoundState {
   }
   const days = [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   let lastFull: string | null = null;
+  let lastFullStart: string | null = null;
   let acc = 0;
   let since: string | null = null;
   let rounds = 0;
@@ -45,10 +48,11 @@ export function cutRounds(events: CutEvent[], target: number): CutRoundState {
     acc += rai ?? target;
     if (rai === null || target <= 0 || acc >= target * CUT_COMPLETE_RATIO) {
       lastFull = date;
+      lastFullStart = since;
       rounds++;
       acc = 0;
       since = null;
     }
   }
-  return { lastFull, currentRai: Math.round(acc * 100) / 100, currentSince: since, target, rounds };
+  return { lastFull, lastFullStart, currentRai: Math.round(acc * 100) / 100, currentSince: since, target, rounds };
 }

@@ -6,10 +6,9 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { todayInBangkok } from "@/lib/format";
 import { thaiDbError, type ActionResult } from "@/lib/errors";
-import { loadCropTasks } from "@/lib/crop-tasks";
 import { appBaseUrl, emailButton, emailLayout, escapeHtml, sendEmail } from "@/lib/email";
-import { mondayOf, REPLY_LABEL, weekGroups, weekLabel, weekTasks, type ReplyStatus } from "@/lib/week-plan";
-import { weekEmailHtml, weekEmailSubject } from "@/lib/week-plan-email";
+import { mondayOf, REPLY_LABEL, weekLabel, type ReplyStatus } from "@/lib/week-plan";
+import { emailWeekPlan } from "@/lib/week-plan-send";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 36 (step36-planted-week-plan.sql) ใน Supabase";
@@ -29,43 +28,17 @@ export async function sendWeekPlan(input: {
   const probe = await supabase.from("crop_week_plans").select("id").limit(1);
   if (probe.error) return { ok: false, error: missing(probe.error.code) ? NOT_READY : thaiDbError(probe.error) };
 
-  const data = await loadCropTasks(supabase, { today: todayInBangkok(), plantId: input.plant_id });
-  const open = weekTasks(data.tasks, week).filter((t) => t.status !== "done");
-  const byPerson = new Map<string, { name: string; tasks: typeof open }>();
-  for (const t of open) {
-    if (!t.assignment) continue;
-    const g = byPerson.get(t.assignment.assigneeId) ?? { name: t.assignment.assigneeName, tasks: [] };
-    g.tasks.push(t);
-    byPerson.set(t.assignment.assigneeId, g);
-  }
-  const unassigned = open.filter((t) => !t.assignment).length;
-  if (!byPerson.size) return { ok: false, error: unassigned ? `ยังไม่มีงานที่มอบหมายในสัปดาห์นี้ (ยังไม่มอบหมาย ${unassigned} งาน) · มอบหมายในปฏิทินงานก่อน` : "ไม่มีงานค้างในสัปดาห์นี้" };
-
-  const base = await appBaseUrl();
-  const admin = createAdminClient();
   const note = input.note.trim().slice(0, 1000);
-  const recipients: { user_id: string; name: string; email: string; tasks: number; ok: boolean; error?: string }[] = [];
-  for (const [id, p] of byPerson) {
-    let email = "";
-    try {
-      const { data: u } = await admin.auth.admin.getUserById(id);
-      email = u?.user?.email ?? "";
-    } catch {
-      email = "";
-    }
-    const groups = weekGroups(p.tasks);
-    if (!email) {
-      recipients.push({ user_id: id, name: p.name, email: "", tasks: groups.length, ok: false, error: "ไม่มีอีเมล" });
-      continue;
-    }
-    const res = await sendEmail({
-      to: [email],
-      subject: weekEmailSubject(week, groups.length),
-      html: weekEmailHtml({ name: p.name, senderName: profile.full_name || "ผู้ดูแลระบบ", weekStart: week, groups, note, url: `${base}/tasks/week?start=${week}` }),
-      text: `แผนงานสัปดาห์ ${weekLabel(week)}\n${groups.map((g) => `- ${g.taskName}: ${g.plots.join(", ")}`).join("\n")}\nเปิดดู/ตอบกลับ: ${base}/tasks/week?start=${week}`,
-    });
-    recipients.push({ user_id: id, name: p.name, email, tasks: groups.length, ok: res.ok, ...(res.ok ? {} : { error: res.error.slice(0, 200) }) });
-  }
+  const { recipients, unassigned } = await emailWeekPlan(supabase, createAdminClient(), {
+    weekStart: week,
+    today: todayInBangkok(),
+    plantId: input.plant_id,
+    note,
+    senderName: profile.full_name || "ผู้ดูแลระบบ",
+    baseUrl: await appBaseUrl(),
+  });
+  if (!recipients.length)
+    return { ok: false, error: unassigned ? `ยังไม่มีงานที่มอบหมายในสัปดาห์นี้ (ยังไม่มอบหมาย ${unassigned} งาน) · มอบหมายในปฏิทินงานก่อน` : "ไม่มีงานค้างในสัปดาห์นี้" };
   const { error } = await supabase.from("crop_week_plans").insert({ week_start: week, plant_id: input.plant_id, note, recipients, sent_by: userId });
   if (error) return { ok: false, error: thaiDbError(error) };
   revalidatePath("/tasks/week");

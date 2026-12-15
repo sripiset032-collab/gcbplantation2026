@@ -279,6 +279,7 @@ export async function submitTaskReport(
   }
 
   revalidatePath("/tasks");
+  revalidatePath("/tasks/today");
   revalidatePath("/report/tasks");
   revalidatePath("/map");
   const parts = [`ส่งรายงานแล้ว ${rows.length} รายการ`, notified, ...warnings].filter(Boolean);

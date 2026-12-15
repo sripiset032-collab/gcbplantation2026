@@ -7,6 +7,7 @@ import {
   Building2,
   CalendarCheck,
   ClipboardList,
+  ListChecks,
   Fuel,
   LayoutDashboard,
   Map as MapIcon,
@@ -44,6 +45,14 @@ const TABS: Tab[] = [
     label: "ความคืบหน้าแปลง & กิจกรรม",
     shortLabel: "กิจกรรม",
     icon: ClipboardList,
+    roles: ["owner", "admin", "staff"],
+    available: true,
+  },
+  {
+    href: "/tasks/today",
+    label: "งานวันนี้",
+    shortLabel: "งานวันนี้",
+    icon: ListChecks,
     roles: ["owner", "admin", "staff"],
     available: true,
   },
@@ -136,6 +145,7 @@ function useNavQuery() {
 }
 
 function isActive(pathname: string, href: string) {
+  if (href === "/tasks" && pathname === "/tasks/today") return false;
   if (pathname === href || pathname.startsWith(`${href}/`)) return true;
   // หน้ารายละเอียดแปลงถือว่าอยู่ในเมนู "จัดการ Plant & แปลงย่อย" ไม่ได้ แต่ใกล้ "กิจกรรม" ที่สุด
   return href === "/activities" && pathname.startsWith("/plots");

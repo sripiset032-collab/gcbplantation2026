@@ -5,7 +5,7 @@ import { requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { todayInBangkok } from "@/lib/format";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
-import { addDays, currentCycle, cycleWord, loadCropTasks, PLAN_TYPES, planTypeOf, templateFits, type AppliesTo, type ScheduledTask, type ScheduleSubPlot, type TaskKind } from "@/lib/crop-tasks";
+import { addDays, cycleWord, loadCropTasks, PLAN_TYPES, planTypeOf, plotCycles, templateFits, type AppliesTo, type ScheduledTask, type TaskKind } from "@/lib/crop-tasks";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendAssignEmail } from "@/lib/task-assign-email";
 import { appBaseUrl } from "@/lib/email";
@@ -68,7 +68,7 @@ function buildRow(kind: TaskKind, input: TaskRecordInput): { row?: Record<string
 
   switch (kind) {
     case "water":
-      if (!hours.value) return { error: "กรุณากรอกจำนวนชั่วโมงที่ให้น้ำ" };
+      // step 40: hours are optional (one-tap "เสร็จ" on งานวันนี้)
       row.hours = hours.value;
       break;
     case "germination":
@@ -95,6 +95,7 @@ function buildRow(kind: TaskKind, input: TaskRecordInput): { row?: Record<string
 
 function refresh() {
   revalidatePath("/tasks");
+  revalidatePath("/tasks/today");
 }
 
 /** Records one task for one or many sub-plots (same task, same answers). */
@@ -117,31 +118,33 @@ export async function recordTasks(input: TaskRecordInput): Promise<ActionResult 
   const built = buildRow(kind, input);
   if (!built.row) return { ok: false, error: built.error ?? "ข้อมูลไม่ถูกต้อง" };
 
-  // The cycle is the sub-plot's current planting date or latest cut (read from the database).
-  const { data: subs, error: spErr } = await supabase.from("sub_plots").select("*").in("id", ids);
+  // Step 40: the cycle comes from the same schedule the page shows (cut rounds, first-cut-day watering),
+  // so a recorded task always lands on the task the user saw.
+  const { data: subs, error: spErr } = await supabase.from("sub_plots").select("id, plant_id").in("id", ids);
   if (spErr) return { ok: false, error: thaiDbError(spErr) };
-  const plots = (
-    (subs ?? []) as { id: string; plant_id: string; planting_date: string | null; last_cut_date?: string | null; planting_plan_date?: string | null }[]
-  ).map((s) => ({
-    ...s,
-    cycle: currentCycle({
-      plantingDate: s.planting_date ? String(s.planting_date).slice(0, 10) : null,
-      lastCutDate: s.last_cut_date ? String(s.last_cut_date).slice(0, 10) : null,
-      planDate: s.planting_plan_date ? String(s.planting_plan_date).slice(0, 10) : null,
-    } as ScheduleSubPlot),
-  }));
-  if (plots.some((s) => !s.cycle) || plots.length !== ids.length)
-    return { ok: false, error: "บางแปลงยังไม่ได้ตั้งวันเพาะปลูก หรือถูกลบไปแล้ว" };
+  if ((subs ?? []).length !== ids.length) return { ok: false, error: "บางแปลงถูกลบไปแล้ว หรือคุณไม่มีสิทธิ์ในแปลงนั้น" };
+  const sched = await loadCropTasks(supabase, { today: todayInBangkok() });
+  const startOf = new Map<string, string>();
+  for (const t of sched.tasks) if (t.template.code === tpl.code) startOf.set(t.subPlot.id, t.cycleStart);
   const appliesTo: AppliesTo = tpl.applies_to ?? (tpl.repeat_after_cut ? "both" : "plant");
-  const misfit = plots.find((s) => !templateFits({ appliesTo }, s.cycle!.kind));
-  if (misfit)
+  const plots = ((subs ?? []) as { id: string; plant_id: string }[]).map((s) => {
+    let start = startOf.get(s.id) ?? null;
+    if (!start) {
+      // task not in the schedule now (e.g. its window already closed): fall back to the plot's cycle that fits
+      const sp = sched.subPlots.find((x) => x.id === s.id);
+      const c = sp ? plotCycles(sp).find((c) => templateFits({ appliesTo }, c.kind)) : null;
+      start = c?.start ?? null;
+    }
+    return { ...s, cycle: start ? { start } : null };
+  });
+  const misfit = plots.find((s) => !s.cycle);
+  if (misfit) {
+    const sp = sched.subPlots.find((x) => x.id === misfit.id);
     return {
       ok: false,
-      error:
-        misfit.cycle!.kind === "cut"
-          ? `บางแปลงอยู่ในรอบหลังตัด ซึ่ง "${tpl.code}" ไม่ใช่งานที่วนหลังตัด`
-          : `งาน "${tpl.code}" ไม่ใช่งานของรอบนี้ของแปลงที่เลือก`,
+      error: !sp || !plotCycles(sp).length ? "บางแปลงยังไม่ได้ตั้งวันเพาะปลูก" : `งาน "${tpl.code}" ไม่ใช่งานของรอบนี้ของแปลง ${sp.name}`,
     };
+  }
 
   const starts = [...new Set(plots.map((s) => s.cycle!.start))];
   const { data: existing } = await supabase
@@ -350,7 +353,7 @@ export async function saveTaskTemplate(input: TemplateInput): Promise<ActionResu
   const name = input.name.trim();
   if (!name) return { ok: false, error: "กรุณากรอกชื่องาน" };
   if (!KINDS.includes(input.kind)) return { ok: false, error: "ประเภทงานไม่ถูกต้อง" };
-  if (!["plant", "cut", "both", "new"].includes(input.applies_to)) return { ok: false, error: "กรุณาเลือกว่านับจากอะไร" };
+  if (!["plant", "cut", "both", "new", "cut_first"].includes(input.applies_to)) return { ok: false, error: "กรุณาเลือกว่านับจากอะไร" };
   for (const n of [input.day_offset, input.days_before, input.days_after])
     if (!Number.isInteger(n) || n < 0 || n > 3650) return { ok: false, error: "จำนวนวันต้องเป็นจำนวนเต็ม 0–3650" };
 
@@ -358,7 +361,7 @@ export async function saveTaskTemplate(input: TemplateInput): Promise<ActionResu
     name: name.slice(0, 120),
     kind: input.kind,
     applies_to: input.applies_to,
-    repeat_after_cut: input.applies_to === "cut" || input.applies_to === "both",
+    repeat_after_cut: input.applies_to === "cut" || input.applies_to === "both" || input.applies_to === "cut_first",
     day_offset: input.day_offset,
     days_before: input.days_before,
     days_after: input.days_after,

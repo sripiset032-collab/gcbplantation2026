@@ -78,7 +78,6 @@ export function TaskReportForm({
   function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (needsCalendar && kind === "water" && !hours.trim()) return setError("กรุณากรอกจำนวนชั่วโมงที่ให้น้ำ");
     if (needsCalendar && q && !answer) return setError(`กรุณาเลือก: ${q.label}`);
     start(async () => {
       const r = await submitTaskReport({
@@ -125,7 +124,7 @@ export function TaskReportForm({
           <input id="rp-workers" type="number" inputMode="numeric" min="0" className={inputClass} value={workers} onChange={(e) => setWorkers(e.target.value)} />
         </Field>
         {kind === "water" && (
-          <Field label="ชั่วโมงให้น้ำ" htmlFor="rp-hours" required={needsCalendar}>
+          <Field label="ชั่วโมงให้น้ำ (ถ้ามี)" htmlFor="rp-hours">
             <input id="rp-hours" type="number" inputMode="decimal" step="0.25" min="0" max="48" className={inputClass} value={hours} onChange={(e) => setHours(e.target.value)} />
           </Field>
         )}

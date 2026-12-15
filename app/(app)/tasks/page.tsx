@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/auth";
 import { loadCropTasks } from "@/lib/crop-tasks";
 import { loadDrawCosts, loadGroupCosts } from "@/lib/task-costs";
@@ -31,9 +32,11 @@ async function loadPeople(supabase: Awaited<ReturnType<typeof createClient>>): P
 export default async function TasksPage({
   searchParams,
 }: {
-  searchParams: Promise<{ plant?: string | string[]; mine?: string }>;
+  searchParams: Promise<{ plant?: string | string[]; mine?: string; view?: string }>;
 }) {
-  const [{ plant: plantParam, mine }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  const [{ plant: plantParam, mine, view }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  // Step 40: field staff start on the one-tap "งานวันนี้" list
+  if (session.profile.role === "staff" && !view && !mine && !plantParam) redirect("/tasks/today");
   const selectedPlant = resolvePlant(plants, plantParam);
   const supabase = await createClient();
   const { role, assigned_plant_id } = session.profile;
@@ -71,6 +74,7 @@ export default async function TasksPage({
       writablePlantIds={writablePlantIds}
       people={people}
       initialMine={mine === "1"}
+      initialView={mine === "1" || view === "list" ? "list" : "calendar"}
       plants={plants.filter((p) => writablePlantIds.includes(p.id)).map((p) => ({ id: p.id, name: p.source || p.name }))}
       reportReady={reportReady}
       groupCosts={groupCosts}

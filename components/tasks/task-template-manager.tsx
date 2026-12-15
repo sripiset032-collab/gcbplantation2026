@@ -11,7 +11,8 @@ import { PLAN_TYPES, planTypeOf, type AppliesTo, type TaskKind, type TaskTemplat
 
 const APPLIES: { id: AppliesTo; label: string }[] = [
   { id: "plant", label: "วันปลูก" },
-  { id: "cut", label: "วันตัด" },
+  { id: "cut", label: "วันตัดวันสุดท้าย (ตัดครบแปลง)" },
+  { id: "cut_first", label: "วันแรกที่เริ่มตัด" },
   { id: "both", label: "วันปลูก + วันตัด" },
   { id: "new", label: "วันแผนปลูกใหม่" },
 ];

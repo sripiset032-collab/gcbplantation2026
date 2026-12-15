@@ -14,9 +14,13 @@ export type TaskKind =
   | "planting"
   | "other";
 
-/** What a template counts its days from (step 34). new = the planned date of a new planting. */
-export type AppliesTo = "plant" | "cut" | "both" | "new";
-export type CycleKind = "plant" | "cut" | "new";
+/**
+ * What a template counts its days from (step 34). new = the planned date of a new planting.
+ * cut_first (step 40) = the FIRST day of the latest harvest round (tid: watering within 7 days of the first cut day),
+ * while "cut" counts from the day the round finished (the last cut day).
+ */
+export type AppliesTo = "plant" | "cut" | "both" | "new" | "cut_first";
+export type CycleKind = "plant" | "cut" | "new" | "cut_first";
 
 export interface TaskTemplate {
   code: string;
@@ -35,13 +39,19 @@ export interface TaskTemplate {
 
 export function templateFits(t: Pick<TaskTemplate, "appliesTo">, cycle: CycleKind): boolean {
   if (cycle === "new") return t.appliesTo === "new";
+  if (cycle === "cut_first") return t.appliesTo === "cut_first";
   if (cycle === "cut") return t.appliesTo === "cut" || t.appliesTo === "both";
   return t.appliesTo === "plant" || t.appliesTo === "both";
 }
 
-/** "หลังปลูก" / "หลังตัด" / "จากแผนปลูก" */
+/** "หลังปลูก" / "หลังตัด" / "จากแผนปลูก" / "นับจากวันแรกที่ตัด" */
 export function cycleWord(kind: CycleKind): string {
-  return kind === "cut" ? "หลังตัด" : kind === "new" ? "จากวันแผนปลูก" : "หลังปลูก";
+  return kind === "cut" ? "หลังตัดครบ" : kind === "cut_first" ? "นับจากวันแรกที่ตัด" : kind === "new" ? "จากวันแผนปลูก" : "หลังปลูก";
+}
+
+/** Both harvest cycles (from the last or the first cut day). */
+export function isCutCycle(kind: CycleKind): boolean {
+  return kind === "cut" || kind === "cut_first";
 }
 
 /** The 6 plan types tid sends to people (step 34) + other. */
@@ -147,6 +157,8 @@ export interface ScheduleSubPlot {
   cutProgress?: { rai: number; target: number; since: string } | null;
   /** step 36: sub_plots.last_cut_date as stored (latest cut of any size) */
   lastCutAny?: string | null;
+  /** step 40: first cut day of the latest harvest round (in progress, else the last complete one) */
+  cutFirstDate?: string | null;
 }
 
 /** Rai the work is planned on: planted rai when set, else the plot area (step 36). */
@@ -159,6 +171,18 @@ export function currentCycle(sp: ScheduleSubPlot): { start: string; kind: CycleK
   if (!sp.plantingDate) return sp.planDate ? { start: sp.planDate, kind: "new" } : null;
   if (sp.lastCutDate && sp.lastCutDate > sp.plantingDate) return { start: sp.lastCutDate, kind: "cut" };
   return { start: sp.plantingDate, kind: "plant" };
+}
+
+/** Step 40: the cycle counted from the first day of the latest harvest round (watering after cut). */
+export function firstCutCycle(sp: ScheduleSubPlot): { start: string; kind: CycleKind } | null {
+  if (!sp.plantingDate) return null;
+  const d = sp.cutFirstDate ?? sp.lastCutDate ?? null;
+  return d && d > sp.plantingDate ? { start: d, kind: "cut_first" } : null;
+}
+
+/** Every cycle a plot follows now (main cycle + the first-cut-day cycle). */
+export function plotCycles(sp: ScheduleSubPlot): { start: string; kind: CycleKind }[] {
+  return [currentCycle(sp), firstCutCycle(sp)].filter(Boolean) as { start: string; kind: CycleKind }[];
 }
 
 /** upcoming = not yet in its window, due = inside the window, overdue = window passed */
@@ -231,20 +255,26 @@ export function buildSchedule(
     plant: templates.filter((t) => templateFits(t, "plant")),
     cut: templates.filter((t) => templateFits(t, "cut")),
     new: templates.filter((t) => templateFits(t, "new")),
+    cut_first: templates.filter((t) => templateFits(t, "cut_first")),
   };
-  const lengths = { plant: cycleLength(byCycle.plant), cut: cycleLength(byCycle.cut), new: cycleLength(byCycle.new) };
+  const lengths = {
+    plant: cycleLength(byCycle.plant),
+    cut: cycleLength(byCycle.cut),
+    new: cycleLength(byCycle.new),
+    // a missed watering after cut stays overdue while the cut cycle runs
+    cut_first: Math.max(cycleLength(byCycle.cut_first), cycleLength(byCycle.cut)),
+  };
   const out: ScheduledTask[] = [];
 
-  for (const sp of subPlots) {
-    const cycle = currentCycle(sp);
-    if (!cycle) continue;
+  for (const sp of subPlots)
+   for (const cycle of plotCycles(sp)) {
     const start = cycle.start;
     // Cycle finished: only an unfinished cut stays (overdue until the plot is cut).
-    // A planned new planting stays until it is planted.
+    // A planned new planting stays until it is planted. A done task of a finished cycle is not shown.
     const finished = cycle.kind !== "new" && daysBetween(start, today) > lengths[cycle.kind];
 
     for (const t of byCycle[cycle.kind]) {
-      if (finished && t.kind !== "cut") continue;
+      if (finished && (t.kind !== "cut" || cycle.kind === "cut_first")) continue;
       const log = logIndex.get(`${sp.id}|${t.code}|${start}`) ?? null;
       if (t.dependsOn && !log) {
         const parent = logIndex.get(`${sp.id}|${t.dependsOn}|${start}`);
@@ -400,7 +430,7 @@ export async function loadCropTasks(
 
   // Speed-up: assignments, reports and logs no longer wait for each other
   // (was 5 round trips one after another, now 2: the three lists, then one name lookup).
-  const starts = [...new Set(subPlots.map((s) => currentCycle(s)?.start).filter(Boolean))] as string[];
+  const starts = [...new Set(subPlots.flatMap((s) => plotCycles(s).map((c) => c.start)))];
   const noRows = Promise.resolve({ data: [] as Record<string, unknown>[], error: null });
   let aq = supabase.from("crop_task_assignments").select("*");
   aq = starts.length ? aq.in("cycle_start", starts) : aq.limit(1);
@@ -554,6 +584,7 @@ async function applyCutRounds(supabase: SupabaseClient, subPlots: ScheduleSubPlo
     if (sp.lastCutAny && sp.lastCutAny > latest) list.push({ date: sp.lastCutAny, rai: null });
     const st = cutRounds(list, workArea(sp));
     sp.lastCutDate = st.lastFull;
+    sp.cutFirstDate = st.currentSince ?? st.lastFullStart;
     sp.cutProgress = st.currentRai > 0 && st.currentSince ? { rai: st.currentRai, target: st.target, since: st.currentSince } : null;
   }
 }

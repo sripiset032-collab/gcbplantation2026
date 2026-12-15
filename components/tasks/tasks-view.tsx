@@ -50,7 +50,7 @@ const TaskReportForm = dynamic(() => import("@/components/tasks/task-report-form
 });
 
 export type { AssignablePerson };
-import { addDays, currentCycle, cycleWord, logSummary, PLAN_TYPES, planTypeOf, type CropTaskData, type ScheduledTask, type TaskStatus, workArea } from "@/lib/crop-tasks";
+import { addDays, currentCycle, cycleWord, isCutCycle, logSummary, PLAN_TYPES, planTypeOf, type CropTaskData, type ScheduledTask, type TaskStatus, workArea } from "@/lib/crop-tasks";
 import { CutTaskSettings } from "@/components/tasks/cut-task-settings";
 import { TaskTemplateManager } from "@/components/tasks/task-template-manager";
 import { daysBetween, formatThaiShortDate } from "@/lib/format";
@@ -90,6 +90,7 @@ export function TasksView({
   writablePlantIds,
   people = [],
   initialMine = false,
+  initialView = "calendar",
   plants = [],
   reportReady = false,
   groupCosts = {},
@@ -105,6 +106,8 @@ export function TasksView({
   people?: AssignablePerson[];
   /** ?mine=1 (link in the assignment email) */
   initialMine?: boolean;
+  /** step 40: month calendar first; ?mine=1 opens the list */
+  initialView?: View;
   /** Plants the user can write (work outside the plan) */
   plants?: { id: string; name: string }[];
   /** step-33 SQL run */
@@ -118,7 +121,7 @@ export function TasksView({
 }) {
   const { today, tasks, subPlots } = data;
   const [tab, setTab] = useState<Tab>("todo");
-  const [view, setView] = useState<View>("list");
+  const [view, setView] = useState<View>(initialView);
   const [source, setSource] = useState("");
   const [zone, setZone] = useState("");
   const [statusF, setStatusF] = useState<"" | TaskStatus>("");
@@ -489,8 +492,11 @@ export function TasksView({
       ) : (
         <>
           <div className="flex flex-col gap-2 xl:flex-row xl:items-center">
-            <div role="tablist" aria-label="มุมมอง" className="flex shrink-0 gap-0.5 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 shadow-sm [scrollbar-width:none]">
-              {VIEWS.map((v) => (
+            <div role="tablist" aria-label="มุมมอง" className="flex shrink-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 shadow-sm [scrollbar-width:none]">
+              <Link href="/tasks/today" className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold whitespace-nowrap text-[#166534] hover:bg-emerald-50">
+                <ListChecks className="size-4" aria-hidden /> งานวันนี้
+              </Link>
+              {VIEWS.filter((v) => v.id === "calendar" || v.id === view).map((v) => (
                 <button
                   key={v.id}
                   role="tab"
@@ -505,6 +511,19 @@ export function TasksView({
                   <v.icon className="size-4" aria-hidden /> {v.label}
                 </button>
               ))}
+              <select
+                aria-label="มุมมองอื่น"
+                value=""
+                onChange={(e) => e.target.value && setView(e.target.value as View)}
+                className="ml-1 shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm text-slate-600"
+              >
+                <option value="">มุมมองอื่น ▾</option>
+                {VIEWS.filter((v) => v.id !== "calendar").map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
             </div>
             {(view === "list" || view === "timeline") && (
               <div role="tablist" aria-label="ช่วงงาน" className="flex gap-1.5 overflow-x-auto [scrollbar-width:none]">
@@ -689,7 +708,7 @@ export function TasksView({
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <h3 className="font-semibold text-slate-900">{t.template.name}</h3>
                             <TaskStatusBadge task={g.worst} today={today} />
-                            {t.cycleKind === "cut" && (
+                            {isCutCycle(t.cycleKind) && (
                               <span className="inline-flex items-center gap-0.5 rounded bg-orange-50 px-1.5 text-xs font-medium text-orange-700">
                                 <Repeat className="size-3" aria-hidden /> รอบตัด
                               </span>
@@ -703,7 +722,7 @@ export function TasksView({
                           <p className="mt-0.5 text-xs text-[#64748B]">
                             <MapPin className="mr-0.5 inline size-3 -translate-y-px" aria-hidden />
                             {[...new Set(g.tasks.map((x) => x.subPlot.source))].join(", ")} ·{" "}
-                            {t.cycleKind === "new" ? "แผนปลูก" : `อายุ ${t.subPlot.plantingApprox ? "~" : ""}${ageDays} วัน${t.cycleKind === "cut" ? "หลังตัด" : ""}`} · วันที่{" "}
+                            {t.cycleKind === "new" ? "แผนปลูก" : `อายุ ${t.subPlot.plantingApprox ? "~" : ""}${ageDays} วัน${isCutCycle(t.cycleKind) ? "หลังตัด" : ""}`} · วันที่{" "}
                             {t.template.dayOffset} {cycleWord(t.cycleKind)} · ครบกำหนด {formatThaiShortDate(t.dueDate)}
                             {t.windowStart !== t.windowEnd && <> · ทำได้ {windowLabel(t)}</>}
                           </p>
@@ -908,7 +927,7 @@ export function TasksView({
                           <p className="text-sm font-medium text-slate-800">
                             {x.template.name}{" "}
                             <span className="font-normal text-slate-500">
-                              · วันที่ {x.template.dayOffset} {x.cycleKind === "cut" ? "หลังตัด" : ""}
+                              · วันที่ {x.template.dayOffset} {isCutCycle(x.cycleKind) ? cycleWord(x.cycleKind) : ""}
                             </span>
                           </p>
                           <p className="text-xs text-slate-500">

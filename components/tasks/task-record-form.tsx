@@ -152,8 +152,8 @@ export function TaskRecordForm({
         </Field>
 
         {kind === "water" && (
-          <Field label="ระยะเวลาการให้น้ำ (ชั่วโมง)" htmlFor="task-hours" required>
-            <input id="task-hours" type="number" inputMode="decimal" step="0.25" min="0" max="48" className={inputClass} value={form.hours} onChange={set("hours")} placeholder="เช่น 2" required />
+          <Field label="ระยะเวลาการให้น้ำ (ชั่วโมง ถ้ามี)" htmlFor="task-hours">
+            <input id="task-hours" type="number" inputMode="decimal" step="0.25" min="0" max="48" className={inputClass} value={form.hours} onChange={set("hours")} placeholder="เช่น 2" />
           </Field>
         )}
       </div>
