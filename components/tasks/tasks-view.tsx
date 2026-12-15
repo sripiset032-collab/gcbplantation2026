@@ -137,6 +137,8 @@ export function TasksView({
   const [assigning, setAssigning] = useState<ScheduledTask[] | null>(null);
   const [bulkAssign, setBulkAssign] = useState<ScheduledTask[] | null>(null);
   const [plantedOpen, setPlantedOpen] = useState(false);
+  /** step 40b: day clicked in the month calendar */
+  const [dayPick, setDayPick] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   /** "" = everyone, "mine", "none" = not assigned, or a user id */
@@ -618,10 +620,8 @@ export function TasksView({
               today={today}
               onOpen={openGroup}
               onPickDay={(d) => {
-                setFrom(d);
-                setTo(d);
-                setTab("all");
-                setView("list");
+                setNotice(null);
+                setDayPick(d);
               }}
             />
           )}
@@ -1002,6 +1002,41 @@ export function TasksView({
         )}
       </Modal>
 
+      <Modal
+        open={dayPick !== null}
+        onClose={() => setDayPick(null)}
+        title={dayPick ? `งานวันที่ ${formatThaiShortDate(dayPick)}` : ""}
+        description="งานที่ทำได้ในวันนั้น (รวมงานที่มีช่วงทำหลายวัน) · มอบหมายแล้วคนรับงานได้อีเมลทันที"
+        size="lg"
+      >
+        {dayPick && (
+          <DayPanel
+            day={dayPick}
+            today={today}
+            tasks={filtered.filter((t) => t.windowStart <= dayPick && (t.windowEnd >= dayPick || (t.status === "overdue" && dayPick === today)))}
+            plotsTotal={subPlots.length}
+            plotsWithDates={followed.length}
+            canManage={canManage}
+            canAssign={canAssign}
+            canReport={reportReady}
+            onAssign={(list) => {
+              setDayPick(null);
+              setNotice(null);
+              if (list.length === 1 || new Set(list.map((t) => t.template.code)).size === 1) setAssigning(list);
+              else setBulkAssign(list);
+            }}
+            onReport={(list) => {
+              setDayPick(null);
+              setReporting(list);
+            }}
+            onSetDates={(kind) => {
+              setDayPick(null);
+              setPlanting(kind);
+            }}
+          />
+        )}
+      </Modal>
+
       <Modal open={plantedOpen} onClose={() => setPlantedOpen(false)} title="พื้นที่ปลูกจริง" description="ใส่ไร่ที่ปลูกจริงของแต่ละแปลง เพื่อรู้ว่าเหลือปลูกเพิ่มเท่าไร และใช้เป็นเป้าการตัดให้ครบรอบ" size="lg">
         {plantedOpen && (
           <PlantedAreaForm
@@ -1256,6 +1291,107 @@ function ResultLinks({ tasks }: { tasks: ScheduledTask[] }) {
           หน้าแปลง {reported[0].subPlot.name}
         </PlotLink>
       )}
+    </div>
+  );
+}
+
+/** Step 40b: one day of the month calendar — what can be done that day, assign or report from here. */
+function DayPanel({
+  day,
+  today,
+  tasks,
+  plotsTotal,
+  plotsWithDates,
+  canManage,
+  canAssign,
+  canReport,
+  onAssign,
+  onReport,
+  onSetDates,
+}: {
+  day: string;
+  today: string;
+  tasks: ScheduledTask[];
+  plotsTotal: number;
+  plotsWithDates: number;
+  canManage: boolean;
+  canAssign: boolean;
+  canReport: boolean;
+  onAssign: (tasks: ScheduledTask[]) => void;
+  onReport: (tasks: ScheduledTask[]) => void;
+  onSetDates: (kind: "plant" | "cut" | "plan") => void;
+}) {
+  const groups = groupTasks(tasks).sort((a, b) => STATUS_RANK[a.worst.status] - STATUS_RANK[b.worst.status]);
+  const open = tasks.filter((t) => t.status !== "done");
+  const unassigned = open.filter((t) => !t.assignment);
+
+  if (!groups.length)
+    return (
+      <div className="space-y-3 text-sm text-slate-600">
+        <p className="rounded-xl bg-slate-50 p-4 text-center text-base font-medium text-slate-700">วันนี้ยังไม่มีงานตามแผน</p>
+        <p>
+          งานในปฏิทินคำนวณอัตโนมัติจาก<b>วันปลูก</b>และ<b>วันตัด</b>ของแต่ละแปลง ตอนนี้มีแปลงที่ตั้งวันแล้ว{" "}
+          <b>
+            {plotsWithDates} จาก {plotsTotal} แปลง
+          </b>{" "}
+          แปลงที่ยังไม่มีวันจะยังไม่มีงานขึ้นครับ
+        </p>
+        {canManage && (
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" onClick={() => onSetDates("plant")}>
+              <Sprout className="size-4" aria-hidden /> ตั้งวันเพาะปลูก
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => onSetDates("cut")}>
+              <Scissors className="size-4" aria-hidden /> บันทึกวันตัด
+            </Button>
+          </div>
+        )}
+        {canReport && day <= today && (
+          <button type="button" className="text-sm font-medium text-emerald-700 underline" onClick={() => onReport([])}>
+            + รายงานงานนอกแผนของวันนี้
+          </button>
+        )}
+      </div>
+    );
+
+  return (
+    <div className="space-y-3">
+      {canAssign && unassigned.length > 0 && (
+        <Button type="button" className="w-full" onClick={() => onAssign(unassigned)}>
+          <UserPlus className="size-4" aria-hidden /> มอบหมายงานที่ยังไม่มีคน ({groupTasks(unassigned).length} งาน)
+        </Button>
+      )}
+      <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+        {groups.map((g) => {
+          const t = g.first;
+          const c = PLAN_COLOR[planTypeOf(t.template.kind)] ?? PLAN_COLOR.other;
+          const who = [...new Set(g.tasks.map((x) => x.assignment?.assigneeName).filter(Boolean))].join(", ");
+          const pending = g.tasks.filter((x) => x.status !== "done");
+          return (
+            <li key={g.key} className="flex flex-wrap items-center gap-2 p-3" style={{ borderLeft: `5px solid ${c.bar}` }}>
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-slate-900">
+                  {t.template.name} <TaskStatusBadge task={g.worst} today={today} />
+                </p>
+                <p className="text-xs text-slate-500">
+                  {t.subPlot.source} · {g.tasks.map((x) => x.subPlot.name).join(", ")} · {rai(g.area)} ไร่ · ทำได้ {windowLabel(t)}
+                </p>
+                <p className={clsx("text-xs", who ? "text-emerald-700" : "text-amber-700")}>{who ? `ผู้รับผิดชอบ: ${who}` : "ยังไม่มอบหมาย"}</p>
+              </div>
+              {pending.length > 0 && canAssign && (
+                <button type="button" className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={() => onAssign(pending)}>
+                  มอบหมาย
+                </button>
+              )}
+              {pending.length > 0 && canReport && day <= today && (
+                <button type="button" className="rounded-lg bg-[#166534] px-3 py-1.5 text-sm font-medium text-white" onClick={() => onReport(pending)}>
+                  รายงานผล
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

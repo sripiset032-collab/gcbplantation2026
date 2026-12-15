@@ -156,16 +156,19 @@ export function CalendarMonth({ tasks, today, onPickDay, onOpen }: { tasks: Sche
           return (
             <div
               key={d}
+              role="button"
+              tabIndex={0}
+              aria-label={`ดูงานวันที่ ${day(d)}`}
+              onClick={() => onPickDay(d)}
+              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onPickDay(d)}
               className={clsx(
-                "min-h-20 rounded-lg border p-1 sm:min-h-24",
+                "min-h-20 cursor-pointer rounded-lg border p-1 hover:border-emerald-300 hover:bg-emerald-50/30 sm:min-h-24",
                 d === today ? "border-2 border-[#166534] bg-emerald-50/40" : "border-slate-100",
                 out && "bg-slate-50/70 text-slate-400",
               )}
             >
-              <button type="button" onClick={() => onPickDay(d)} className="mb-0.5 w-full text-left font-medium text-slate-600 hover:text-emerald-800">
-                {day(d)}
-              </button>
-              <div className="space-y-0.5">
+              <p className="mb-0.5 w-full text-left font-medium text-slate-600">{day(d)}</p>
+              <div className="space-y-0.5" onClick={(e) => e.stopPropagation()}>
                 {list.slice(0, 3).map((g) => (
                   <Chip key={g.key} g={g} onClick={() => onOpen(g)} compact />
                 ))}
