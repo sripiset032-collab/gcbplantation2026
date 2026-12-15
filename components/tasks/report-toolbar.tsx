@@ -2,13 +2,18 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
-import { ArrowLeft, ChevronLeft, ChevronRight, FileDown } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
+import { PdfButton } from "@/components/print/pdf-button";
+import { isStandalone, runPdfAgentIfRequested } from "@/lib/pdf-capture";
 
 /** Back link, day navigation and "save as PDF" for the daily report. `?print=1` opens print right away. */
 export function ReportToolbar({ title, date, prev, next, today }: { title: string; date: string; prev: string; next: string; today: string }) {
   useEffect(() => {
     document.title = title;
-    if (new URLSearchParams(window.location.search).get("print") !== "1") return;
+    // inside the hidden PDF iframe: build the file instead of printing
+    if (runPdfAgentIfRequested(".rp-sheet")) return;
+    // window.print() does nothing in the installed iPhone app; the button makes a PDF file there
+    if (new URLSearchParams(window.location.search).get("print") !== "1" || isStandalone()) return;
     let cancelled = false;
     const fonts = document.fonts?.ready ?? Promise.resolve();
     // wait for fonts and photos before opening the print dialog
@@ -39,16 +44,7 @@ export function ReportToolbar({ title, date, prev, next, today }: { title: strin
           </Link>
         )}
       </div>
-      <div className="flex flex-col items-end gap-1">
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 font-medium text-white shadow-sm hover:bg-emerald-800"
-        >
-          <FileDown className="size-4" aria-hidden /> ดาวน์โหลด PDF / พิมพ์
-        </button>
-        <p className="text-xs text-slate-500">เลือกเครื่องพิมพ์เป็น &ldquo;บันทึกเป็น PDF&rdquo;</p>
-      </div>
+      <PdfButton title={title} printHint="เลือกเครื่องพิมพ์เป็น “บันทึกเป็น PDF”" />
     </div>
   );
 }
