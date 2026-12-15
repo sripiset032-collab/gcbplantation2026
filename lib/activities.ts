@@ -365,6 +365,26 @@ export async function loadActivities(options: {
 }): Promise<ActivitiesData> {
   const { plants, selectedPlant, profile } = options;
   const supabase = await createClient();
+  const today = todayInBangkok();
+
+  // Speed-up: everything that does not depend on another query starts at once
+  // (was 4 rounds one after another).
+  // Promise.resolve: a Supabase query only starts once something awaits it
+  const detailPromise = Promise.resolve(
+    supabase
+      .from("activities")
+      .select("id, " + DETAIL_COLUMNS.join(", "))
+      .order("created_at", { ascending: false })
+      .limit(1000),
+  );
+  const machinesPromise = loadMachineNames(supabase);
+  const cutRawPromise = loadCutLogRaw(supabase, selectedPlant?.id ?? null);
+  const laterPromise = Promise.all([
+    loadActivityExpenses(supabase, selectedPlant?.id ?? null),
+    loadCropTasks(supabase, { today, plantId: selectedPlant?.id ?? null }).catch(() => null),
+    supabase.from("activity_expense_links").select("expense_id, activity_group_id").limit(5000),
+    supabase.from("operation_targets").select("*"),
+  ]);
 
   const [plantRes, subPlotRes, stageRes, activityRes, profileRes, cut, areaRes] = await Promise.all([
     supabase.from("v_plant_summary").select("plant_id, overhead_cost"),
@@ -382,11 +402,7 @@ export async function loadActivities(options: {
     supabase.from("activities").select("id, work_areas").not("work_areas", "is", null).limit(2000),
   ]);
   // Step 29b (separate query: the view predates these columns; error = SQL not run yet)
-  const detailRes = await supabase
-    .from("activities")
-    .select("id, " + DETAIL_COLUMNS.join(", "))
-    .order("created_at", { ascending: false })
-    .limit(1000);
+  const detailRes = await detailPromise;
   const detailsReady = !detailRes.error;
   const detailsById = new Map(
     ((detailRes.data ?? []) as unknown as Record<string, unknown>[]).map((r) => [String(r.id), parseDetails(r)] as const).filter(([, d]) => d !== null),
@@ -396,9 +412,8 @@ export async function loadActivities(options: {
 
   const firstError = plantRes.error ?? subPlotRes.error ?? stageRes.error ?? activityRes.error ?? profileRes.error;
   if (firstError) throw new Error(`โหลดข้อมูลกิจกรรมไม่สำเร็จ: ${firstError.message}`);
-  const cutLogPromise = loadCutLog(supabase, selectedPlant?.id ?? null, subPlotRes.data ?? []);
+  const cutLogPromise = cutRawPromise.then((raw) => buildCutLog(raw, subPlotRes.data ?? []));
 
-  const today = todayInBangkok();
   const overhead = new Map((plantRes.data ?? []).map((p) => [p.plant_id as string, n(p.overhead_cost)]));
   const names = new Map((profileRes.data ?? []).map((p) => [p.id as string, (p.full_name as string) || null]));
   const subPlotRows = (subPlotRes.data ?? []) as SubPlotSummaryRow[];
@@ -408,6 +423,13 @@ export async function loadActivities(options: {
   const inScope = (plantId: string) => !selectedPlant || plantId === selectedPlant.id;
   const plantById = new Map(plants.map((p) => [p.id, p]));
   const subPlotById = new Map(subPlotRows.map((s) => [s.sub_plot_id, s]));
+  const stageByKey = new Map(stageRows.map((r) => [`${r.sub_plot_id}|${r.stage_index}`, r]));
+  const activitiesByPlot = new Map<string, ActivityRow[]>();
+  for (const a of activityRows) {
+    const list = activitiesByPlot.get(a.sub_plot_id);
+    if (list) list.push(a);
+    else activitiesByPlot.set(a.sub_plot_id, [a]);
+  }
 
   const groups: PlantGroup[] = plants
     .filter((p) => inScope(p.id))
@@ -421,7 +443,7 @@ export async function loadActivities(options: {
         .filter((s) => s.plant_id === plant.id)
         .map((s) => {
           const stages: StageProgress[] = STAGES.map((name, index) => {
-            const row = stageRows.find((r) => r.sub_plot_id === s.sub_plot_id && r.stage_index === index);
+            const row = stageByKey.get(`${s.sub_plot_id}|${index}`);
             return {
               index,
               name,
@@ -430,7 +452,7 @@ export async function loadActivities(options: {
               count: n(row?.activity_count),
             };
           });
-          const rows = activityRows.filter((a) => a.sub_plot_id === s.sub_plot_id);
+          const rows = activitiesByPlot.get(s.sub_plot_id) ?? [];
           return {
             id: s.sub_plot_id,
             plantId: s.plant_id,
@@ -498,17 +520,11 @@ export async function loadActivities(options: {
       .map((s) => ({ id: s.sub_plot_id, plantId: s.plant_id, name: s.name, areaRai: n(s.area_rai) })),
     workAreasReady,
     detailsReady,
-    machines: await loadMachineNames(supabase),
+    machines: await machinesPromise,
   };
 
   const entries = groupActivities(activities).sort((x, y) => (x.createdAt < y.createdAt ? 1 : -1));
-  const [cutLog, expensesRes, calendar, linkRes, targetRes] = await Promise.all([
-    cutLogPromise,
-    loadActivityExpenses(supabase, selectedPlant?.id ?? null),
-    loadCropTasks(supabase, { today, plantId: selectedPlant?.id ?? null }).catch(() => null),
-    supabase.from("activity_expense_links").select("expense_id, activity_group_id").limit(5000),
-    supabase.from("operation_targets").select("*"),
-  ]);
+  const [cutLog, [expensesRes, calendar, linkRes, targetRes]] = await Promise.all([cutLogPromise, laterPromise]);
   const expenseLinks: Record<string, string> = {};
   for (const r of (linkRes.error ? [] : (linkRes.data ?? [])) as { expense_id: string; activity_group_id: string }[]) expenseLinks[r.expense_id] = r.activity_group_id;
   const targets: OperationTargets[] = ((targetRes.error ? [] : (targetRes.data ?? [])) as Record<string, unknown>[]).map((r) => ({
@@ -558,11 +574,18 @@ export async function loadActivities(options: {
 type Supa = Awaited<ReturnType<typeof createClient>>;
 
 /** Step 24: deliveries (and their per-plot split) as harvest rows: date · plot · tons · ไร่ที่ตัด */
-async function loadCutLog(supabase: Supa, plantId: string | null, subPlots: { sub_plot_id?: string; name?: string; area_rai?: unknown }[]): Promise<CutLogRow[]> {
+async function loadCutLogRaw(supabase: Supa, plantId: string | null) {
   const since = new Date(Date.now() - 400 * 86_400_000).toISOString().slice(0, 10);
   let q = supabase.from("deliveries").select("*").gte("delivery_date", since).order("delivery_date", { ascending: false }).limit(3000);
   if (plantId) q = q.eq("plant_id", plantId);
-  const [delRes, splitRes] = await Promise.all([q, supabase.from("delivery_plots").select("*")]);
+  const [delRes, splitRes] = await Promise.all([q, supabase.from("delivery_plots").select("*").limit(20000)]);
+  return { delRes, splitRes };
+}
+
+function buildCutLog(
+  { delRes, splitRes }: Awaited<ReturnType<typeof loadCutLogRaw>>,
+  subPlots: { sub_plot_id?: string; name?: string; area_rai?: unknown }[],
+): CutLogRow[] {
   if (delRes.error) return [];
   const plot = new Map(subPlots.map((s) => [String(s.sub_plot_id), { name: String(s.name ?? ""), area: n(s.area_rai) }]));
   const splits = new Map<string, { sub_plot_id: string; tons: unknown; rai?: unknown }[]>();

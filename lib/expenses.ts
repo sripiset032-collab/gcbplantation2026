@@ -124,10 +124,12 @@ export async function loadExpenses(options: {
   // Step 31: เลขที่ DN ของรายการค่าหญ้าอัตโนมัติ (โหลดครั้งเดียว ไม่ยิงต่อแถว)
   const deliveryIds = [...new Set(((expenseRes.data ?? []) as ExpenseRow[]).map((e) => e.delivery_id).filter((x): x is string => Boolean(x)))];
   const dnById = new Map<string, string>();
-  for (let i = 0; i < deliveryIds.length; i += 200) {
-    const { data: dns } = await supabase.from("deliveries").select("id, dn_number").in("id", deliveryIds.slice(i, i + 200));
+  // Speed-up: all chunks at once instead of one after another
+  const chunks: string[][] = [];
+  for (let i = 0; i < deliveryIds.length; i += 200) chunks.push(deliveryIds.slice(i, i + 200));
+  const dnResults = await Promise.all(chunks.map((c) => supabase.from("deliveries").select("id, dn_number").in("id", c)));
+  for (const { data: dns } of dnResults)
     for (const d of (dns ?? []) as { id: string; dn_number: string | null }[]) if (d.dn_number) dnById.set(d.id, d.dn_number);
-  }
 
   const plantById = new Map(plants.map((p) => [p.id, p]));
   const subPlots = (subPlotRes.data ?? []) as { id: string; plant_id: string; name: string }[];

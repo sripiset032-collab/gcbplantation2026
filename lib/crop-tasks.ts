@@ -319,6 +319,9 @@ export interface CropTaskData {
   tasks: ScheduledTask[];
 }
 
+/** sub_plots columns used by the calendar (steps 17b, 36 add the optional ones). */
+const SUB_PLOT_COLUMNS = "id, plant_id, name, area_rai, planting_date, last_cut_date, planting_date_approx, planting_plan_date, planted_rai";
+
 const num = (v: unknown): number | null => (v === null || v === undefined || v === "" ? null : Number(v));
 
 /** Loads templates, sub-plots and logs with any Supabase client (user or service key). */
@@ -326,14 +329,20 @@ export async function loadCropTasks(
   supabase: SupabaseClient,
   opts: { today: string; plantId?: string | null },
 ): Promise<CropTaskData> {
-  let spQuery = supabase.from("sub_plots").select("*").order("name");
-  if (opts.plantId) spQuery = spQuery.eq("plant_id", opts.plantId);
   // Templates, sub-plots and plants in one parallel round trip.
-  const [tplRes, spRes, plantRes] = await Promise.all([
+  // Sub-plots: only the columns the calendar needs (not the large map outline);
+  // falls back to "*" when an optional column's SQL step has not been run yet.
+  const spSelect = (cols: string) => {
+    let q = supabase.from("sub_plots").select(cols).order("name");
+    if (opts.plantId) q = q.eq("plant_id", opts.plantId);
+    return q;
+  };
+  const [tplRes, spFirst, plantRes] = await Promise.all([
     supabase.from("crop_task_templates").select("*").order("sort_order"),
-    spQuery,
+    spSelect(SUB_PLOT_COLUMNS),
     supabase.from("plants").select("*"),
   ]);
+  const spRes = spFirst.error ? await spSelect("*") : spFirst;
   const ready = !tplRes.error;
   const allTemplates: TaskTemplate[] = ready
     ? ((tplRes.data ?? []) as TemplateRow[])
@@ -369,7 +378,7 @@ export async function loadCropTasks(
     planting_plan_date?: string | null;
     planted_rai?: number | string | null;
   };
-  const subPlots: ScheduleSubPlot[] = ((spRes.data ?? []) as SpRow[]).map((r) => {
+  const subPlots: ScheduleSubPlot[] = ((spRes.data ?? []) as unknown as SpRow[]).map((r) => {
     const p = plantInfo.get(r.plant_id);
     return {
       id: r.id,
@@ -389,44 +398,46 @@ export async function loadCropTasks(
   await applyCutRounds(supabase, subPlots, tplRes.error ? DEFAULT_TEMPLATES : allTemplates);
   subPlots.sort((a, b) => a.source.localeCompare(b.source, "th") || a.name.localeCompare(b.name, "th", { numeric: true }));
 
-  let logs: TaskLog[] = [];
-  let assignments: TaskAssignment[] = [];
-  let assignReady = false;
+  // Speed-up: assignments, reports and logs no longer wait for each other
+  // (was 5 round trips one after another, now 2: the three lists, then one name lookup).
   const starts = [...new Set(subPlots.map((s) => currentCycle(s)?.start).filter(Boolean))] as string[];
-  {
-    let aq = supabase.from("crop_task_assignments").select("*");
-    aq = starts.length ? aq.in("cycle_start", starts) : aq.limit(1);
-    if (opts.plantId) aq = aq.eq("plant_id", opts.plantId);
-    const { data, error } = await aq;
-    assignReady = !error;
-    const rows = starts.length && !error ? ((data ?? []) as Record<string, unknown>[]) : [];
-    const ids = [...new Set(rows.map((r) => String(r.assignee_id)))];
-    const names = new Map<string, string>();
-    if (ids.length) {
-      const { data: profs } = await supabase.from("profiles").select("id, full_name").in("id", ids);
-      for (const p of (profs ?? []) as { id: string; full_name: string }[]) names.set(p.id, p.full_name);
-    }
-    assignments = rows.map((r) => ({
-      id: String(r.id),
-      subPlotId: String(r.sub_plot_id),
-      templateCode: String(r.template_code),
-      cycleStart: String(r.cycle_start).slice(0, 10),
-      assigneeId: String(r.assignee_id),
-      assigneeName: names.get(String(r.assignee_id)) || "ผู้ใช้",
-      assignedBy: (r.assigned_by as string | null) ?? null,
-      note: String(r.note ?? ""),
-      assignedAt: String(r.assigned_at ?? ""),
-      notifiedAt: (r.notified_at as string | null) ?? null,
-      notifyError: (r.notify_error as string | null) ?? null,
-    }));
+  const noRows = Promise.resolve({ data: [] as Record<string, unknown>[], error: null });
+  let aq = supabase.from("crop_task_assignments").select("*");
+  aq = starts.length ? aq.in("cycle_start", starts) : aq.limit(1);
+  if (opts.plantId) aq = aq.eq("plant_id", opts.plantId);
+  let rq = supabase.from("crop_task_reports").select("sub_plot_id, template_code, cycle_start, report_date, activity_group_id, result").eq("kind", "plan").in("cycle_start", starts);
+  if (opts.plantId) rq = rq.eq("plant_id", opts.plantId);
+  let lq = supabase.from("crop_task_logs").select("*").in("cycle_start", starts);
+  if (opts.plantId) lq = lq.eq("plant_id", opts.plantId);
+  const [aRes, rRes, lRes] = await Promise.all([aq, starts.length ? rq : noRows, ready && starts.length ? lq : noRows]);
+
+  const assignReady = !aRes.error;
+  const aRows = starts.length && !aRes.error ? ((aRes.data ?? []) as Record<string, unknown>[]) : [];
+  const logRows = lRes.error ? [] : ((lRes.data ?? []) as Record<string, unknown>[]);
+  const personIds = [
+    ...new Set([...aRows.map((r) => String(r.assignee_id)), ...(logRows.map((r) => r.created_by).filter(Boolean) as string[])]),
+  ];
+  const names = new Map<string, string>();
+  if (personIds.length) {
+    const { data: profs } = await supabase.from("profiles").select("id, full_name").in("id", personIds);
+    for (const p of (profs ?? []) as { id: string; full_name: string }[]) names.set(p.id, p.full_name);
   }
-  let reportRows: Parameters<typeof buildSchedule>[5] = [];
-  if (starts.length) {
-    let rq = supabase.from("crop_task_reports").select("sub_plot_id, template_code, cycle_start, report_date, activity_group_id, result").eq("kind", "plan").in("cycle_start", starts);
-    if (opts.plantId) rq = rq.eq("plant_id", opts.plantId);
-    const { data, error } = await rq;
-    if (!error)
-      reportRows = ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+  const assignments: TaskAssignment[] = aRows.map((r) => ({
+    id: String(r.id),
+    subPlotId: String(r.sub_plot_id),
+    templateCode: String(r.template_code),
+    cycleStart: String(r.cycle_start).slice(0, 10),
+    assigneeId: String(r.assignee_id),
+    assigneeName: names.get(String(r.assignee_id)) || "ผู้ใช้",
+    assignedBy: (r.assigned_by as string | null) ?? null,
+    note: String(r.note ?? ""),
+    assignedAt: String(r.assigned_at ?? ""),
+    notifiedAt: (r.notified_at as string | null) ?? null,
+    notifyError: (r.notify_error as string | null) ?? null,
+  }));
+  const reportRows: Parameters<typeof buildSchedule>[5] = rRes.error
+    ? []
+    : ((rRes.data ?? []) as Record<string, unknown>[]).map((r) => ({
         subPlotId: String(r.sub_plot_id),
         templateCode: String(r.template_code),
         cycleStart: String(r.cycle_start).slice(0, 10),
@@ -434,39 +445,24 @@ export async function loadCropTasks(
         activityGroupId: (r.activity_group_id as string | null) ?? null,
         result: String(r.result),
       }));
-  }
-  if (ready) {
-    if (starts.length) {
-      let q = supabase.from("crop_task_logs").select("*").in("cycle_start", starts);
-      if (opts.plantId) q = q.eq("plant_id", opts.plantId);
-      const { data } = await q;
-      const rows = (data ?? []) as Record<string, unknown>[];
-      const creatorIds = [...new Set(rows.map((r) => r.created_by).filter(Boolean))] as string[];
-      const names = new Map<string, string>();
-      if (creatorIds.length) {
-        const { data: profs } = await supabase.from("profiles").select("id, full_name").in("id", creatorIds);
-        for (const p of (profs ?? []) as { id: string; full_name: string }[]) names.set(p.id, p.full_name);
-      }
-      logs = rows.map((r) => ({
-        id: String(r.id),
-        plantId: String(r.plant_id),
-        subPlotId: String(r.sub_plot_id),
-        templateCode: String(r.template_code),
-        cycleStart: String(r.cycle_start).slice(0, 10),
-        doneDate: String(r.done_date).slice(0, 10),
-        hours: num(r.hours),
-        answer: r.answer === null || r.answer === undefined ? null : Boolean(r.answer),
-        amountKg: num(r.amount_kg),
-        stemDiameterCm: num(r.stem_diameter_cm),
-        stemHeightCm: num(r.stem_height_cm),
-        stemsPerClump: num(r.stems_per_clump),
-        note: String(r.note ?? ""),
-        skipped: Boolean(r.skipped),
-        createdBy: (r.created_by as string | null) ?? null,
-        creatorName: r.created_by ? names.get(String(r.created_by)) ?? null : null,
-      }));
-    }
-  }
+  const logs: TaskLog[] = logRows.map((r) => ({
+    id: String(r.id),
+    plantId: String(r.plant_id),
+    subPlotId: String(r.sub_plot_id),
+    templateCode: String(r.template_code),
+    cycleStart: String(r.cycle_start).slice(0, 10),
+    doneDate: String(r.done_date).slice(0, 10),
+    hours: num(r.hours),
+    answer: r.answer === null || r.answer === undefined ? null : Boolean(r.answer),
+    amountKg: num(r.amount_kg),
+    stemDiameterCm: num(r.stem_diameter_cm),
+    stemHeightCm: num(r.stem_height_cm),
+    stemsPerClump: num(r.stems_per_clump),
+    note: String(r.note ?? ""),
+    skipped: Boolean(r.skipped),
+    createdBy: (r.created_by as string | null) ?? null,
+    creatorName: r.created_by ? names.get(String(r.created_by)) ?? null : null,
+  }));
 
   const firstTpl = ((tplRes.data ?? []) as TemplateRow[])[0];
   return {
