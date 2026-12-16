@@ -13,6 +13,17 @@ export const C = {
   sub: "#64748B",
   border: "#DCE5E1",
   costBar: "#8FA3B8",
+  /** step 47b: brighter, soft greens for header + section bars */
+  bright: "#1FA774",
+  brightEnd: "#45C390",
+  bannerFrom: "#0C7A55",
+  bannerMid: "#17996A",
+  bannerTo: "#3DBE8A",
+  headFrom: "#13A06E",
+  headTo: "#4CC795",
+  /** true → section bars use dark text (mint style) */
+  headLight: false,
+  headText: "#0B5E43",
 };
 
 /** Category colours (validated categorical palette); colour follows the category name. */
@@ -82,15 +93,18 @@ export function Section({
       style={{ borderColor: C.border }}
     >
       <header
-        className={`flex items-center gap-2 text-white ${report ? "px-3 py-1.5" : "flex-wrap px-4 py-2.5"}`}
-        style={{ background: `linear-gradient(100deg, ${C.forest} 0%, ${C.emerald} 78%, #1E9A6C 100%)` }}
+        className={`flex items-center gap-2 ${C.headLight ? "" : "text-white"} ${report ? "px-3 py-1.5" : "flex-wrap px-4 py-2.5"}`}
+        style={{ background: `linear-gradient(100deg, ${C.headFrom} 0%, ${C.headTo} 100%)`, color: C.headLight ? C.headText : undefined }}
       >
-        <span className={`grid shrink-0 place-items-center rounded-lg bg-white/15 ring-1 ring-white/25 ${report ? "size-5" : "size-7"}`}>
-          <Icon className={report ? "size-3.5" : "size-4"} style={{ color: "#F3D77A" }} aria-hidden />
+        <span
+          className={`grid shrink-0 place-items-center rounded-lg ${C.headLight ? "" : "bg-white/20 ring-1 ring-white/30"} ${report ? "size-5" : "size-7"}`}
+          style={C.headLight ? { background: C.bright, color: "white" } : undefined}
+        >
+          <Icon className={report ? "size-3.5" : "size-4"} style={{ color: C.headLight ? "white" : "#FFF3C4" }} aria-hidden />
         </span>
         <h2 className={`min-w-0 font-bold ${report ? "truncate" : ""} tracking-tight ${report ? "text-[12.5px]" : "text-[15px]"}`}>
           {title}
-          {hint && <span className={`ml-1.5 font-normal text-white/75 ${report ? "text-[10px]" : "text-xs"}`}>{hint}</span>}
+          {hint && <span className={`ml-1.5 font-normal opacity-75 ${report ? "text-[10px]" : "text-xs"}`}>{hint}</span>}
         </h2>
         {right && <div className="ml-auto shrink-0 max-sm:w-full max-sm:[&>*]:justify-end">{right}</div>}
       </header>
@@ -118,7 +132,7 @@ export function Bar({
     <div className="relative w-full rounded-full bg-slate-200/80" style={{ height }} role="img" aria-label={label}>
       <div
         className="h-full rounded-full"
-        style={{ width: `${w}%`, minWidth: w > 0 ? height : 0, background: `linear-gradient(90deg, ${color}, ${color === C.emerald ? "#2FB07E" : color})` }}
+        style={{ width: `${w}%`, minWidth: w > 0 ? height : 0, background: `linear-gradient(90deg, ${color === C.emerald ? C.bright : color}, ${color === C.emerald ? C.brightEnd : color})` }}
       />
       {tick != null && tick > 0 && (
         <span

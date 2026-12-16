@@ -35,13 +35,13 @@ export function ProductChart({ rows, label, report = false }: { rows: ProductRow
         ) : (
           <div className="flex items-center gap-2">
             <Legend />
-            <div className="flex rounded-full bg-white/15 p-0.5 text-[11px] ring-1 ring-white/20">
+            <div className={`flex rounded-full p-0.5 text-[11px] ring-1 ${C.headLight ? "bg-white/70 ring-emerald-200" : "bg-white/15 ring-white/20"}`}>
               {(["tons", "revenue"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
                   onClick={() => setMode(m)}
-                  className={`rounded-full px-2 py-0.5 font-semibold transition ${mode === m ? "bg-white text-[#064E3B]" : "text-white/85 hover:text-white"}`}
+                  className={`rounded-full px-2 py-0.5 font-semibold transition ${mode === m ? "bg-white text-[#064E3B]" : C.headLight ? "text-[#0B5E43]/80" : "text-white/85 hover:text-white"}`}
                 >
                   {m === "tons" ? "ตัน" : "รายได้"}
                 </button>
@@ -63,7 +63,7 @@ export function ProductChart({ rows, label, report = false }: { rows: ProductRow
                   <rect x={cx - bw - 2} y={y(v.plan)} width={bw} height={Math.max(0, y(0) - y(v.plan))} rx={4} fill="#F2FAF5" stroke="#7FCBA0" strokeWidth={1.5}>
                     <title>{`${r.product} แผน ${fmt(v.plan)}`}</title>
                   </rect>
-                  <rect x={cx + 2} y={y(v.actual)} width={bw} height={Math.max(0, y(0) - y(v.actual))} rx={4} fill={C.emerald}>
+                  <rect x={cx + 2} y={y(v.actual)} width={bw} height={Math.max(0, y(0) - y(v.actual))} rx={4} fill={C.bright}>
                     <title>{`${r.product} จริง ${fmt(v.actual)}`}</title>
                   </rect>
                   <text x={cx - bw / 2 - 2} y={y(v.plan) - 4} textAnchor="middle" fontSize={fs} fill={C.sub}>
@@ -127,7 +127,7 @@ function Legend({ report = false }: { report?: boolean }) {
         <span className="size-2.5 rounded-sm border-[1.5px] bg-[#F2FAF5]" style={{ borderColor: "#7FCBA0" }} aria-hidden /> แผน
       </span>
       <span className="inline-flex items-center gap-1">
-        <span className="size-2.5 rounded-sm" style={{ background: C.emerald }} aria-hidden /> จริง
+        <span className="size-2.5 rounded-sm" style={{ background: C.bright }} aria-hidden /> จริง
       </span>
     </span>
   );

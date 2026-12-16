@@ -76,11 +76,11 @@ export function TrendChart({ months, showProfit, report = false }: { months: Tre
               disabled={report}
               onClick={() => setOn((s) => ({ ...s, [l.key]: !s[l.key] }))}
               aria-pressed={on[l.key]}
-              className={`inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 ring-1 ring-white/20 transition ${report ? "text-[9px]" : "text-[11px] hover:bg-white/25"} ${on[l.key] ? "" : "opacity-45 line-through"}`}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ring-1 transition ${C.headLight ? "bg-white/80 ring-emerald-200" : "bg-white/15 ring-white/20"} ${report ? "text-[9px]" : "text-[11px] hover:bg-white/25"} ${on[l.key] ? "" : "opacity-45 line-through"}`}
             >
               {l.line ? (
                 <svg width="16" height="8" aria-hidden>
-                  <line x1="1" y1="4" x2="15" y2="4" stroke="white" strokeWidth="2" strokeDasharray={"dashed" in l ? "3 2" : undefined} />
+                  <line x1="1" y1="4" x2="15" y2="4" stroke={C.headLight ? C.headText : "white"} strokeWidth="2" strokeDasharray={"dashed" in l ? "3 2" : undefined} />
                   <circle cx="8" cy="4" r="2.5" fill={l.color} stroke="white" strokeWidth="1" />
                 </svg>
               ) : (

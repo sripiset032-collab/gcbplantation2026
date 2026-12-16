@@ -9,7 +9,7 @@ export function ExecHeader({ data, report = false, subtitle, children }: { data:
   return (
     <section
       className={`relative overflow-hidden text-white ${report ? "rounded-[12px]" : "rounded-[16px] shadow-[0_10px_30px_-14px_rgba(6,78,59,0.55)]"}`}
-      style={{ background: `linear-gradient(105deg, ${C.forest} 0%, #0A5E46 45%, ${C.emerald} 100%)` }}
+      style={{ background: `linear-gradient(105deg, ${C.bannerFrom} 0%, ${C.bannerMid} 45%, ${C.bannerTo} 100%)` }}
     >
       <div
         className="absolute inset-y-0 right-0 w-[62%] bg-cover bg-center"
