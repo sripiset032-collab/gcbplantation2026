@@ -167,6 +167,12 @@ export async function buildOpsMapPng(m: OpsMapPlant, baseUrl: string): Promise<B
   // ---- circles
   for (const c of m.circles) {
     const rgb = hex(c.color);
+    if (c.pts) {
+      // step 48b: rectangle / hand-drawn area
+      fillRing(c.pts, rgb, 0.5);
+      outline([...c.pts, c.pts[0]], [255, 255, 255], 1, 3);
+      continue;
+    }
     const cx = X(c.lng);
     const cy = Y(c.lat);
     const rx = (c.r / mx / (e - w)) * W;

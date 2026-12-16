@@ -45,9 +45,13 @@ export function ReportMap({ plots, width = 340, height = 170 }: { plots: ReportM
             {ring.length > 2 && (
               <polygon points={ring.map(([lng, lat]) => `${X(xs(lng)).toFixed(1)},${Y(ys(lat)).toFixed(1)}`).join(" ")} fill="#ffffff14" stroke="#fde047" strokeWidth={1.6} />
             )}
-            {p.circles.map((c, i) => (
-              <circle key={i} cx={X(xs(c.lng))} cy={Y(ys(c.lat))} r={Math.max(1.5, c.r * scale)} fill="#0ea5e966" stroke="#38bdf8" strokeWidth={1} />
-            ))}
+            {p.circles.map((c, i) =>
+              c.pts ? (
+                <polygon key={i} points={c.pts.map(([lng, lat]) => `${X(xs(lng)).toFixed(1)},${Y(ys(lat)).toFixed(1)}`).join(" ")} fill="#0ea5e966" stroke="#38bdf8" strokeWidth={1} />
+              ) : (
+                <circle key={i} cx={X(xs(c.lng))} cy={Y(ys(c.lat))} r={Math.max(1.5, c.r * scale)} fill="#0ea5e966" stroke="#38bdf8" strokeWidth={1} />
+              ),
+            )}
             {cx !== null && cy !== null && (
               <text x={cx} y={cy} fill="#fff" fontSize={11} fontWeight={700} textAnchor="middle" style={{ paintOrder: "stroke", stroke: "#0008", strokeWidth: 3 }}>
                 {p.name}

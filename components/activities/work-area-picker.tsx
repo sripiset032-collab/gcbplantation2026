@@ -6,6 +6,7 @@ import { LoaderCircle, MapPinned } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { getWorkMapData, type WorkMapData } from "@/app/(app)/activities/work-area-actions";
 import type { WorkCircle } from "@/lib/work-areas";
+import type { WorkShapeMode } from "@/components/activities/work-area-map";
 
 // The map library loads only when someone opens the drawing dialog.
 const WorkAreaMap = dynamic(() => import("@/components/activities/work-area-map"), {
@@ -30,6 +31,7 @@ export function WorkAreaPicker({
   areaRai,
   onChange,
   raiOption = true,
+  defaultShape,
   label,
   className,
 }: {
@@ -41,6 +43,8 @@ export function WorkAreaPicker({
   areaRai: number | null;
   onChange: (circles: WorkCircle[], areaRai: number, useAsRai: boolean) => void;
   raiOption?: boolean;
+  /** shape picked when the map opens: circle (default), rect, poly */
+  defaultShape?: WorkShapeMode;
   /** button text when nothing is drawn yet */
   label?: string;
   className?: string;
@@ -68,7 +72,7 @@ export function WorkAreaPicker({
       >
         <MapPinned className="size-3.5" aria-hidden />
         {circles.length
-          ? `วาดไว้ ${circles.length} วง${areaRai !== null ? ` ≈ ${areaRai.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่` : ""} · แก้`
+          ? `วาดไว้ ${circles.length} รูป${areaRai !== null ? ` ≈ ${areaRai.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่` : ""} · แก้`
           : (label ?? "วาดพื้นที่ที่ทำบนแผนที่")}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title={`พื้นที่ที่ทำ · ${plotName}`} size="lg">
@@ -81,6 +85,7 @@ export function WorkAreaPicker({
             data={data}
             initial={circles}
             raiOption={raiOption}
+            defaultShape={defaultShape ?? (circles.some((c) => c.pts) ? "rect" : "circle")}
             onCancel={() => setOpen(false)}
             onConfirm={(c, area, useAsRai) => {
               onChange(c, area, useAsRai);

@@ -561,7 +561,8 @@ export default function MapWorkspace({
       const color = STAGE_COLORS[w.stageIndex] ?? "#f97316";
       const plotName = plotById.get(w.subPlotId)?.name ?? "";
       for (const c of w.circles) {
-        L.circle([c.lat, c.lng], { radius: c.r, color, weight: 2, fillColor: color, fillOpacity: 0.35, pane: "growth" })
+        const style = { color, weight: 2, fillColor: color, fillOpacity: 0.35, pane: "growth" };
+        (c.pts ? L.polygon(c.pts.map(([lng, lat]) => [lat, lng] as L.LatLngTuple), style) : L.circle([c.lat, c.lng], { ...style, radius: c.r }))
           .bindTooltip(
             `${w.date ? formatThaiShortDate(w.date) : ""} · ${w.taskName} · ${plotName}${w.report ? ` · รายงานโดย ${w.report.reporter || "-"}` : ""}`,
             { direction: "top" },
@@ -574,7 +575,9 @@ export default function MapWorkspace({
   function zoomToWork(w: (typeof workItems)[number]) {
     const map = mapRef.current;
     if (!map || !w.circles.length) return;
-    const fg = L.featureGroup(w.circles.map((c) => L.circle([c.lat, c.lng], { radius: c.r })));
+    const fg = L.featureGroup(
+      w.circles.map((c) => (c.pts ? L.polygon(c.pts.map(([lng, lat]) => [lat, lng] as L.LatLngTuple)) : L.circle([c.lat, c.lng], { radius: c.r }))),
+    );
     map.fitBounds(fg.getBounds(), { padding: [40, 40], maxZoom: 18 });
   }
 

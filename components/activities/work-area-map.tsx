@@ -3,12 +3,16 @@
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, CircleDot, Eraser, LocateFixed, Trash2, X } from "lucide-react";
+import { Check, Circle, CircleDot, Eraser, LocateFixed, PenLine, Square, Trash2, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/form";
 import { formatRai, formatRaiNganWa, openRing } from "@/lib/geo";
 import { metresPerDegree } from "@/lib/growth";
 import { formatThaiShortDate } from "@/lib/format";
-import { circlesAreaRai, type WorkCircle } from "@/lib/work-areas";
+import { circlesAreaRai, polygonShape, rectShape, type WorkCircle } from "@/lib/work-areas";
+
+export type WorkShapeMode = "circle" | "rect" | "poly";
+const MODE_LABEL: Record<WorkShapeMode, string> = { circle: "วงกลม", rect: "สี่เหลี่ยม", poly: "วาดเอง" };
+const ll = (c: [number, number]) => [c[1], c[0]] as L.LatLngTuple;
 import type { WorkMapData } from "@/app/(app)/activities/work-area-actions";
 
 const ESRI_IMAGERY = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
@@ -27,10 +31,23 @@ export interface WorkAreaMapProps {
   onConfirm: (circles: WorkCircle[], areaRai: number, useAsRai: boolean) => void;
   /** false = hide "ใส่เป็นไร่ที่ทำจริง" (rai comes from elsewhere, e.g. the delivery) */
   raiOption?: boolean;
+  /** shape picked when the dialog opens (step 48b) */
+  defaultShape?: WorkShapeMode;
 }
 
-export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOption = true }: WorkAreaMapProps) {
+export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOption = true, defaultShape = "circle" }: WorkAreaMapProps) {
   const [circles, setCircles] = useState<WorkCircle[]>(initial);
+  const [mode, setModeState] = useState<WorkShapeMode>(defaultShape);
+  const [draft, setDraft] = useState<[number, number][]>([]);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const draftLayerRef = useRef<L.LayerGroup | null>(null);
+  const setMode = (m: WorkShapeMode) => {
+    setModeState(m);
+    setDraft([]);
+  };
   const [sel, setSel] = useState<number | null>(initial.length ? initial.length - 1 : null);
   const [useAsRai, setUseAsRai] = useState(true);
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -84,28 +101,38 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
     }
     for (const r of data.recent) {
       for (const c of r.circles) {
-        L.circle([c.lat, c.lng], {
-          radius: c.r,
-          color: "#e2e8f0",
-          weight: 1.5,
-          dashArray: "4 4",
-          fillColor: "#94a3b8",
-          fillOpacity: 0.25,
-          interactive: false,
-        }).addTo(base);
+        const style = { color: "#e2e8f0", weight: 1.5, dashArray: "4 4", fillColor: "#94a3b8", fillOpacity: 0.25, interactive: false };
+        (c.pts ? L.polygon(c.pts.map(ll), style) : L.circle([c.lat, c.lng], { ...style, radius: c.r })).addTo(base);
       }
     }
     drawRef.current = L.layerGroup().addTo(map);
+    draftLayerRef.current = L.layerGroup().addTo(map);
 
     map.on("click", (e: L.LeafletMouseEvent) => {
-      const c = { lng: e.latlng.lng, lat: e.latlng.lat, r: nextRadius() };
+      const pt: [number, number] = [e.latlng.lng, e.latlng.lat];
+      if (modeRef.current === "rect") {
+        const first = draftRef.current[0];
+        if (!first) {
+          setDraft([pt]);
+          return;
+        }
+        setDraft([]);
+        setCircles((cs) => [...cs, rectShape(first, pt)]);
+        setSel(circlesRef.current.length);
+        return;
+      }
+      if (modeRef.current === "poly") {
+        setDraft((d) => [...d, pt]);
+        return;
+      }
+      const c = { lng: pt[0], lat: pt[1], r: nextRadius() };
       setCircles((cs) => [...cs, c]);
       setSel(circlesRef.current.length);
     });
 
     const fit = L.featureGroup();
     if (plotLayer) fit.addLayer(L.polygon(plotLayer.getLatLngs() as L.LatLngExpression[][]));
-    for (const c of initial) fit.addLayer(L.circle([c.lat, c.lng], { radius: c.r }));
+    for (const c of initial) fit.addLayer(c.pts ? L.polygon(c.pts.map(ll)) : L.circle([c.lat, c.lng], { radius: c.r }));
     if (fit.getLayers().length) map.fitBounds(fit.getBounds(), { padding: [20, 20], maxZoom: 18 });
     else if (base.getLayers().length) map.fitBounds(base.getBounds(), { padding: [20, 20], maxZoom: 17 });
     else {
@@ -133,6 +160,35 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
     layer.clearLayers();
     circles.forEach((c, i) => {
       const isSel = i === sel;
+      if (c.pts) {
+        const poly = L.polygon(c.pts.map(ll), {
+          color: isSel ? "#ffffff" : "#f97316",
+          weight: isSel ? 3 : 2,
+          fillColor: "#f97316",
+          fillOpacity: 0.35,
+          bubblingMouseEvents: false,
+        }).addTo(layer);
+        poly.on("click", () => setSel(i));
+        if (!isSel) return;
+        const pts = c.pts.map((q) => [...q] as [number, number]);
+        pts.forEach((q, k) => {
+          const h = L.marker(ll(q), { draggable: true, icon: handleIcon("gcb-wa-edge"), keyboard: false }).addTo(layer);
+          h.on("drag", () => {
+            const p2 = h.getLatLng();
+            pts[k] = [p2.lng, p2.lat];
+            poly.setLatLngs(pts.map(ll));
+          });
+          h.on("dragend", () => setCircles((cs) => cs.map((x, j) => (j === i ? polygonShape(pts) : x))));
+        });
+        const centre = L.marker([c.lat, c.lng], { draggable: true, icon: handleIcon("gcb-wa-centre"), keyboard: false }).addTo(layer);
+        const moved = () => {
+          const p2 = centre.getLatLng();
+          return pts.map(([x, y]) => [x + p2.lng - c.lng, y + p2.lat - c.lat] as [number, number]);
+        };
+        centre.on("drag", () => poly.setLatLngs(moved().map(ll)));
+        centre.on("dragend", () => setCircles((cs) => cs.map((x, j) => (j === i ? polygonShape(moved()) : x))));
+        return;
+      }
       const shape = L.circle([c.lat, c.lng], {
         radius: c.r,
         color: isSel ? "#ffffff" : "#f97316",
@@ -165,6 +221,23 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
       });
     });
   }, [circles, sel]);
+
+  // Corners being placed (rectangle: first corner; hand-drawn: every corner so far).
+  useEffect(() => {
+    const layer = draftLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+    if (!draft.length) return;
+    if (draft.length > 1) L.polyline(draft.map(ll), { color: "#ffffff", weight: 2, dashArray: "5 5", interactive: false }).addTo(layer);
+    for (const q of draft) L.circleMarker(ll(q), { radius: 6, color: "#ffffff", weight: 2, fillColor: "#f97316", fillOpacity: 1, interactive: false }).addTo(layer);
+  }, [draft]);
+
+  function finishPolygon() {
+    if (draft.length < 3) return;
+    setCircles((cs) => [...cs, polygonShape(draft)]);
+    setSel(circles.length);
+    setDraft([]);
+  }
 
   function setRadius(r: number) {
     if (sel === null || !Number.isFinite(r)) return;
@@ -202,10 +275,46 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
   return (
     <div className="space-y-3">
       <style>{CSS}</style>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-slate-700">รูปทรง:</span>
+        <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
+          {(["circle", "rect", "poly"] as WorkShapeMode[]).map((m) => {
+            const Icon = m === "circle" ? Circle : m === "rect" ? Square : PenLine;
+            return (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMode(m)}
+                aria-pressed={mode === m}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium ${mode === m ? "bg-orange-500 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+              >
+                <Icon className="size-3.5" aria-hidden /> {MODE_LABEL[m]}
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <p className="text-xs text-slate-600">
-        แตะบนแผนที่ตรงส่วนที่ทำงานวันนี้ จะได้วงกลม 1 วง · ลากจุดกลางเพื่อย้าย · ลากจุดขอบเพื่อขยาย/ย่อ · วาดได้หลายวง
-        {!data.plot.boundary && " · แปลงนี้ยังไม่ได้วาดขอบเขต จึงคิดพื้นที่เต็มวงกลม"}
+        {mode === "circle" && "แตะบนแผนที่ตรงส่วนที่ทำงาน จะได้วงกลม 1 วง · ลากจุดกลางเพื่อย้าย · ลากจุดขอบเพื่อขยาย/ย่อ"}
+        {mode === "rect" && (draft.length ? "แตะมุมตรงข้าม (ทแยง) เพื่อปิดสี่เหลี่ยม" : "แตะมุมที่ 1 แล้วแตะมุมตรงข้าม (ทแยง) · เลือกรูปแล้วลากมุมเพื่อปรับ ลากจุดกลางเพื่อย้าย")}
+        {mode === "poly" && "แตะทีละมุมรอบพื้นที่ (อย่างน้อย 3 จุด) แล้วกด “เสร็จ” · ลากมุมเพื่อปรับภายหลังได้"}
+        {" · วาดได้หลายรูป"}
+        {!data.plot.boundary && " · แปลงนี้ยังไม่ได้วาดขอบเขต จึงคิดพื้นที่เต็มรูป"}
       </p>
+      {mode === "poly" && draft.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-orange-50 px-3 py-2">
+          <span className="text-xs text-orange-900">วางแล้ว {draft.length} จุด</span>
+          <Button type="button" onClick={finishPolygon} disabled={draft.length < 3} className="py-1.5">
+            <Check className="size-4" aria-hidden /> เสร็จ
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => setDraft((d) => d.slice(0, -1))} className="py-1.5">
+            <Undo2 className="size-4" aria-hidden /> ย้อนจุด
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => setDraft([])} className="py-1.5">
+            <X className="size-4" aria-hidden /> ยกเลิก
+          </Button>
+        </div>
+      )}
       <div className="relative isolate z-0 overflow-hidden rounded-xl border border-slate-200">
         <div ref={divRef} className="h-[55dvh] min-h-[320px] w-full bg-slate-800" />
         <div className="pointer-events-none absolute bottom-2 left-2 z-[1000] flex flex-wrap gap-x-3 gap-y-1 rounded-md bg-white/90 px-2 py-1 text-[11px] text-slate-700 shadow">
@@ -230,7 +339,7 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
         </Button>
         {selected && (
           <>
-            <label className="flex items-center gap-1.5 text-sm text-slate-700">
+            {!selected.pts && <label className="flex items-center gap-1.5 text-sm text-slate-700">
               <CircleDot className="size-4 text-orange-500" aria-hidden />
               รัศมี
               <input
@@ -243,10 +352,10 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
                 className="h-9 w-20 rounded-lg border border-slate-300 px-2 text-sm"
               />
               ม.
-            </label>
+            </label>}
             <Button type="button" variant="ghost" onClick={removeSelected} className="py-2 text-rose-700">
               <Trash2 className="size-4" aria-hidden />
-              ลบวงนี้
+              {selected.pts ? "ลบรูปนี้" : "ลบวงนี้"}
             </Button>
           </>
         )}
@@ -273,7 +382,7 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
           <ul className="mt-1 space-y-0.5 pl-4">
             {data.recent.slice(0, 10).map((r) => (
               <li key={r.key}>
-                {r.date ? formatThaiShortDate(r.date) : "ไม่มีวันที่"} · {r.taskName} · {r.circles.length} วง ≈{" "}
+                {r.date ? formatThaiShortDate(r.date) : "ไม่มีวันที่"} · {r.taskName} · {r.circles.length} รูป ≈{" "}
                 {formatRai(circlesAreaRai(r.circles, data.plot.boundary))} ไร่
               </li>
             ))}
@@ -283,7 +392,7 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-orange-50 px-3 py-2">
         <p className="text-sm text-orange-900">
-          {circles.length} วง · พื้นที่ ≈ <b>{formatRai(area)} ไร่</b> ({formatRaiNganWa(area)})
+          {circles.length} รูป · พื้นที่ ≈ <b>{formatRai(area)} ไร่</b> ({formatRaiNganWa(area)})
           {data.plot.boundary && " ในขอบแปลง"}
         </p>
         {raiOption && <label className="flex items-center gap-1.5 text-sm text-slate-700">

@@ -558,6 +558,7 @@ export function ActivityForm({
                           groupId={values.group_id}
                           circles={d.circles ?? []}
                           areaRai={d.circlesArea ?? null}
+                          defaultShape={isHarvest || /ตัด/.test(values.task_name) ? "rect" : undefined}
                           onChange={(circles, drawn, useAsRai) =>
                             updatePlot(id, {
                               circles,

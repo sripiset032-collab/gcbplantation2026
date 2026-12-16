@@ -1,5 +1,5 @@
 /**
- * Step 27: circles drawn on the map to show which part of a plot was worked in an activity.
+ * Step 27: circles (step 48b: also rectangles / polygons) drawn on the map to show which part of a plot was worked in an activity.
  * Safe on server and client.
  */
 import { openRing, pointInRing, type LngLat, type PolygonGeometry } from "@/lib/geo";
@@ -8,8 +8,48 @@ import { metresPerDegree } from "@/lib/growth";
 export interface WorkCircle {
   lng: number;
   lat: number;
-  /** radius in metres */
+  /** radius in metres (for a polygon: distance from lng/lat to its farthest corner) */
   r: number;
+  /**
+   * Step 48b: when set, the shape is this polygon (rectangle or hand-drawn), corners as [lng, lat].
+   * lng/lat/r still describe a circle around it, so old code and the SQL checks keep working.
+   */
+  pts?: [number, number][];
+}
+
+/** A polygon work area (rectangle / hand-drawn) from its corners [lng, lat]. */
+export function polygonShape(pts: [number, number][]): WorkCircle {
+  const lng = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+  const lat = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+  const { mx, my } = metresPerDegree(lat);
+  const r = Math.max(...pts.map(([x, y]) => Math.hypot((x - lng) * mx, (y - lat) * my)));
+  return {
+    lng: Math.round(lng * 1e7) / 1e7,
+    lat: Math.round(lat * 1e7) / 1e7,
+    r: Math.min(2000, Math.max(1, Math.round(r * 10) / 10)),
+    pts: pts.map(([x, y]) => [Math.round(x * 1e7) / 1e7, Math.round(y * 1e7) / 1e7]),
+  };
+}
+
+/** Rectangle from two opposite corners (north-up). */
+export function rectShape(a: [number, number], b: [number, number]): WorkCircle {
+  return polygonShape([
+    [a[0], a[1]],
+    [b[0], a[1]],
+    [b[0], b[1]],
+    [a[0], b[1]],
+  ]);
+}
+
+/** Point-in-polygon on [x, y] pairs (ray casting). */
+function inPoly(x: number, y: number, ring: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 
 /** One stage colour per ขั้นตอน (เตรียมดิน … ขนส่ง) for the map. */
@@ -22,6 +62,18 @@ export function cleanCircles(input: unknown): WorkCircle[] {
     const lng = Number((c as WorkCircle)?.lng);
     const lat = Number((c as WorkCircle)?.lat);
     const r = Number((c as WorkCircle)?.r);
+    const rawPts = (c as WorkCircle)?.pts;
+    if (Array.isArray(rawPts)) {
+      const pts = rawPts
+        .slice(0, 60)
+        .map((q) => [Number(q?.[0]), Number(q?.[1])] as [number, number])
+        .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) <= 180 && Math.abs(y) <= 90);
+      if (pts.length >= 3) {
+        const shape = polygonShape(pts);
+        if (shape.r <= 2000) out.push(shape);
+      }
+      continue;
+    }
     if ([lng, lat, r].every(Number.isFinite) && Math.abs(lng) <= 180 && Math.abs(lat) <= 90 && r >= 1 && r <= 2000) {
       out.push({ lng: Math.round(lng * 1e7) / 1e7, lat: Math.round(lat * 1e7) / 1e7, r: Math.round(r * 10) / 10 });
     }
@@ -37,7 +89,14 @@ export function circlesAreaRai(circles: WorkCircle[], boundary: PolygonGeometry 
   if (!circles.length) return 0;
   const lat0 = circles.reduce((s, c) => s + c.lat, 0) / circles.length;
   const { mx, my } = metresPerDegree(lat0);
-  const xs = circles.map((c) => ({ x: (c.lng - circles[0].lng) * mx, y: (c.lat - circles[0].lat) * my, r: c.r }));
+  const xs = circles.map((c) => ({
+    x: (c.lng - circles[0].lng) * mx,
+    y: (c.lat - circles[0].lat) * my,
+    r: c.r,
+    ring: c.pts?.map(([lng, lat]) => [(lng - circles[0].lng) * mx, (lat - circles[0].lat) * my] as [number, number]) ?? null,
+  }));
+  const inside = (x: number, y: number, c: (typeof xs)[number]) =>
+    c.ring ? inPoly(x, y, c.ring) : (x - c.x) ** 2 + (y - c.y) ** 2 <= c.r * c.r;
   const minX = Math.min(...xs.map((c) => c.x - c.r));
   const maxX = Math.max(...xs.map((c) => c.x + c.r));
   const minY = Math.min(...xs.map((c) => c.y - c.r));
@@ -47,7 +106,7 @@ export function circlesAreaRai(circles: WorkCircle[], boundary: PolygonGeometry 
   let hits = 0;
   for (let y = minY + step / 2; y < maxY; y += step) {
     for (let x = minX + step / 2; x < maxX; x += step) {
-      if (!xs.some((c) => (x - c.x) ** 2 + (y - c.y) ** 2 <= c.r * c.r)) continue;
+      if (!xs.some((c) => inside(x, y, c))) continue;
       if (ring) {
         const lng = circles[0].lng + x / mx;
         const lat = circles[0].lat + y / my;

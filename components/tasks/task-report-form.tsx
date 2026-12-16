@@ -186,6 +186,7 @@ export function TaskReportForm({
                     groupId={null}
                     circles={p.work_areas}
                     areaRai={p.areaDrawn}
+                    defaultShape={t.template.kind === "cut" ? "rect" : undefined}
                     onChange={(circles, area, useAsRai) =>
                       setPlot(p.sub_plot_id, { work_areas: circles, areaDrawn: area, ...(useAsRai ? { actual_rai: Math.round(area * 100) / 100 } : {}) })
                     }

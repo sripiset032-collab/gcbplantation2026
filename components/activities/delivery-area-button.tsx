@@ -34,6 +34,7 @@ export function DeliveryAreaButton({ entry }: { entry: ActivityEntry }) {
             circles={circles}
             areaRai={null}
             raiOption={false}
+            defaultShape="rect"
             label={many ? `วาดพื้นที่ตัด ${p.subPlotName}` : "วาดพื้นที่ตัด"}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-orange-300 bg-orange-50 px-2.5 text-xs font-medium whitespace-nowrap text-orange-800 hover:bg-orange-100"
             onChange={(next) => {
