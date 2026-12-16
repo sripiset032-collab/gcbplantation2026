@@ -12,6 +12,7 @@ import { inputClass } from "@/components/ui/form";
 import { KindIcon } from "@/components/tasks/task-ui";
 import { QUESTION } from "@/components/tasks/task-record-form";
 import { PLAN_COLOR } from "@/components/tasks/smart-views";
+import { DelayCausePicker } from "@/components/tasks/delay-cause";
 import { addDays, cycleWord, logSummary, PLAN_TYPES, planTypeOf, workArea, type CropTaskData, type ScheduledTask } from "@/lib/crop-tasks";
 import { daysBetween, formatThaiShortDate } from "@/lib/format";
 import type { Role } from "@/lib/types";
@@ -281,6 +282,7 @@ function TaskCard({
   const [movedTo, setMovedTo] = useState(addDays(today, 1));
   const [notKind, setNotKind] = useState<"moved" | "skipped">("moved");
   const [reason, setReason] = useState("");
+  const [cause, setCause] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
@@ -318,20 +320,22 @@ function TaskCard({
       if (!v) continue;
       const n = Number(v);
       if (!Number.isFinite(n) || n < 0) return setError(`ไร่ของ ${x.subPlot.name} ไม่ถูกต้อง`);
-      plots.push({ sub_plot_id: x.subPlot.id, result: n >= remainRai(x) - 0.01 ? "done" : "partial", actual_rai: n, moved_to: n >= remainRai(x) - 0.01 ? null : movedTo || null, work_areas: [], note: "" });
+      plots.push({ sub_plot_id: x.subPlot.id, result: n >= remainRai(x) - 0.01 ? "done" : "partial", actual_rai: n, moved_to: n >= remainRai(x) - 0.01 ? null : movedTo || null, work_areas: [], note: reason.trim(), delay_cause: n >= remainRai(x) - 0.01 ? undefined : cause });
     }
     if (!plots.length) return setError("กรุณาใส่ไร่ที่ทำได้วันนี้อย่างน้อย 1 แปลง");
+    if (plots.some((p) => p.result !== "done") && !cause) return setError("กรุณาเลือกว่าติดปัญหาอะไร");
     if (movedTo && movedTo <= today) return setError("วันที่ทำส่วนที่เหลือต้องหลังวันนี้");
     send(emptyReport(today, t.template.code, plots, { answer: kind === "fertilizer" ? "yes" : q ? "yes" : "" }), `บันทึกแล้ว: ${label} ทำบางส่วน`);
   }
 
   function saveNot() {
     if (notKind === "moved" && (!movedTo || movedTo <= today)) return setError("กรุณาเลือกวันที่จะทำแทน (หลังวันนี้)");
+    if (!cause) return setError("กรุณาเลือกว่าติดปัญหาอะไร");
     send(
       emptyReport(
         today,
         t.template.code,
-        group.tasks.map((x) => ({ sub_plot_id: x.subPlot.id, result: notKind, actual_rai: 0, moved_to: notKind === "moved" ? movedTo : null, work_areas: [], note: reason.trim() })),
+        group.tasks.map((x) => ({ sub_plot_id: x.subPlot.id, result: notKind, actual_rai: 0, moved_to: notKind === "moved" ? movedTo : null, work_areas: [], note: reason.trim(), delay_cause: cause })),
         { note: reason.trim() },
       ),
       notKind === "moved" ? `บันทึกแล้ว: ${label} เลื่อนไป ${formatThaiShortDate(movedTo)}` : `บันทึกแล้ว: ${label} ไม่ต้องทำรอบนี้`,
@@ -409,6 +413,8 @@ function TaskCard({
             ส่วนที่เหลือจะทำวันที่
             <input type="date" className={clsx(inputClass, "w-auto py-1.5")} min={addDays(today, 1)} value={movedTo} onChange={(e) => setMovedTo(e.target.value)} />
           </label>
+          <DelayCausePicker value={cause} onChange={setCause} />
+          <input className={inputClass} placeholder="รายละเอียดปัญหา (ถ้ามี)" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} />
           <CardActions pending={pending} onSave={savePartial} onCancel={() => setMode(null)} onDetail={onDetail} />
         </div>
       )}
@@ -433,7 +439,8 @@ function TaskCard({
               <input type="date" className={clsx(inputClass, "w-auto py-1.5")} min={addDays(today, 1)} value={movedTo} onChange={(e) => setMovedTo(e.target.value)} />
             </label>
           )}
-          <input className={inputClass} placeholder="เหตุผล เช่น ฝนตก, เครื่องเสีย, ไม่มีคน" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} />
+          <DelayCausePicker value={cause} onChange={setCause} />
+          <input className={inputClass} placeholder="รายละเอียดปัญหา เช่น รถตัดสายพานขาด รออะไหล่" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} />
           <CardActions pending={pending} onSave={saveNot} onCancel={() => setMode(null)} />
         </div>
       )}
@@ -494,6 +501,7 @@ function ExtraCard({
   const [movedTo, setMovedTo] = useState(addDays(today, 1));
   const [notKind, setNotKind] = useState<"moved" | "skipped">("moved");
   const [reason, setReason] = useState("");
+  const [cause, setCause] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const target = qtyText(e.qty, e.unit);
@@ -501,8 +509,9 @@ function ExtraCard({
 
   function send(result: "done" | "partial" | "moved" | "skipped", actual: number | null, moved: string | null, note: string) {
     setError(null);
+    if (result !== "done" && !cause) return setError("กรุณาเลือกว่าติดปัญหาอะไร");
     start(async () => {
-      const r = await reportDayExtra({ date: today, extra_id: e.id, result, actual_qty: actual, moved_to: moved, note });
+      const r = await reportDayExtra({ date: today, extra_id: e.id, result, actual_qty: actual, moved_to: moved, note, delay_cause: result === "done" ? undefined : cause });
       if (!r.ok) return setError(r.error);
       setMode(null);
       router.refresh();
@@ -554,7 +563,8 @@ function ExtraCard({
             ส่วนที่เหลือจะทำวันที่
             <input type="date" className={clsx(inputClass, "w-auto py-1.5")} min={addDays(today, 1)} value={movedTo} onChange={(ev) => setMovedTo(ev.target.value)} />
           </label>
-          <input className={inputClass} placeholder="หมายเหตุ (ถ้ามี)" value={reason} onChange={(ev) => setReason(ev.target.value)} maxLength={300} />
+          <DelayCausePicker value={cause} onChange={setCause} />
+          <input className={inputClass} placeholder="รายละเอียดปัญหา (ถ้ามี)" value={reason} onChange={(ev) => setReason(ev.target.value)} maxLength={300} />
           <CardActions
             pending={pending}
             onSave={() => {
@@ -586,7 +596,8 @@ function ExtraCard({
               <input type="date" className={clsx(inputClass, "w-auto py-1.5")} min={addDays(today, 1)} value={movedTo} onChange={(ev) => setMovedTo(ev.target.value)} />
             </label>
           )}
-          <input className={inputClass} placeholder="เหตุผล เช่น ฝนตก, เครื่องเสีย" value={reason} onChange={(ev) => setReason(ev.target.value)} maxLength={300} />
+          <DelayCausePicker value={cause} onChange={setCause} />
+          <input className={inputClass} placeholder="รายละเอียดปัญหา เช่น รถตัดสายพานขาด รออะไหล่" value={reason} onChange={(ev) => setReason(ev.target.value)} maxLength={300} />
           <CardActions pending={pending} onSave={() => send(notKind, 0, notKind === "moved" ? movedTo : null, reason)} onCancel={() => setMode(null)} />
         </div>
       )}

@@ -15,6 +15,8 @@ import { loadCostOptions } from "@/lib/task-costs";
 import { recordTasks } from "@/app/(app)/tasks/actions";
 import { saveActivity, type ActivityPlotInput } from "@/app/(app)/activities/actions";
 
+import { cleanCause } from "@/lib/delay-causes";
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 33 (step33-task-reports.sql) ใน Supabase";
 
@@ -25,6 +27,8 @@ export interface ReportPlotInput {
   moved_to: string | null;
   work_areas: WorkCircle[];
   note: string;
+  /** step 49: why late / not as planned (DELAY_CAUSES) */
+  delay_cause?: string;
 }
 
 export interface ReportExtraInput {
@@ -89,6 +93,7 @@ export async function submitTaskReport(
     if ((p.result === "moved" || p.result === "partial") && p.moved_to && (!DATE_RE.test(p.moved_to) || p.moved_to <= date))
       return { ok: false, error: "วันที่ยกไปต้องหลังวันที่ทำงาน" };
     if (p.result === "moved" && !p.moved_to) return { ok: false, error: "กรุณาเลือกวันที่ยกไป" };
+    if (p.result !== "done" && p.delay_cause !== undefined && !cleanCause(p.delay_cause)) return { ok: false, error: "กรุณาเลือกว่าติดปัญหาอะไร (สาเหตุที่ล่าช้า / ไม่ได้ตามแผน)" };
     if (p.actual_rai !== null && (!Number.isFinite(p.actual_rai) || p.actual_rai < 0)) return { ok: false, error: "ไร่ที่ทำจริงไม่ถูกต้อง" };
   }
 
@@ -230,6 +235,7 @@ export async function submitTaskReport(
         work_areas: p.work_areas.length ? cleanCircles(p.work_areas) : null,
         photos,
         note: [p.note.trim(), input.note.trim()].filter(Boolean).join(" · ").slice(0, 500),
+        ...(p.result !== "done" && cleanCause(p.delay_cause) ? { delay_cause: cleanCause(p.delay_cause) } : {}),
         activity_group_id: groupByPlot.get(p.sub_plot_id) ?? null,
         reported_by: userId,
       });
@@ -260,7 +266,16 @@ export async function submitTaskReport(
   }
   if (extras.some((e) => !e.plant_id)) return { ok: false, error: "กรุณาเลือกแปลงหรือพื้นที่ของงานนอกแผน" };
 
-  const { error } = await supabase.from("crop_task_reports").insert(rows);
+  let { error } = await supabase.from("crop_task_reports").insert(rows);
+  if (error && (error.code === "42703" || error.code === "PGRST204") && rows.some((r) => "delay_cause" in r)) {
+    // step 49 SQL not run yet: keep the cause in the note
+    for (const r of rows as Record<string, unknown>[])
+      if (r.delay_cause) {
+        r.note = [`สาเหตุ: ${r.delay_cause}`, r.note].filter(Boolean).join(" · ").slice(0, 500);
+        delete r.delay_cause;
+      }
+    ({ error } = await supabase.from("crop_task_reports").insert(rows));
+  }
   if (error) {
     if (error.code === "42501") return { ok: false, error: "คุณรายงานได้เฉพาะแปลงใน Plant ที่ได้รับมอบหมายเท่านั้น" };
     return { ok: false, error: thaiDbError(error) };

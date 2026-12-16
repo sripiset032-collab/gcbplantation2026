@@ -1,5 +1,6 @@
 "use server";
 
+import { cleanCause } from "@/lib/delay-causes";
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
@@ -224,6 +225,8 @@ export interface DayExtraReportInput {
   actual_qty: number | null;
   moved_to: string | null;
   note: string;
+  /** step 49 */
+  delay_cause?: string;
 }
 
 /** Step 41b: the person responsible answers a task of the day plan (เสร็จ / บางส่วน / ไม่ได้ทำ) → daily PDF. */
@@ -261,9 +264,17 @@ export async function reportDayExtra(input: DayExtraReportInput): Promise<Action
     actual_qty: actual,
     qty_unit: e.unit ?? "",
     reported_by: userId,
-  };
+  } as Record<string, unknown>;
+  if (input.result !== "done" && cleanCause(input.delay_cause)) row.delay_cause = cleanCause(input.delay_cause);
+  if (input.result !== "done" && input.delay_cause !== undefined && !cleanCause(input.delay_cause))
+    return { ok: false, error: "กรุณาเลือกว่าติดปัญหาอะไร (สาเหตุที่ล่าช้า / ไม่ได้ตามแผน)" };
   await supabase.from("crop_task_reports").delete().eq("report_date", input.date).eq("day_extra_id", e.id);
-  const { error } = await supabase.from("crop_task_reports").insert(row);
+  let { error } = await supabase.from("crop_task_reports").insert(row);
+  if (error && (error.code === "42703" || error.code === "PGRST204") && row.delay_cause) {
+    row.note = [`สาเหตุ: ${row.delay_cause}`, row.note].filter(Boolean).join(" · ").slice(0, 500);
+    delete row.delay_cause;
+    ({ error } = await supabase.from("crop_task_reports").insert(row));
+  }
   if (error) {
     if (error.code === "42703" || error.code === "PGRST204") return { ok: false, error: NOT_READY };
     if (error.code === "42501") return { ok: false, error: "คุณบันทึกได้เฉพาะแปลงใน Plant ที่ได้รับมอบหมายเท่านั้น" };

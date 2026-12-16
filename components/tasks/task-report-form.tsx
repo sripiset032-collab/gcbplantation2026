@@ -10,6 +10,7 @@ import { submitTaskReport, type ReportExtraInput, type ReportPlotInput } from "@
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
 import { ReportCostPicker } from "@/components/tasks/report-cost-picker";
 import { WorkAreaPicker } from "@/components/activities/work-area-picker";
+import { DelayCausePicker } from "@/components/tasks/delay-cause";
 import { QUESTION } from "@/components/tasks/task-record-form";
 import { windowLabel } from "@/components/tasks/task-ui";
 import type { ScheduledTask, ScheduleSubPlot } from "@/lib/crop-tasks";
@@ -57,7 +58,7 @@ export function TaskReportForm({
   const [note, setNote] = useState("");
   const [photos, setPhotos] = useState<ReportPhoto[]>([]);
   const [plots, setPlots] = useState<PlotState[]>(() =>
-    tasks.map((t) => ({ sub_plot_id: t.subPlot.id, result: "done", actual_rai: (t.template.kind === "cut" && t.subPlot.cutProgress ? Math.max(0, workArea(t.subPlot) - t.subPlot.cutProgress.rai) : workArea(t.subPlot)) || null, moved_to: null, work_areas: [], note: "", areaDrawn: null })),
+    tasks.map((t) => ({ sub_plot_id: t.subPlot.id, result: "done", actual_rai: (t.template.kind === "cut" && t.subPlot.cutProgress ? Math.max(0, workArea(t.subPlot) - t.subPlot.cutProgress.rai) : workArea(t.subPlot)) || null, moved_to: null, work_areas: [], note: "", delay_cause: "", areaDrawn: null })),
   );
   const [extras, setExtras] = useState<(ReportExtraInput & { key: number })[]>(() => (tasks.length ? [] : [newExtra(0)]));
   const [expenseIds, setExpenseIds] = useState<string[]>([]);
@@ -79,11 +80,13 @@ export function TaskReportForm({
     e.preventDefault();
     setError(null);
     if (needsCalendar && q && !answer) return setError(`กรุณาเลือก: ${q.label}`);
+    const noCause = plots.find((p) => p.result !== "done" && !p.delay_cause);
+    if (noCause) return setError("กรุณาเลือกว่าติดปัญหาอะไร สำหรับแปลงที่ทำไม่ได้ตามแผน");
     start(async () => {
       const r = await submitTaskReport({
         report_date: date,
         template_code: first?.template.code ?? "",
-        plots: plots.map((p) => ({ sub_plot_id: p.sub_plot_id, result: p.result, actual_rai: p.actual_rai, moved_to: p.moved_to, work_areas: p.work_areas, note: p.note })),
+        plots: plots.map((p) => ({ sub_plot_id: p.sub_plot_id, result: p.result, actual_rai: p.actual_rai, moved_to: p.moved_to, work_areas: p.work_areas, note: p.note, delay_cause: p.result === "done" ? undefined : p.delay_cause ?? "" })),
         time_range: timeRange,
         workers: workers.trim() ? Math.round(Number(workers)) : null,
         hours,
@@ -199,14 +202,15 @@ export function TaskReportForm({
                 <Field label={p.result === "moved" ? "ยกไปวันที่" : "ส่วนที่เหลือทำวันที่"} htmlFor={`mv-${p.sub_plot_id}`} required={p.result === "moved"}>
                   <input id={`mv-${p.sub_plot_id}`} type="date" min={addDays(date, 1)} className={inputClass} value={p.moved_to ?? ""} onChange={(e) => setPlot(p.sub_plot_id, { moved_to: e.target.value || null })} />
                 </Field>
-                <Field label="เหตุผล" htmlFor={`why-${p.sub_plot_id}`}>
-                  <input id={`why-${p.sub_plot_id}`} className={inputClass} value={p.note} onChange={(e) => setPlot(p.sub_plot_id, { note: e.target.value })} placeholder="เช่น กำลังพลไปช็อปหญ้า" />
+                <Field label="รายละเอียดปัญหา" htmlFor={`why-${p.sub_plot_id}`}>
+                  <input id={`why-${p.sub_plot_id}`} className={inputClass} value={p.note} onChange={(e) => setPlot(p.sub_plot_id, { note: e.target.value })} placeholder="เช่น รถตัดสายพานขาด รออะไหล่" />
                 </Field>
               </div>
             )}
             {p.result === "skipped" && (
-              <input aria-label="เหตุผลที่ไม่ทำ" className={inputClass} value={p.note} onChange={(e) => setPlot(p.sub_plot_id, { note: e.target.value })} placeholder="เหตุผลที่ไม่ทำ" />
+              <input aria-label="รายละเอียดปัญหา" className={inputClass} value={p.note} onChange={(e) => setPlot(p.sub_plot_id, { note: e.target.value })} placeholder="รายละเอียดปัญหา / เหตุผลที่ไม่ทำ" />
             )}
+            {p.result !== "done" && <DelayCausePicker value={p.delay_cause ?? ""} onChange={(v) => setPlot(p.sub_plot_id, { delay_cause: v })} />}
           </fieldset>
         );
       })}

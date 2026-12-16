@@ -51,6 +51,8 @@ export interface TaskReportRow {
   workAreas: WorkCircle[];
   photos: ReportPhoto[];
   note: string;
+  /** step 49: why late / not as planned */
+  delayCause: string;
   reporterId: string | null;
   reporterName: string;
   assigneeName: string | null;
@@ -155,6 +157,7 @@ export async function loadDailyReport(
       workAreas: cleanCircles(r.work_areas),
       photos: cleanPhotos(r.photos),
       note: String(r.note ?? ""),
+      delayCause: String(r.delay_cause ?? ""),
       reporterId: (r.reported_by as string | null) ?? null,
       reporterName: r.reported_by ? names.get(String(r.reported_by)) ?? "" : "",
       assigneeName: assignOf(r.sub_plot_id, r.template_code),

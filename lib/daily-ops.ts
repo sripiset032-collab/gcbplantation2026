@@ -66,6 +66,8 @@ export interface OpsActivity {
   workers: number | null;
   who: string;
   notes: string[];
+  /** step 49: causes chosen for late / not-as-planned work */
+  causes: string[];
   photos: ReportPhoto[];
   photoCount: number;
   circles: WorkCircle[];
@@ -109,6 +111,8 @@ export interface DailyOps {
   nextPlan: DailyReport["nextPlan"];
   maps: OpsMapPlant[];
   alerts: { plantName: string; urgent: number; watch: number; checkMonth: string }[];
+  /** step 49: work that was late / not as planned, grouped by cause */
+  delays: { cause: string; items: string[] }[];
   /** nothing happened (no report, sale or expense) */
   empty: boolean;
 }
@@ -251,6 +255,7 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
       workers: list.reduce<number | null>((m, x) => (x.workers === null ? m : Math.max(m ?? 0, x.workers)), null),
       who: [a.reporterName, a.assigneeName && a.assigneeName !== a.reporterName ? `มอบหมาย: ${a.assigneeName}` : ""].filter(Boolean).join(" · "),
       notes: [...new Set(list.map((x) => x.note.trim()).filter(Boolean))],
+      causes: [...new Set(list.map((x) => x.delayCause).filter(Boolean))],
       photos: photos.slice(0, 3),
       photoCount: photos.length,
       circles: worked.flatMap((x) => x.workAreas),
@@ -306,6 +311,7 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
         workers: null,
         who: (a.created_by && userName.get(a.created_by)) || "",
         notes: [],
+        causes: [],
         photos: photos.slice(0, 3),
         photoCount: photos.length,
         circles: list.flatMap((r) => cleanCircles(r.work_areas)),
@@ -411,6 +417,15 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
     nextPlan: report.nextPlan,
     maps,
     alerts,
+    delays: (() => {
+      const m = new Map<string, string[]>();
+      for (const a of activities) {
+        if (a.status === "done") continue;
+        const label = `${a.task} ${a.plots.join(", ")}${a.notes.length ? ` (${a.notes[0]})` : ""}`.trim();
+        for (const c of a.causes.length ? a.causes : ["ไม่ระบุสาเหตุ"]) m.set(c, [...(m.get(c) ?? []), label]);
+      }
+      return [...m].map(([cause, items]) => ({ cause, items })).sort((x, y) => y.items.length - x.items.length);
+    })(),
     empty: !report.reports.length && !total.trips && !total.expense,
   };
 }

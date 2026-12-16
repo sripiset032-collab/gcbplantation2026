@@ -203,11 +203,11 @@ export function dailyOpsBody(d: DailyOps, o: OpsRenderOptions): string {
 <td align="right" style="font-size:13px;font-weight:700;color:${s.color};white-space:nowrap">${s.label}</td></tr></table>
 ${facts.length ? `<div style="font-size:12px;color:#475569;margin-top:4px">${e(facts.join(" · "))}</div>` : ""}
 ${photos}
-${a.notes.length ? `<div style="font-size:12px;margin-top:6px">📝 ${e(a.notes.join(" · "))}</div>` : ""}</div>`;
+${a.causes.length ? `<div style="font-size:12px;margin-top:6px;color:#b91c1c">⚠️ ติดปัญหา: <b>${e(a.causes.join(", "))}</b></div>` : ""}${a.notes.length ? `<div style="font-size:12px;margin-top:6px">📝 ${e(a.notes.join(" · "))}</div>` : ""}</div>`;
     };
     let html = worked.map(card).join("");
     const miss: string[] = [
-      ...notDone.map((a) => `${e(a.task)} ${e(a.plots.join(", "))} (${a.status === "moved" ? `เลื่อน${a.movedTo ? ` ${dm(a.movedTo)}` : ""}` : "ไม่ได้ทำ"}${a.notes.length ? `: ${e(a.notes[0])}` : ""})`),
+      ...notDone.map((a) => `${e(a.task)} ${e(a.plots.join(", "))} (${a.status === "moved" ? `เลื่อน${a.movedTo ? ` ${dm(a.movedTo)}` : ""}` : "ไม่ได้ทำ"}${a.causes.length ? `: ${e(a.causes.join(", "))}` : ""}${a.notes.length ? ` · ${e(a.notes[0])}` : ""})`),
       ...d.unreported.map((u) => `${e(u.taskName)} ${e(u.plots.join(", "))} (ยังไม่มีรายงาน${u.assignee ? ` · ${e(u.assignee)}` : ""})`),
     ];
     if (miss.length) html += `<div style="font-size:12px;color:#64748b">ไม่ได้ทำ/ยังไม่รายงาน ${miss.length} งาน: ${miss.join(" · ")}</div>`;
@@ -216,6 +216,18 @@ ${a.notes.length ? `<div style="font-size:12px;margin-top:6px">📝 ${e(a.notes.
   } else {
     body += sec("⑤ กิจกรรมวันนี้", `<div style="font-size:13px;color:#64748b">วันนี้ยังไม่มีรายงานผลงานจากทีม</div>`);
   }
+
+  // step 49: what held the work up
+  if (d.delays.length)
+    body += sec(
+      "⚠️ ปัญหา / สาเหตุที่ล่าช้า ไม่ได้ตามแผน",
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${d.delays
+        .map(
+          (x) =>
+            `<tr><td style="padding:6px 8px;border-bottom:1px solid #fde2e2;font-size:13px;font-weight:700;color:#991b1b;white-space:nowrap;vertical-align:top;width:170px">${e(x.cause)} (${x.items.length})</td><td style="padding:6px 8px;border-bottom:1px solid #fde2e2;font-size:12px;color:#475569">${e(x.items.join(" · "))}</td></tr>`,
+        )
+        .join("")}</table>`,
+    );
 
   // ⑥ tomorrow + follow-ups
   const next = d.nextPlan.slice(0, 10);
@@ -252,7 +264,8 @@ function planTable(d: DailyOps): string {
     const plan = a.planRai !== null ? `${rai(a.planRai)} ไร่` : a.qty.startsWith("เป้า") ? e(a.qty.split(" ได้ ")[0]) : "—";
     const actual = a.status === "moved" || a.status === "skipped" ? "ยังไม่ได้ทำ" : [a.actualRai !== null ? `${rai(a.actualRai)} ไร่` : "", a.qty.includes("ได้ ") ? e(`ได้ ${a.qty.split(" ได้ ")[1]}`) : ""].filter(Boolean).join(" · ") || "ทำแล้ว";
     const next = a.status === "done" ? "ปิดงาน" : a.movedTo ? `${dm(a.movedTo)} ${a.status === "partial" ? "เก็บตก" : "ทำต่อ"}` : e(a.notes[0] ?? "ติดตาม");
-    rows.push(`<tr>${cell(`${e(a.task)} <b>${e(a.plantName)}${a.plots.length ? ` · ${e(a.plots.join(", "))}` : ""}</b>${a.extra ? ' <span style="color:#7c3aed">(นอกแผน)</span>' : ""}${a.who ? `<div style="font-size:11px;color:#64748b">${e(a.who)}</div>` : ""}`)}${cell(plan)}${cell(actual)}${cell(s.label, `font-weight:700;color:${s.color};white-space:nowrap`)}${cell(next)}</tr>`);
+    const why = a.status !== "done" && (a.causes.length || a.notes.length) ? `<div style="font-size:11px;color:#b91c1c">⚠️ ${e([a.causes.join(", "), a.notes[0] ?? ""].filter(Boolean).join(" · "))}</div>` : "";
+    rows.push(`<tr>${cell(`${e(a.task)} <b>${e(a.plantName)}${a.plots.length ? ` · ${e(a.plots.join(", "))}` : ""}</b>${a.extra ? ' <span style="color:#7c3aed">(นอกแผน)</span>' : ""}${a.who ? `<div style="font-size:11px;color:#64748b">${e(a.who)}</div>` : ""}`)}${cell(plan)}${cell(actual)}${cell(s.label, `font-weight:700;color:${s.color};white-space:nowrap`)}${cell(next + why)}</tr>`);
   }
   for (const u of d.unreported)
     rows.push(`<tr>${cell(`${e(u.taskName)}${u.plots.length ? ` <b>${e(u.plots.join(", "))}</b>` : ""}${u.assignee ? `<div style="font-size:11px;color:#64748b">ผู้รับผิดชอบ ${e(u.assignee)}</div>` : ""}`)}${cell("—")}${cell('<span style="color:#94a3b8">ไม่ได้รายงาน</span>')}${cell("ไม่มีรายงาน", "font-weight:700;color:#be123c;white-space:nowrap")}${cell("ติดตาม")}</tr>`);
