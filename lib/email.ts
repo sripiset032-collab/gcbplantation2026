@@ -58,7 +58,13 @@ function thaiResendError(status: number, message: string, from: string): string 
   return `ส่งอีเมลไม่สำเร็จ (${status}): ${message}`;
 }
 
-export async function sendEmail(input: { to: string[]; cc?: string[]; subject: string; html: string; text?: string }): Promise<EmailResult> {
+export interface EmailAttachment {
+  filename: string;
+  /** base64 */
+  content: string;
+}
+
+export async function sendEmail(input: { to: string[]; cc?: string[]; subject: string; html: string; text?: string; attachments?: EmailAttachment[] }): Promise<EmailResult> {
   const key = process.env.RESEND_API_KEY?.trim();
   if (!key) return { ok: false, error: "ยังไม่ได้ตั้งค่า RESEND_API_KEY ใน Vercel (ดูวิธีในหน้า ตั้งค่า & ทดสอบอีเมล)" };
   if (!input.to.length) return { ok: false, error: "ยังไม่ได้ตั้งอีเมลผู้รับ (หน้า ตั้งค่า & ทดสอบอีเมล)" };
@@ -75,9 +81,10 @@ export async function sendEmail(input: { to: string[]; cc?: string[]; subject: s
         subject: input.subject,
         html: input.html,
         text: input.text,
+        attachments: input.attachments?.length ? input.attachments : undefined,
       }),
       cache: "no-store",
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(input.attachments?.length ? 30000 : 15000),
     });
     const body = (await res.json().catch(() => ({}))) as { id?: string; message?: string; error?: string };
     if (!res.ok) return { ok: false, error: thaiResendError(res.status, body.message ?? body.error ?? res.statusText, from) };

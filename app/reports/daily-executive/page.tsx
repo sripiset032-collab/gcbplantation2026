@@ -4,11 +4,14 @@ import { bangkokStamp, loadExecutive, periodQuery, resolvePeriod, thaiDate } fro
 import { todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { createClient } from "@/lib/supabase/server";
-import { ExecBoard, ValidationChip } from "@/components/executive/exec-board";
+import { ExecBoard, reportRows, ValidationChip } from "@/components/executive/exec-board";
+import { parseHide } from "@/components/executive/sections";
+import { ShareTools } from "@/components/executive/share-tools";
+import { appBaseUrl } from "@/lib/email";
 import { ExecHeader } from "@/components/executive/exec-header";
 import { FitSheet, ReportToolbar } from "@/components/executive/report-toolbar";
 
-type SP = { plant?: string | string[]; period?: string; date?: string; from?: string; to?: string; bare?: string; print?: string };
+type SP = { plant?: string | string[]; period?: string; date?: string; from?: string; to?: string; bare?: string; print?: string; hide?: string };
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 export async function generateMetadata({ searchParams }: { searchParams: Promise<SP> }): Promise<Metadata> {
@@ -29,8 +32,9 @@ export default async function DailyExecutiveReport({ searchParams }: { searchPar
   const period = resolvePeriod({ period: sp.period, date: one(sp.date), from: one(sp.from), to: one(sp.to) }, today);
   const supabase = await createClient();
   const data = await loadExecutive(supabase, { plants, selectedPlant, showProfit: canSeeProfit(session.profile), period, today });
+  const hide = parseHide(one(sp.hide));
   const query = periodQuery(period, selectedPlant?.code ?? null);
-  const self = `/reports/daily-executive?${query}`;
+  const self = `/reports/daily-executive?${periodQuery(period, selectedPlant?.code ?? null, hide.size ? { hide: [...hide].join("-") } : {})}`;
   const fileBase = `GCB_Plantation_Daily_Report_${period.date}`;
   const bare = sp.bare === "1";
 
@@ -48,11 +52,20 @@ export default async function DailyExecutiveReport({ searchParams }: { searchPar
           <ValidationChip data={data} />
         </ReportToolbar>
       )}
+      {!bare && (
+        <ShareTools
+          hidden={[...hide]}
+          reportPath={self}
+          reportUrl={`${await appBaseUrl()}${self}`}
+          date={period.date}
+          senderEmail={session.email}
+        />
+      )}
       <div className={bare ? "" : "px-2 py-5"}>
         <FitSheet>
-          <article className="report-container report-sheet" id="report-sheet">
+          <article className="report-container report-sheet" id="report-sheet" style={{ gridTemplateRows: reportRows(hide) }}>
             <ExecHeader data={data} report subtitle="Daily Executive Report" />
-            <ExecBoard data={data} report />
+            <ExecBoard data={data} report hide={hide} />
             <footer className="report-footer">
               <span>
                 ช่วงรายงาน: {period.modeLabel} · {thaiDate(period.from, true)} – {thaiDate(period.to, true)}
@@ -73,7 +86,7 @@ const PRINT_CSS = `
 .report-sheet {
   width: 297mm; height: 210mm; box-sizing: border-box; padding: 8mm;
   background: #fff; color: #172B36; overflow: hidden;
-  display: grid; grid-template-rows: auto auto 1fr 1fr 1fr auto; gap: 2.2mm;
+  display: grid; gap: 2.2mm;
   box-shadow: 0 10px 40px -12px rgba(6,78,59,.35); border-radius: 4px;
   font-family: var(--font-sarabun), var(--font-inter), sans-serif;
 }
