@@ -2,42 +2,28 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { ChevronDown, Sprout } from "lucide-react";
 import { canSeeProfit, requireSeeAll } from "@/lib/auth";
-import { loadDashboard } from "@/lib/dashboard";
-import { loadTrends } from "@/lib/dashboard-trends";
-import { buildFollowUps } from "@/lib/follow-ups";
-import { loadCropTasks } from "@/lib/crop-tasks";
-import { formatThaiDate, todayInBangkok } from "@/lib/format";
+import { loadExecutive, periodQuery, resolvePeriod } from "@/lib/executive";
+import { todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
-import { loadMonthCompare } from "@/lib/sales-targets";
 import { createClient } from "@/lib/supabase/server";
-import { Card } from "@/components/ui/card";
-import { DashboardHero } from "@/components/dashboard/hero";
-import { OverviewTop } from "@/components/dashboard/overview-top";
-import { StageProgressChart } from "@/components/dashboard/stage-progress-chart";
-import { AreaPhotoCards } from "@/components/dashboard/area-photo-cards";
-import { FollowUps } from "@/components/dashboard/follow-ups";
+import { ExecBoard, ValidationChip } from "@/components/executive/exec-board";
+import { ExecControls } from "@/components/executive/exec-controls";
+import { ExecHeader } from "@/components/executive/exec-header";
 import { ProductBreakdown } from "@/components/dashboard/product-breakdown";
 import { TonCostBreakdown } from "@/components/dashboard/ton-cost-breakdown";
 
 export const metadata: Metadata = { title: "ภาพรวม" };
 
-/**
- * Step 25 / 25b / 25c — executive overview: money on top, charts, one progress
- * chart over all plots, then one card per พื้นที่ and a follow-up list.
- */
-export default async function DashboardPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ plant?: string | string[] }>;
-}) {
-  const [{ plant: plantParam }, session, plants] = await Promise.all([
-    searchParams,
-    requireSeeAll(),
-    getPlants(),
-  ]);
+type SP = { plant?: string | string[]; period?: string; date?: string; from?: string; to?: string };
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
-  const selectedPlant = resolvePlant(plants, plantParam);
-  const showProfit = canSeeProfit(session.profile);
+/**
+ * Step 47 — Executive Performance Dashboard (infographic layout).
+ * Same data + filters as /reports/daily-executive (lib/executive.ts).
+ * Action Required / Follow-up sections are intentionally not shown here.
+ */
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<SP> }) {
+  const [sp, session, plants] = await Promise.all([searchParams, requireSeeAll(), getPlants()]);
 
   if (plants.length === 0) {
     return (
@@ -50,72 +36,46 @@ export default async function DashboardPage({
   }
 
   const today = todayInBangkok();
-  const plantId = selectedPlant?.id ?? null;
+  const selectedPlant = resolvePlant(plants, sp.plant);
+  const period = resolvePeriod({ period: sp.period, date: one(sp.date), from: one(sp.from), to: one(sp.to) }, today);
   const supabase = await createClient();
-  const [data, compare, trends, crop] = await Promise.all([
-    loadDashboard({ plants, selectedPlant, showProfit }),
-    loadMonthCompare(supabase, today, plantId),
-    loadTrends(supabase, today, plantId),
-    loadCropTasks(supabase, { today, plantId }).catch(() => null),
-  ]);
-  // Step 34: crop-task calendar follow-ups (assigned work that is late and not reported)
-  const lateAssigned = (crop?.tasks ?? []).filter((t) => t.assignment && t.status === "overdue");
-  const carried = (crop?.tasks ?? []).filter((t) => t.report?.result === "moved" && t.status !== "done");
-  const areaCards = selectedPlant ? data.plants.filter((p) => p.code === selectedPlant.code) : data.plants;
-  const q = selectedPlant ? `?plant=${encodeURIComponent(selectedPlant.code)}` : "";
-  const followUps = buildFollowUps({
-    today,
-    stages: data.stageOverview,
-    month: compare,
-    months: trends.months,
-    pendingPo: trends.pendingPo,
-    canPlan: session.profile.role === "owner",
-    q,
-  });
-  if (lateAssigned.length)
-    followUps.unshift({
-      icon: "sprout",
-      text: `งานที่มอบหมายเลยกำหนดยังไม่รายงาน ${lateAssigned.length} งาน (${[...new Set(lateAssigned.map((t) => t.template.name))].slice(0, 2).join(", ")})`,
-      level: "urgent",
-      href: `/tasks${q}`,
-    });
-  if (carried.length)
-    followUps.unshift({
-      icon: "sprout",
-      text: `งานที่ยกไปจากรายงานผล ${carried.length} แปลง ยังไม่ได้ทำ`,
-      level: "important",
-      href: `/report/tasks?date=${carried.map((t) => t.report!.date).sort().reverse()[0]}`,
-    });
+  const data = await loadExecutive(supabase, { plants, selectedPlant, showProfit: canSeeProfit(session.profile), period, today });
+  const query = periodQuery(period, selectedPlant?.code ?? null);
+  const plantQ = selectedPlant ? `?plant=${encodeURIComponent(selectedPlant.code)}` : "";
 
   return (
-    <div className="space-y-5">
-      <DashboardHero title="ภาพรวม" scope={data.scopeName} dateText={formatThaiDate(new Date())} />
+    <div className="exec-dashboard space-y-4" data-wide-page>
+      <ExecHeader data={data} subtitle="Executive Performance Dashboard">
+        <ExecControls
+          plants={plants.map((p) => ({ code: p.code, label: p.source || p.name }))}
+          plantCode={selectedPlant?.code ?? null}
+          mode={period.mode}
+          date={period.date}
+          from={period.from}
+          to={period.to}
+          today={today}
+          query={query}
+          basePath="/dashboard"
+        />
+      </ExecHeader>
 
-      <OverviewTop data={data} months={trends.months} compare={compare} plantCode={selectedPlant?.code ?? null} />
-
-      <Card
-        title="ความคืบหน้ารวมทุกกิจกรรม"
-        description="คิดจากพื้นที่ทุกแปลงรวมกัน (ไร่ที่ทำเสร็จ ÷ ไร่ทั้งหมด) แยกตาม 5 ขั้นตอน"
-      >
-        <StageProgressChart stages={data.stageOverview} />
-      </Card>
-
-      <div className="grid gap-4 xl:grid-cols-[1.6fr_1fr]">
-        <AreaPhotoCards plants={areaCards} />
-        <FollowUps items={followUps} />
+      <div className="flex justify-end">
+        <ValidationChip data={data} />
       </div>
 
-      <details className="group rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 font-semibold text-slate-900">
+      <ExecBoard data={data} expensesHref={`/expenses${plantQ}`} />
+
+      <details className="group rounded-2xl border border-[#DCE5E1] bg-white shadow-sm">
+        <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-3.5 text-sm font-semibold text-[#172B36]">
           ข้อมูลเพิ่มเติม: ยอดขายแยกสินค้า (สะสม) · ต้นทุนต่อตันตามวันที่ส่ง
           <ChevronDown className="size-4 text-slate-400 transition group-open:rotate-180" aria-hidden />
         </summary>
         <div className="space-y-6 border-t border-slate-100 p-5">
           <Suspense fallback={<div className="h-32 animate-pulse rounded-xl bg-slate-100" aria-busy="true" />}>
-            <ProductBreakdown plantId={plantId} plantCode={selectedPlant?.code ?? null} />
+            <ProductBreakdown plantId={selectedPlant?.id ?? null} plantCode={selectedPlant?.code ?? null} />
           </Suspense>
           <Suspense fallback={<div className="h-32 animate-pulse rounded-xl bg-slate-100" aria-busy="true" />}>
-            <TonCostBreakdown plantId={plantId} />
+            <TonCostBreakdown plantId={selectedPlant?.id ?? null} />
           </Suspense>
         </div>
       </details>

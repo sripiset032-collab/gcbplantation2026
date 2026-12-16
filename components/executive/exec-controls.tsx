@@ -1,0 +1,107 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { FileDown, ImageDown, Loader2, Printer } from "lucide-react";
+import type { PeriodMode } from "@/lib/executive";
+
+export interface ControlsProps {
+  plants: { code: string; label: string }[];
+  plantCode: string | null;
+  mode: PeriodMode;
+  date: string;
+  from: string;
+  to: string;
+  today: string;
+  /** query string of the current filters (for report links) */
+  query: string;
+  /** base path, /dashboard */
+  basePath: string;
+}
+
+const MODES: { key: PeriodMode; label: string }[] = [
+  { key: "day", label: "Daily" },
+  { key: "mtd", label: "MTD" },
+  { key: "ytd", label: "YTD" },
+  { key: "custom", label: "Custom" },
+];
+
+/** Plant / date / period selectors + print & export buttons (inside the dark header). */
+export function ExecControls(p: ControlsProps) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [from, setFrom] = useState(p.from);
+  const [to, setTo] = useState(p.to);
+
+  function go(next: Partial<{ plant: string | null; period: PeriodMode; date: string; from: string; to: string }>) {
+    const q = new URLSearchParams();
+    const plant = next.plant !== undefined ? next.plant : p.plantCode;
+    const period = next.period ?? p.mode;
+    if (plant) q.set("plant", plant);
+    q.set("period", period);
+    q.set("date", next.date ?? p.date);
+    if (period === "custom") {
+      q.set("from", next.from ?? from);
+      q.set("to", next.to ?? to);
+    }
+    start(() => router.push(`${p.basePath}?${q.toString()}`, { scroll: false }));
+  }
+
+  const reportPath = `/reports/daily-executive?${p.query}`;
+  const fileBase = `GCB_Plantation_Daily_Report_${p.date}`;
+  const pdfHref = `/api/pdf?path=${encodeURIComponent(reportPath)}&name=${fileBase}`;
+  const pngHref = `/api/pdf?format=png&path=${encodeURIComponent(reportPath)}&name=${fileBase}`;
+
+  const pill = "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition";
+  const field = "rounded-lg border-0 bg-white/95 px-2 py-1.5 text-xs font-semibold text-[#123D32] shadow-sm outline-none ring-1 ring-white/30 focus:ring-2 focus:ring-[#D4AF37]";
+
+  return (
+    <div className="no-print flex flex-wrap items-center gap-2">
+      <select aria-label="เลือก Plant" className={field} value={p.plantCode ?? ""} onChange={(e) => go({ plant: e.target.value || null })}>
+        <option value="">ทุก Plant (All Plants)</option>
+        {p.plants.map((x) => (
+          <option key={x.code} value={x.code}>
+            {x.label}
+          </option>
+        ))}
+      </select>
+      <input type="date" aria-label="วันที่รายงาน" className={field} value={p.date} max={p.today} onChange={(e) => e.target.value && go({ date: e.target.value })} />
+      <div className="flex rounded-lg bg-white/10 p-0.5 ring-1 ring-white/20" role="tablist" aria-label="ช่วงเวลา">
+        {MODES.map((m) => (
+          <button
+            key={m.key}
+            type="button"
+            role="tab"
+            aria-selected={p.mode === m.key}
+            onClick={() => go({ period: m.key })}
+            className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${p.mode === m.key ? "bg-[#D4AF37] text-[#123D32] shadow" : "text-white/85 hover:bg-white/10"}`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+      {p.mode === "custom" && (
+        <div className="flex items-center gap-1 text-xs text-white/80">
+          <input type="date" aria-label="ตั้งแต่" className={field} value={from} max={p.today} onChange={(e) => setFrom(e.target.value)} />
+          ถึง
+          <input type="date" aria-label="ถึง" className={field} value={to} max={p.today} onChange={(e) => setTo(e.target.value)} />
+          <button type="button" onClick={() => go({ from, to })} className={`${pill} bg-white text-[#064E3B] hover:bg-emerald-50`}>
+            ใช้ช่วงนี้
+          </button>
+        </div>
+      )}
+      {pending && <Loader2 className="size-4 animate-spin text-white/80" aria-label="กำลังโหลด" />}
+      <div className="ml-auto flex flex-wrap items-center gap-1.5">
+        <a href={reportPath} className={`${pill} bg-white/12 text-white ring-1 ring-white/25 hover:bg-white/20`}>
+          <Printer className="size-3.5" aria-hidden /> Print Preview
+        </a>
+        <a href={pdfHref} download={`${fileBase}.pdf`} className={`${pill} bg-[#D4AF37] text-[#123D32] shadow hover:bg-[#E2C25A]`}>
+          <FileDown className="size-3.5" aria-hidden /> Export PDF
+        </a>
+        <a href={pngHref} download={`${fileBase}.png`} className={`${pill} bg-white text-[#064E3B] shadow hover:bg-emerald-50`}>
+          <ImageDown className="size-3.5" aria-hidden /> Export PNG
+        </a>
+      </div>
+    </div>
+  );
+}
