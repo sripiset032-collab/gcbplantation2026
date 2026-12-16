@@ -25,9 +25,11 @@ export interface WorkAreaMapProps {
   initial: WorkCircle[];
   onCancel: () => void;
   onConfirm: (circles: WorkCircle[], areaRai: number, useAsRai: boolean) => void;
+  /** false = hide "ใส่เป็นไร่ที่ทำจริง" (rai comes from elsewhere, e.g. the delivery) */
+  raiOption?: boolean;
 }
 
-export default function WorkAreaMap({ data, initial, onCancel, onConfirm }: WorkAreaMapProps) {
+export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOption = true }: WorkAreaMapProps) {
   const [circles, setCircles] = useState<WorkCircle[]>(initial);
   const [sel, setSel] = useState<number | null>(initial.length ? initial.length - 1 : null);
   const [useAsRai, setUseAsRai] = useState(true);
@@ -284,7 +286,7 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm }: Work
           {circles.length} วง · พื้นที่ ≈ <b>{formatRai(area)} ไร่</b> ({formatRaiNganWa(area)})
           {data.plot.boundary && " ในขอบแปลง"}
         </p>
-        <label className="flex items-center gap-1.5 text-sm text-slate-700">
+        {raiOption && <label className="flex items-center gap-1.5 text-sm text-slate-700">
           <input
             type="checkbox"
             checked={useAsRai}
@@ -292,7 +294,7 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm }: Work
             className="size-4 accent-emerald-700"
           />
           ใส่เป็น “ไร่ที่ทำจริง”
-        </label>
+        </label>}
       </div>
 
       <div className="flex justify-end gap-2">
@@ -300,7 +302,7 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm }: Work
           <X className="size-4" aria-hidden />
           ยกเลิก
         </Button>
-        <Button type="button" onClick={() => onConfirm(circles, area, useAsRai)}>
+        <Button type="button" onClick={() => onConfirm(circles, area, raiOption && useAsRai)}>
           <Check className="size-4" aria-hidden />
           ใช้พื้นที่นี้
         </Button>

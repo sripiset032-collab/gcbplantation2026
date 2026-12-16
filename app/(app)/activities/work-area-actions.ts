@@ -1,6 +1,8 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
+import { thaiDbError } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/server";
 import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
 import type { PolygonGeometry } from "@/lib/geo";
@@ -62,4 +64,49 @@ export async function getWorkMapData(
             })),
     },
   };
+}
+
+/**
+ * Step 48: draw where a delivery's cut happened on its auto harvest row.
+ * Only the circles change — tons/rai/date stay owned by the delivery.
+ */
+export async function saveDeliveryWorkAreas(
+  deliveryId: string,
+  subPlotId: string,
+  circles: WorkCircle[],
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireSession();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_delivery_work_areas", {
+    p_delivery: deliveryId,
+    p_sub_plot: subPlotId,
+    p_circles: cleanCircles(circles),
+  });
+  if (error) {
+    if (error.code === "PGRST202" || error.code === "42883")
+      return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 48 (step48-delivery-work-areas.sql) ใน Supabase" };
+    return { ok: false, error: thaiDbError(error) };
+  }
+  revalidatePath("/activities");
+  revalidatePath("/map");
+  return { ok: true };
+}
+
+/** Step 48: photos of the cut on a delivery's auto harvest row (for reports). */
+export async function saveDeliveryEvidence(
+  deliveryId: string,
+  evidence: { stage: "before" | "during" | "after" | "doc"; url: string }[],
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireSession();
+  if (evidence.length > 20) return { ok: false, error: "แนบรูปได้ไม่เกิน 20 รูป" };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_delivery_evidence", { p_delivery: deliveryId, p_evidence: evidence });
+  if (error) {
+    if (error.code === "PGRST202" || error.code === "42883")
+      return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 48 (step48-delivery-work-areas.sql) ใน Supabase" };
+    if (error.code === "42703") return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 29b (ช่องหลักฐานของกิจกรรม)" };
+    return { ok: false, error: thaiDbError(error) };
+  }
+  revalidatePath("/activities");
+  return { ok: true };
 }

@@ -5,6 +5,8 @@ import Link from "next/link";
 import clsx from "clsx";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Copy, ImageIcon, MapPinned, Pencil, Trash2, Truck } from "lucide-react";
 import { DerivedStatusBadge } from "@/components/activities/derived-status-badge";
+import { DeliveryAreaButton } from "@/components/activities/delivery-area-button";
+import { DeliveryPhotoButton } from "@/components/activities/delivery-photo-button";
 import { PlotLink } from "@/components/plots/plot-link";
 import { baht, num, num2, pct } from "@/components/activities/act-format";
 import type { ActivityEntry } from "@/lib/activities";
@@ -36,6 +38,7 @@ export function ActivityTable({
   onPhoto,
   linkedCost,
   cycleOf,
+  canDrawArea,
 }: {
   entries: ActivityEntry[];
   today: string;
@@ -48,6 +51,8 @@ export function ActivityTable({
   /** Step 29b: ค่าใช้จ่ายที่ผูกกับกิจกรรม (บาท) และรอบการปลูก */
   linkedCost?: Map<string, number>;
   cycleOf?: (a: ActivityEntry) => string | null;
+  /** Step 48: may draw the cut area on a harvest row that came from a delivery */
+  canDrawArea?: (a: ActivityEntry) => boolean;
 }) {
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "date", dir: -1 });
   const [page, setPage] = useState(0);
@@ -120,9 +125,17 @@ export function ActivityTable({
 
   const actions = (a: ActivityEntry) =>
     a.deliveryId ? (
-      <Link href={`/deliveries?focus=${a.deliveryId}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-sm font-medium whitespace-nowrap text-sky-800 hover:bg-sky-100">
-        <Pencil className="size-4" aria-hidden /> แก้ที่ใบส่งมอบ
-      </Link>
+      <span className="inline-flex flex-col items-end gap-1.5">
+        <Link href={`/deliveries?focus=${a.deliveryId}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-sm font-medium whitespace-nowrap text-sky-800 hover:bg-sky-100">
+          <Pencil className="size-4" aria-hidden /> แก้ที่ใบส่งมอบ
+        </Link>
+        {canDrawArea?.(a) && (
+          <>
+            <DeliveryAreaButton entry={a} />
+            <DeliveryPhotoButton entry={a} />
+          </>
+        )}
+      </span>
     ) : (
       <span className="inline-flex items-center gap-1.5">
         {canEdit(a) ? (

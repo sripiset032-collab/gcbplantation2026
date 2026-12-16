@@ -29,6 +29,9 @@ export function WorkAreaPicker({
   circles,
   areaRai,
   onChange,
+  raiOption = true,
+  label,
+  className,
 }: {
   subPlotId: string;
   plotName: string;
@@ -37,6 +40,10 @@ export function WorkAreaPicker({
   /** area of the drawn circles, when known */
   areaRai: number | null;
   onChange: (circles: WorkCircle[], areaRai: number, useAsRai: boolean) => void;
+  raiOption?: boolean;
+  /** button text when nothing is drawn yet */
+  label?: string;
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<WorkMapData | null>(null);
@@ -57,12 +64,12 @@ export function WorkAreaPicker({
       <button
         type="button"
         onClick={openDialog}
-        className="inline-flex items-center gap-1 rounded-md border border-orange-300 bg-orange-50 px-2 py-0.5 text-orange-800 hover:bg-orange-100"
+        className={className ?? "inline-flex items-center gap-1 rounded-md border border-orange-300 bg-orange-50 px-2 py-0.5 text-orange-800 hover:bg-orange-100"}
       >
         <MapPinned className="size-3.5" aria-hidden />
         {circles.length
           ? `วาดไว้ ${circles.length} วง${areaRai !== null ? ` ≈ ${areaRai.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่` : ""} · แก้`
-          : "วาดพื้นที่ที่ทำบนแผนที่"}
+          : (label ?? "วาดพื้นที่ที่ทำบนแผนที่")}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title={`พื้นที่ที่ทำ · ${plotName}`} size="lg">
         {error ? (
@@ -73,6 +80,7 @@ export function WorkAreaPicker({
           <WorkAreaMap
             data={data}
             initial={circles}
+            raiOption={raiOption}
             onCancel={() => setOpen(false)}
             onConfirm={(c, area, useAsRai) => {
               onChange(c, area, useAsRai);

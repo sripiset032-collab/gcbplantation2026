@@ -9,7 +9,7 @@ import { planTypeOf, type TaskKind } from "@/lib/crop-tasks";
 import type { DayExtra } from "@/lib/day-plan";
 import type { PolygonGeometry } from "@/lib/geo";
 import { loadDailyReport, type DailyReport, type ReportPhoto, type TaskReportRow } from "@/lib/task-reports";
-import type { WorkCircle } from "@/lib/work-areas";
+import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
 
 export const PLAN_STYLE: Record<string, { label: string; icon: string; bar: string; soft: string; text: string }> = {
   cut: { label: "ตัดหญ้า", icon: "✂️", bar: "#EA580C", soft: "#FFEDD5", text: "#C2410C" },
@@ -257,6 +257,63 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
       extra: a.kind === "extra" && !a.dayExtraId,
     });
   }
+  // ---- Step 48: harvests recorded on delivery notes (auto rows) — cut area + photos drawn on them
+  //      Skipped when every plot of that delivery was already reported as a cut today (no double card).
+  const cutPlotsToday = new Set(activities.filter((a) => a.planType === "cut").flatMap((a) => a.subPlotIds));
+  const harvestSelect = "id, delivery_id, plant_id, sub_plot_id, task_name, actual_rai, tons, work_areas, created_by";
+  const loadHarvest = (cols: string) => db.from("activities").select(cols).not("delivery_id", "is", null).eq("actual_date", date).limit(500);
+  let harvestRes = await loadHarvest(`${harvestSelect}, evidence`);
+  if (harvestRes.error) harvestRes = await loadHarvest(harvestSelect); // before step-29b SQL: no photos column
+  type HarvestRow = { id: string; delivery_id: string; plant_id: string; sub_plot_id: string | null; task_name: string; actual_rai: unknown; tons: unknown; work_areas: unknown; created_by: string | null; evidence?: unknown };
+  const harvestRows = (harvestRes.error ? [] : harvestRes.data ?? []) as unknown as HarvestRow[];
+  if (harvestRows.length) {
+    const plotIds = [...new Set(harvestRows.map((r) => r.sub_plot_id).filter(Boolean) as string[])];
+    const userIds = [...new Set(harvestRows.map((r) => r.created_by).filter(Boolean) as string[])];
+    const [spRes, prRes] = await Promise.all([
+      plotIds.length ? db.from("sub_plots").select("id, name").in("id", plotIds) : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+      userIds.length ? db.from("profiles").select("id, full_name").in("id", userIds) : Promise.resolve({ data: [] as { id: string; full_name: string }[] }),
+    ]);
+    const plotName = new Map(((spRes.data ?? []) as { id: string; name: string }[]).map((r) => [r.id, r.name]));
+    const userName = new Map(((prRes.data ?? []) as { id: string; full_name: string }[]).map((r) => [r.id, r.full_name]));
+    const byDelivery = new Map<string, HarvestRow[]>();
+    for (const r of harvestRows) byDelivery.set(r.delivery_id, [...(byDelivery.get(r.delivery_id) ?? []), r]);
+    const rank = { after: 0, during: 1, other: 2, before: 3 } as const;
+    for (const [deliveryId, list] of byDelivery) {
+      const ids = list.map((r) => r.sub_plot_id).filter(Boolean) as string[];
+      if (ids.length && ids.every((id) => cutPlotsToday.has(id))) continue;
+      const a = list[0];
+      const rai = list.some((r) => r.actual_rai !== null && r.actual_rai !== undefined) ? list.reduce((s, r) => s + n(r.actual_rai), 0) : null;
+      const tons = list.reduce((s, r) => s + n(r.tons), 0);
+      const photos: ReportPhoto[] = (Array.isArray(a.evidence) ? (a.evidence as { stage?: string; url?: string }[]) : [])
+        .filter((e) => typeof e.url === "string")
+        .map((e) => ({ url: e.url!, stage: (e.stage === "before" || e.stage === "during" || e.stage === "after" ? e.stage : "other") as ReportPhoto["stage"] }))
+        .sort((p, q) => rank[p.stage] - rank[q.stage]);
+      activities.push({
+        key: `dn|${deliveryId}`,
+        plantId: a.plant_id,
+        plantName: plantName(a.plant_id),
+        planType: "cut",
+        task: a.task_name,
+        plots: [...new Set(ids.map((id) => plotName.get(id) ?? "").filter(Boolean))],
+        subPlotIds: [...new Set(ids)],
+        status: "done",
+        planRai: null,
+        actualRai: rai,
+        qty: tons ? `${fmt(Math.round(tons * 100) / 100)} ตัน (จากใบส่งมอบ)` : "จากใบส่งมอบ",
+        time: "",
+        workers: null,
+        who: (a.created_by && userName.get(a.created_by)) || "",
+        notes: [],
+        photos: photos.slice(0, 3),
+        photoCount: photos.length,
+        circles: list.flatMap((r) => cleanCircles(r.work_areas)),
+        cost: null,
+        movedTo: null,
+        extra: false,
+      });
+    }
+  }
+
   activities.sort(
     (x, y) =>
       plantRows.findIndex((p) => p.id === x.plantId) - plantRows.findIndex((p) => p.id === y.plantId) ||
