@@ -9,6 +9,7 @@ import {
   CalendarCheck,
   ClipboardList,
   ListChecks,
+  Mail,
   Send,
   Fuel,
   LayoutDashboard,
@@ -93,6 +94,14 @@ const TABS: Tab[] = [
     shortLabel: "เช็กแปลง",
     icon: BellRing,
     roles: ["owner", "executive", "staff"],
+    available: true,
+  },
+  {
+    href: "/daily-report",
+    label: "อีเมลรายงานประจำวัน",
+    shortLabel: "รายงานรายวัน",
+    icon: Mail,
+    roles: ["owner", "executive"],
     available: true,
   },
   {

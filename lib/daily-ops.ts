@@ -1,0 +1,359 @@
+/**
+ * Step 46: data for the daily operations email (รายงานการดำเนินงานประจำวัน):
+ * revenue / expenses (total + per Plant, today + month to date), progress vs plan by plan type,
+ * each activity with photos and work areas, tomorrow's plan and things to follow up.
+ * Server only (takes a Supabase client; the cron passes the service-key client).
+ */
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { planTypeOf, type TaskKind } from "@/lib/crop-tasks";
+import type { DayExtra } from "@/lib/day-plan";
+import type { PolygonGeometry } from "@/lib/geo";
+import { loadDailyReport, type DailyReport, type ReportPhoto, type TaskReportRow } from "@/lib/task-reports";
+import type { WorkCircle } from "@/lib/work-areas";
+
+export const PLAN_STYLE: Record<string, { label: string; icon: string; bar: string; soft: string; text: string }> = {
+  cut: { label: "ตัดหญ้า", icon: "✂️", bar: "#EA580C", soft: "#FFEDD5", text: "#C2410C" },
+  water: { label: "ให้น้ำ", icon: "💧", bar: "#2563EB", soft: "#DBEAFE", text: "#1D4ED8" },
+  stump: { label: "เจียนตอ", icon: "🪵", bar: "#CA8A04", soft: "#FEF9C3", text: "#854D0E" },
+  fertilizer: { label: "ให้ปุ๋ย", icon: "🌱", bar: "#9333EA", soft: "#F3E8FF", text: "#7E22CE" },
+  replant: { label: "ปลูกซ่อม", icon: "🌿", bar: "#0D9488", soft: "#CCFBF1", text: "#0F766E" },
+  planting: { label: "ปลูกใหม่", icon: "🌾", bar: "#16A34A", soft: "#DCFCE7", text: "#15803D" },
+  other: { label: "งานอื่นๆ", icon: "📋", bar: "#64748B", soft: "#F1F5F9", text: "#475569" },
+};
+export const PLAN_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "other"];
+
+/** Plan type of a task typed by hand (งานนอกแผน) from its name. */
+export function guessPlanType(name: string): string {
+  if (/ตัด|เก็บเกี่ยว/.test(name)) return "cut";
+  if (/น้ำ/.test(name)) return "water";
+  if (/ตอ/.test(name)) return "stump";
+  if (/ปุ๋ย/.test(name)) return "fertilizer";
+  if (/ซ่อม/.test(name)) return "replant";
+  if (/ปลูก/.test(name)) return "planting";
+  return "other";
+}
+
+export interface PlantMoney {
+  plantId: string;
+  name: string;
+  label: string;
+  revenue: number;
+  tons: number;
+  trips: number;
+  customers: string[];
+  expense: number;
+  byCategory: { category: string; amount: number }[];
+  monthRevenue: number;
+  monthTons: number;
+  monthExpense: number;
+  tasksDone: number;
+  tasksTotal: number;
+}
+
+export interface OpsActivity {
+  key: string;
+  plantId: string;
+  plantName: string;
+  planType: string;
+  task: string;
+  plots: string[];
+  subPlotIds: string[];
+  status: "done" | "partial" | "moved" | "skipped";
+  planRai: number | null;
+  actualRai: number | null;
+  qty: string;
+  time: string;
+  workers: number | null;
+  who: string;
+  notes: string[];
+  photos: ReportPhoto[];
+  photoCount: number;
+  circles: WorkCircle[];
+  cost: number | null;
+  movedTo: string | null;
+  extra: boolean;
+}
+
+export interface OpsProgress {
+  planType: string;
+  planRai: number;
+  actualRai: number;
+  done: number;
+  total: number;
+  movedTo: string | null;
+}
+
+export interface OpsMapPlant {
+  plantId: string;
+  name: string;
+  /** every plot of the plant that has a boundary */
+  plots: { id: string; name: string; boundary: PolygonGeometry }[];
+  /** worked plots (fill colour) */
+  worked: { subPlotId: string; color: string }[];
+  circles: (WorkCircle & { color: string })[];
+}
+
+export interface DailyOps {
+  date: string;
+  monthStart: string;
+  plants: PlantMoney[];
+  total: Omit<PlantMoney, "plantId" | "name" | "label" | "customers" | "byCategory"> & { byCategory: { category: string; amount: number }[] };
+  workRai: number;
+  workers: number;
+  reporters: number;
+  progress: OpsProgress[];
+  activities: OpsActivity[];
+  unreported: DailyReport["unreported"];
+  nextPlan: DailyReport["nextPlan"];
+  maps: OpsMapPlant[];
+  alerts: { plantName: string; urgent: number; watch: number; checkMonth: string }[];
+  /** nothing happened (no report, sale or expense) */
+  empty: boolean;
+}
+
+const n = (v: unknown) => (v === null || v === undefined || v === "" ? 0 : Number(v) || 0);
+
+const RESULT_ORDER: OpsActivity["status"][] = ["partial", "done", "moved", "skipped"];
+
+export async function loadDailyOps(db: SupabaseClient, date: string): Promise<DailyOps> {
+  const monthStart = `${date.slice(0, 7)}-01`;
+  const [plantsRes, report, delRes, expRes, tplRes, dayRes, checkRes] = await Promise.all([
+    db.from("plants").select("id, code, name, source, dn_label").order("code"),
+    loadDailyReport(db, { date }),
+    db.from("deliveries").select("delivery_date, plant_id, net_weight_tons, total_amount, customer_name").gte("delivery_date", monthStart).lte("delivery_date", date).range(0, 19999),
+    db.from("expenses").select("expense_date, plant_id, category, amount").gte("expense_date", monthStart).lte("expense_date", date).range(0, 19999),
+    db.from("crop_task_templates").select("code, kind"),
+    db.from("crop_day_plans").select("extras").eq("plan_date", date).maybeSingle(),
+    db.from("plot_checks").select("plant_id, check_month, counts").order("check_month", { ascending: false }).limit(10),
+  ]);
+  const plantRows = (plantsRes.data ?? []) as { id: string; code: string; name: string; source: string | null; dn_label: string | null }[];
+  const plantName = (id: string) => {
+    const p = plantRows.find((x) => x.id === id);
+    return p ? p.source || p.name : "";
+  };
+
+  const kindOf = new Map(((tplRes.error ? [] : tplRes.data ?? []) as { code: string; kind: TaskKind }[]).map((t) => [t.code, t.kind]));
+  const extraType = new Map<string, string>();
+  for (const e of ((dayRes.error ? null : (dayRes.data as { extras?: DayExtra[] } | null))?.extras ?? []) as DayExtra[])
+    if (e.plan_type) extraType.set(e.id, e.plan_type);
+  const typeOf = (r: TaskReportRow) => {
+    if (r.templateCode && kindOf.has(r.templateCode)) return planTypeOf(kindOf.get(r.templateCode)!);
+    if (r.dayExtraId && extraType.has(r.dayExtraId)) return extraType.get(r.dayExtraId)!;
+    return guessPlanType(r.taskName);
+  };
+
+  // ---- money per plant
+  const blank = (id: string): PlantMoney => {
+    const p = plantRows.find((x) => x.id === id);
+    return {
+      plantId: id,
+      name: p ? p.source || p.name : "",
+      label: p?.dn_label ?? "",
+      revenue: 0,
+      tons: 0,
+      trips: 0,
+      customers: [],
+      expense: 0,
+      byCategory: [],
+      monthRevenue: 0,
+      monthTons: 0,
+      monthExpense: 0,
+      tasksDone: 0,
+      tasksTotal: 0,
+    };
+  };
+  const byPlant = new Map(plantRows.map((p) => [p.id, blank(p.id)]));
+  const get = (id: string) => {
+    if (!byPlant.has(id)) byPlant.set(id, blank(id));
+    return byPlant.get(id)!;
+  };
+  for (const d of (delRes.data ?? []) as { delivery_date: string; plant_id: string; net_weight_tons: number; total_amount: number; customer_name: string }[]) {
+    const p = get(d.plant_id);
+    p.monthRevenue += n(d.total_amount);
+    p.monthTons += n(d.net_weight_tons);
+    if (String(d.delivery_date).slice(0, 10) === date) {
+      p.revenue += n(d.total_amount);
+      p.tons += n(d.net_weight_tons);
+      p.trips += 1;
+      if (d.customer_name && !p.customers.includes(d.customer_name)) p.customers.push(d.customer_name);
+    }
+  }
+  const cats = new Map<string, Map<string, number>>();
+  for (const e of (expRes.data ?? []) as { expense_date: string; plant_id: string; category: string; amount: number }[]) {
+    const p = get(e.plant_id);
+    p.monthExpense += n(e.amount);
+    if (String(e.expense_date).slice(0, 10) === date) {
+      p.expense += n(e.amount);
+      const m = cats.get(e.plant_id) ?? new Map<string, number>();
+      m.set(e.category, (m.get(e.category) ?? 0) + n(e.amount));
+      cats.set(e.plant_id, m);
+    }
+  }
+  for (const [id, m] of cats) get(id).byCategory = [...m].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
+
+  // ---- activities (one card per task × reporter × plant)
+  const groups = new Map<string, TaskReportRow[]>();
+  for (const r of report.reports) {
+    const k = `${r.plantId}|${r.templateCode ?? r.dayExtraId ?? r.taskName}|${r.reporterId ?? ""}`;
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  const costOf = (list: TaskReportRow[]): number | null => {
+    let sum = 0;
+    let any = false;
+    for (const g of new Set(list.map((x) => x.activityGroupId).filter(Boolean) as string[]))
+      if (report.costs.groups[g]) {
+        sum += report.costs.groups[g].amount;
+        any = true;
+      }
+    for (const k of new Set(list.filter((x) => x.subPlotId).map((x) => `${x.subPlotId}|${x.reportDate}`)))
+      if (report.costs.draws[k]) {
+        sum += report.costs.draws[k].baht;
+        any = true;
+      }
+    return any ? sum : null;
+  };
+  const activities: OpsActivity[] = [];
+  for (const [key, list] of groups) {
+    const a = list[0];
+    const statuses = list.map((x) => x.result);
+    const worked = list.filter((x) => x.result === "done" || x.result === "partial");
+    const status: OpsActivity["status"] = statuses.includes("partial")
+      ? "partial"
+      : statuses.includes("done")
+        ? worked.length === list.length ? "done" : "partial"
+        : statuses.includes("moved") ? "moved" : "skipped";
+    const sumOrNull = (vals: (number | null)[]) => (vals.some((v) => v !== null) ? vals.reduce<number>((s, v) => s + (v ?? 0), 0) : null);
+    const planRai = sumOrNull(list.map((x) => x.planRai));
+    const actualRai = sumOrNull(worked.map((x) => (x.actualRai ?? (x.result === "done" ? x.planRai : null))));
+    const qtyRows = list.filter((x) => x.qtyUnit && (x.planQty !== null || x.actualQty !== null));
+    const qty = qtyRows.length
+      ? `${qtyRows[0].planQty !== null ? `เป้า ${fmt(sumOrNull(qtyRows.map((x) => x.planQty)) ?? 0)} ` : ""}ได้ ${fmt(sumOrNull(qtyRows.map((x) => x.actualQty)) ?? 0)} ${qtyRows[0].qtyUnit}`
+      : "";
+    // Photos: "after" first, then "during", the rest last
+    const rank = { after: 0, during: 1, other: 2, before: 3 } as const;
+    const photos = list.flatMap((x) => x.photos).sort((p, q) => rank[p.stage] - rank[q.stage]);
+    const pt = typeOf(a);
+    activities.push({
+      key,
+      plantId: a.plantId,
+      plantName: plantName(a.plantId) || a.source,
+      planType: pt,
+      task: a.taskName,
+      plots: [...new Set(list.map((x) => x.plotName).filter(Boolean))],
+      subPlotIds: [...new Set(list.map((x) => x.subPlotId).filter(Boolean) as string[])],
+      status,
+      planRai,
+      actualRai,
+      qty,
+      time: a.timeRange,
+      workers: list.reduce<number | null>((m, x) => (x.workers === null ? m : Math.max(m ?? 0, x.workers)), null),
+      who: [a.reporterName, a.assigneeName && a.assigneeName !== a.reporterName ? `มอบหมาย: ${a.assigneeName}` : ""].filter(Boolean).join(" · "),
+      notes: [...new Set(list.map((x) => x.note.trim()).filter(Boolean))],
+      photos: photos.slice(0, 3),
+      photoCount: photos.length,
+      circles: worked.flatMap((x) => x.workAreas),
+      cost: costOf(list),
+      movedTo: list.find((x) => x.movedTo)?.movedTo ?? null,
+      extra: a.kind === "extra" && !a.dayExtraId,
+    });
+  }
+  activities.sort(
+    (x, y) =>
+      plantRows.findIndex((p) => p.id === x.plantId) - plantRows.findIndex((p) => p.id === y.plantId) ||
+      RESULT_ORDER.indexOf(x.status) - RESULT_ORDER.indexOf(y.status) ||
+      PLAN_ORDER.indexOf(x.planType) - PLAN_ORDER.indexOf(y.planType),
+  );
+
+  // ---- progress by plan type
+  const prog = new Map<string, OpsProgress>();
+  for (const a of activities) {
+    const p = prog.get(a.planType) ?? { planType: a.planType, planRai: 0, actualRai: 0, done: 0, total: 0, movedTo: null };
+    p.planRai += a.planRai ?? a.actualRai ?? 0;
+    p.actualRai += a.actualRai ?? 0;
+    p.total += 1;
+    if (a.status === "done") p.done += 1;
+    if (a.movedTo && !p.movedTo) p.movedTo = a.movedTo;
+    prog.set(a.planType, p);
+    const pm = get(a.plantId);
+    pm.tasksTotal += 1;
+    if (a.status === "done") pm.tasksDone += 1;
+  }
+  for (const u of report.unreported) {
+    const t = guessPlanType(u.taskName);
+    const p = prog.get(t) ?? { planType: t, planRai: 0, actualRai: 0, done: 0, total: 0, movedTo: null };
+    p.total += 1;
+    prog.set(t, p);
+  }
+  const progress = PLAN_ORDER.map((t) => prog.get(t)).filter((p): p is OpsProgress => !!p);
+
+  // ---- maps: per plant with worked plots that have a boundary, or drawn circles
+  const mapPlantIds = [...new Set(activities.filter((a) => a.circles.length || a.subPlotIds.length).map((a) => a.plantId))];
+  const maps: OpsMapPlant[] = [];
+  if (mapPlantIds.length) {
+    const { data } = await db.from("sub_plots").select("id, plant_id, name, boundary").in("plant_id", mapPlantIds).range(0, 4999);
+    const rows = (data ?? []) as { id: string; plant_id: string; name: string; boundary: PolygonGeometry | null }[];
+    for (const pid of mapPlantIds) {
+      const plots = rows
+        .filter((r) => r.plant_id === pid && r.boundary?.type === "Polygon" && Array.isArray(r.boundary.coordinates?.[0]))
+        .map((r) => ({ id: r.id, name: r.name, boundary: r.boundary! }));
+      const acts = activities.filter((a) => a.plantId === pid && a.status !== "moved" && a.status !== "skipped");
+      const worked = acts.flatMap((a) => a.subPlotIds.map((id) => ({ subPlotId: id, color: PLAN_STYLE[a.planType]?.bar ?? "#64748B" })));
+      const circles = acts.flatMap((a) => a.circles.map((c) => ({ ...c, color: PLAN_STYLE[a.planType]?.bar ?? "#64748B" })));
+      const ids = new Set(plots.map((p) => p.id));
+      if (!circles.length && !worked.some((w) => ids.has(w.subPlotId))) continue;
+      maps.push({ plantId: pid, name: plantName(pid), plots, worked, circles });
+    }
+  }
+
+  // ---- follow-ups: latest plot check (step 44) within 16 days
+  const alerts: DailyOps["alerts"] = [];
+  const seen = new Set<string>();
+  for (const c of (checkRes.error ? [] : checkRes.data ?? []) as { plant_id: string; check_month: string; counts: Record<string, number> | null }[]) {
+    if (seen.has(c.plant_id)) continue;
+    seen.add(c.plant_id);
+    const days = (Date.parse(`${date}T00:00:00Z`) - Date.parse(`${String(c.check_month).slice(0, 10)}T00:00:00Z`)) / 86_400_000;
+    if (days < 0 || days > 16) continue;
+    const urgent = n(c.counts?.urgent);
+    const watch = n(c.counts?.watch);
+    if (urgent || watch) alerts.push({ plantName: plantName(c.plant_id), urgent, watch, checkMonth: String(c.check_month).slice(0, 10) });
+  }
+
+  const plants = [...byPlant.values()].filter((p) => p.name);
+  const sum = (f: (p: PlantMoney) => number) => plants.reduce((s, p) => s + f(p), 0);
+  const allCats = new Map<string, number>();
+  for (const p of plants) for (const c of p.byCategory) allCats.set(c.category, (allCats.get(c.category) ?? 0) + c.amount);
+  const total = {
+    revenue: sum((p) => p.revenue),
+    tons: sum((p) => p.tons),
+    trips: sum((p) => p.trips),
+    expense: sum((p) => p.expense),
+    monthRevenue: sum((p) => p.monthRevenue),
+    monthTons: sum((p) => p.monthTons),
+    monthExpense: sum((p) => p.monthExpense),
+    tasksDone: sum((p) => p.tasksDone),
+    tasksTotal: sum((p) => p.tasksTotal) + report.unreported.length,
+    byCategory: [...allCats].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
+  };
+  const workRai = activities.reduce((s, a) => s + (a.actualRai ?? 0), 0);
+
+  return {
+    date,
+    monthStart,
+    plants,
+    total,
+    workRai,
+    workers: report.workers,
+    reporters: report.reporters,
+    progress,
+    activities,
+    unreported: report.unreported,
+    nextPlan: report.nextPlan,
+    maps,
+    alerts,
+    empty: !report.reports.length && !total.trips && !total.expense,
+  };
+}
+
+function fmt(v: number): string {
+  return v.toLocaleString("th-TH", { maximumFractionDigits: 2 });
+}
