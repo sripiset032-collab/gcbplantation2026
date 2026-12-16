@@ -11,7 +11,9 @@ import {
   CloudDownload,
   Crosshair,
   Eraser,
+  ExternalLink,
   Flag,
+  Images,
   Leaf,
   Navigation,
   Ruler,
@@ -67,6 +69,7 @@ import { formatThaiShortDate } from "@/lib/format";
 import { STAGES } from "@/lib/constants";
 import { STAGE_COLORS, circlesAreaRai } from "@/lib/work-areas";
 import type { MapPlot, MapWorkspaceProps, NdviSceneMeta } from "@/components/map/types";
+import { DRONE_MAPS } from "@/lib/drone-maps";
 
 // Free satellite imagery from Esri (no API key). Labels are an optional overlay.
 const ESRI_IMAGERY = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
@@ -150,7 +153,6 @@ export default function MapWorkspace({
   plots: serverPlots,
   scopeName,
   canEdit,
-  canEditArea = false,
   ready,
   today,
   growthReady,
@@ -215,6 +217,7 @@ export default function MapWorkspace({
   const draftLayerRef = useRef<L.LayerGroup | null>(null);
   const gpsLayerRef = useRef<L.LayerGroup | null>(null);
   const growthLayerRef = useRef<L.LayerGroup | null>(null);
+  const droneLayersRef = useRef<L.ImageOverlay[]>([]);
   const workLayerRef = useRef<L.LayerGroup | null>(null);
   const surveyLayerRef = useRef<L.LayerGroup | null>(null);
   const followedGps = useRef(false);
@@ -248,8 +251,21 @@ export default function MapWorkspace({
     const streets = L.tileLayer(OSM_STREETS, { maxNativeZoom: 19, maxZoom: 20, attribution: "© OpenStreetMap" });
     satellite.addTo(map);
     labels.addTo(map);
+    // Drone orthophotos sit above the satellite tiles but under growth images and plot outlines.
+    map.createPane("drone").style.zIndex = "300";
+    const droneOverlays: Record<string, L.Layer> = {};
+    droneLayersRef.current = DRONE_MAPS.map((m) => {
+      const overlay = L.imageOverlay(m.url, m.bounds, { pane: "drone", interactive: false, opacity: 1 });
+      overlay.addTo(map);
+      droneOverlays[m.name] = overlay;
+      return overlay;
+    });
     L.control
-      .layers({ "ภาพดาวเทียม": satellite, "แผนที่ถนน": streets }, { "ชื่อสถานที่": labels }, { position: "topright" })
+      .layers(
+        { "ภาพดาวเทียม": satellite, "แผนที่ถนน": streets },
+        { ...droneOverlays, "ชื่อสถานที่": labels },
+        { position: "topright" },
+      )
       .addTo(map);
     L.control.scale({ metric: true, imperial: false, position: "bottomright" }).addTo(map);
 
@@ -880,6 +896,15 @@ export default function MapWorkspace({
     }
   }
 
+  /** Zoom to a drone map and switch it on if it was hidden in the layer switcher. */
+  function showDroneMap(i: number) {
+    const map = mapRef.current;
+    const overlay = droneLayersRef.current[i];
+    if (!map || !overlay) return;
+    if (!map.hasLayer(overlay)) overlay.addTo(map);
+    map.fitBounds(overlay.getBounds(), { padding: [8, 8] });
+  }
+
   const selStatus = selected ? plotStatus(selected.plantingDate, selected.lastCutDate, today) : null;
 
   return (
@@ -1028,7 +1053,6 @@ export default function MapWorkspace({
                   แตะบนแผนที่ตามมุมแปลงทีละจุด · ลากจุดเหลืองเพื่อขยับ · แตะ/ลากวงกลมเล็กระหว่างจุดเพื่อเพิ่มมุม ·
                   แตะจุดแล้วกด &ldquo;ลบจุด&rdquo; เพื่อลบ
                 </p>
-                {canEditArea && (
                 <label className="flex items-center gap-2 text-sm text-slate-700">
                   <input
                     type="checkbox"
@@ -1038,7 +1062,6 @@ export default function MapWorkspace({
                   />
                   ปรับพื้นที่ในระบบเป็นค่าตามแผนที่ (ตอนนี้ในระบบ {formatRai(selected.areaRai)} ไร่)
                 </label>
-                )}
                 <div className="flex flex-wrap gap-2">
                   <Button variant="secondary" onClick={removePoint} disabled={!draft.length}>
                     <Undo2 className="size-4" aria-hidden />
@@ -1207,6 +1230,27 @@ export default function MapWorkspace({
             >
               <Maximize2 className="size-4" aria-hidden />
             </button>
+            {DRONE_MAPS.map((m, i) => (
+              <div key={m.id} className="absolute left-[10px] z-[1000] flex flex-col gap-1" style={{ top: 124 + i * 80 }}>
+                <button
+                  type="button"
+                  onClick={() => showDroneMap(i)}
+                  title={`ดู${m.name}ทั้งผืน`}
+                  className="grid size-[34px] place-items-center rounded-md border-2 border-black/20 bg-white text-slate-700 hover:bg-slate-50"
+                >
+                  <Images className="size-4" aria-hidden />
+                </button>
+                <a
+                  href={m.originalUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`เปิด${m.name} (ภาพต้นฉบับ) เต็มจอ`}
+                  className="grid size-[34px] place-items-center rounded-md border-2 border-black/20 bg-white text-slate-700 hover:bg-slate-50"
+                >
+                  <ExternalLink className="size-4" aria-hidden />
+                </a>
+              </div>
+            ))}
             <div className="pointer-events-none absolute bottom-7 left-2 z-[1000] flex max-w-[calc(100%-120px)] flex-wrap gap-x-3 gap-y-1 rounded-lg bg-white/90 px-2.5 py-1.5 text-[11px] text-slate-700 shadow">
               {layer === "work" ? (
                 STAGES.map((name, i) => (
@@ -1310,7 +1354,7 @@ export default function MapWorkspace({
                     ? "ยังไม่ได้เชื่อมบัญชี Copernicus (ฟรี) ดูวิธีตั้งค่าในคู่มือ step 22"
                     : canEdit
                       ? "ยังไม่มีภาพ กด “ดึงภาพล่าสุด” ด้านบน"
-                      : "ยังไม่มีภาพ ให้ Project manager หรือ Plantation staff กด “ดึงภาพล่าสุด”"}
+                      : "ยังไม่มีภาพ ให้ผู้บริหารหรือแอดมินกด “ดึงภาพล่าสุด”"}
                 </p>
               ) : selected ? (
                 ndviByPlot.get(selected.id) ? (
