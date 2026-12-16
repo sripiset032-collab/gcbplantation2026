@@ -35,6 +35,19 @@ export interface NdviSceneMeta {
   validRatio: number | null;
 }
 
+/** step 41: one row per "ดึงภาพล่าสุด" press */
+export interface NdviPull {
+  id: string;
+  plantId: string;
+  sceneId: string | null;
+  sceneDate: string;
+  pulledAt: string;
+  plots: number;
+  meanNdvi: number | null;
+  validRatio: number | null;
+  snapshotUrl: string | null;
+}
+
 export interface MapWorkspaceProps {
   plots: MapPlot[];
   scopeName: string;
@@ -58,4 +71,7 @@ export interface MapWorkspaceProps {
   initialLayer?: string | null;
   /** step 27: activity rows that have circles drawn (last 120 days) */
   workItems?: WorkItem[];
+  /** step 41 */
+  ndviPulls?: NdviPull[];
+  ndviPullsReady?: boolean;
 }

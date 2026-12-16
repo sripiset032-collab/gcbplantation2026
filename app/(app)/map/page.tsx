@@ -63,7 +63,7 @@ export default async function MapPage({
 
   // Step-22 data (growth layers). Small lists only; images and points load on demand.
   const workSince = new Date(Date.now() - 125 * 86_400_000).toISOString().slice(0, 10);
-  const [scenesRes, surveysRes, workRes] = await Promise.all([
+  const [scenesRes, surveysRes, workRes, pullsRes] = await Promise.all([
     supabase
       .from("ndvi_scenes")
       .select("id, plant_id, scene_date, valid_ratio")
@@ -79,7 +79,25 @@ export default async function MapPage({
       .not("work_areas", "is", null)
       .or(`actual_date.gte.${workSince},and(actual_date.is.null,plan_date.gte.${workSince})`)
       .limit(2000),
+    // Step 41: NDVI pull history (table missing before its SQL → empty)
+    supabase
+      .from("ndvi_pulls")
+      .select("id, plant_id, scene_id, scene_date, pulled_at, plots, mean_ndvi, valid_ratio, snapshot_url")
+      .in("plant_id", plantIds)
+      .order("pulled_at", { ascending: false })
+      .limit(300),
   ]);
+  const ndviPulls = (pullsRes.error ? [] : (pullsRes.data ?? [])).map((r) => ({
+    id: r.id as string,
+    plantId: r.plant_id as string,
+    sceneId: (r.scene_id as string | null) ?? null,
+    sceneDate: String(r.scene_date).slice(0, 10),
+    pulledAt: r.pulled_at as string,
+    plots: Number(r.plots ?? 0),
+    meanNdvi: r.mean_ndvi == null ? null : Number(r.mean_ndvi),
+    validRatio: r.valid_ratio == null ? null : Number(r.valid_ratio),
+    snapshotUrl: (r.snapshot_url as string | null) ?? null,
+  }));
   // Step 34: circles that came from a crop-task report link back to that report
   const groupIds = [...new Set((workRes.error ? [] : (workRes.data ?? [])).map((a) => a.group_id as string | null).filter(Boolean))] as string[];
   const fromReport = new Map<string, { date: string; reporter: string }>();
@@ -120,6 +138,8 @@ export default async function MapPage({
 
   return (
     <MapLoader
+      ndviPulls={ndviPulls}
+      ndviPullsReady={!pullsRes.error}
       plots={plots}
       scopeName={selectedPlant ? selectedPlant.source || selectedPlant.name : "ทุก Source"}
       canEdit={canDrawPlots(role)}

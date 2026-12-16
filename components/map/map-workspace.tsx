@@ -12,7 +12,9 @@ import {
   Crosshair,
   Eraser,
   ExternalLink,
+  Download,
   Flag,
+  History,
   Images,
   Leaf,
   Navigation,
@@ -21,7 +23,9 @@ import {
   LocateFixed,
   MapPin,
   Maximize2,
+  Minimize2,
   PencilLine,
+  Scan,
   Save,
   Search,
   Trash2,
@@ -70,6 +74,7 @@ import { STAGES } from "@/lib/constants";
 import { STAGE_COLORS, circlesAreaRai } from "@/lib/work-areas";
 import type { MapPlot, MapWorkspaceProps, NdviSceneMeta } from "@/components/map/types";
 import { DRONE_MAPS } from "@/lib/drone-maps";
+import { Modal } from "@/components/ui/modal";
 
 // Free satellite imagery from Esri (no API key). Labels are an optional overlay.
 const ESRI_IMAGERY = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
@@ -140,6 +145,15 @@ function vertexIcon(active: boolean, first: boolean) {
 
 const midIcon = L.divIcon({ className: "", html: '<span class="gcb-mid"></span>', iconSize: [18, 18], iconAnchor: [9, 9] });
 
+/** ISO timestamp → yyyy-mm-dd in Bangkok time */
+function bangkokDay(iso: string): string {
+  return new Date(new Date(iso).getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+}
+/** ISO timestamp → "HH:MM" in Bangkok time */
+function bangkokTime(iso: string): string {
+  return new Date(new Date(iso).getTime() + 7 * 3600_000).toISOString().slice(11, 16);
+}
+
 function readSavedView(): { lat: number; lng: number; zoom: number } | null {
   try {
     const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null");
@@ -164,9 +178,15 @@ export default function MapWorkspace({
   focusId = null,
   initialLayer = null,
   workItems = [],
+  ndviPulls = [],
+  ndviPullsReady = false,
 }: MapWorkspaceProps) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  // Step 41: full-screen map + NDVI pull history
+  const [fullscreen, setFullscreen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const frameRef = useRef<HTMLDivElement>(null);
 
   // Saved changes shown immediately, before the server data refreshes.
   const [overrides, setOverrides] = useState<Record<string, Partial<MapPlot>>>({});
@@ -760,7 +780,9 @@ export default function MapWorkspace({
         else if (json.skipped) msgs.push(`${p.name}: ${json.message}`);
         else
           msgs.push(
-            `${p.name}: ได้ภาพวันที่ ${formatThaiShortDate(json.date)} (ไม่มีเมฆ ${Math.round(json.validRatio * 100)}%)`,
+            `${p.name}: ได้ภาพวันที่ ${formatThaiShortDate(json.date)} (ไม่มีเมฆ ${Math.round(json.validRatio * 100)}%)` +
+              (json.snapshotUrl ? " · เก็บไฟล์ภาพแล้ว ดูได้ที่ “ประวัติการดึง”" : "") +
+              (json.pullNote ? ` · ${json.pullNote}` : ""),
           );
       } catch (e) {
         msgs.push(`${p.name}: ${e instanceof Error ? e.message : "ผิดพลาด"}`);
@@ -773,6 +795,41 @@ export default function MapWorkspace({
     setNotice(msgs.join(" · "));
     router.refresh();
   }
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const t = window.setTimeout(() => map?.invalidateSize(), 60);
+    if (!fullscreen) {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
+      return () => window.clearTimeout(t);
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFullscreen(false);
+    };
+    const onChange = () => {
+      if (!document.fullscreenElement) setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("fullscreenchange", onChange);
+    const { overflow } = document.body.style;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("fullscreenchange", onChange);
+      document.body.style.overflow = overflow;
+    };
+  }, [fullscreen]);
+
+  const lastPullByScene = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const p of ndviPulls) {
+      const key = p.sceneDate;
+      if (!m.has(key) || p.pulledAt > (m.get(key) as string)) m.set(key, p.pulledAt);
+    }
+    return m;
+  }, [ndviPulls]);
+  const plantNameById = useMemo(() => new Map(plots.map((p) => [p.plantId, p.plantName])), [plots]);
 
   // --- Derived numbers ---
   const draftArea = draft.length >= 3 ? polygonAreaRai(toPolygon(draft)) : 0;
@@ -896,6 +953,21 @@ export default function MapWorkspace({
     }
   }
 
+  /**
+   * Full screen: the real browser full screen where it exists (desktop, Android),
+   * otherwise (iPhone, installed app) the map frame simply covers the whole window.
+   */
+  function toggleFullscreen() {
+    const el = frameRef.current;
+    if (!el) return;
+    if (!fullscreen) {
+      setFullscreen(true);
+      el.requestFullscreen?.().catch(() => undefined);
+    } else {
+      setFullscreen(false);
+    }
+  }
+
   /** Zoom to a drone map and switch it on if it was hidden in the layer switcher. */
   function showDroneMap(i: number) {
     const map = mapRef.current;
@@ -910,6 +982,73 @@ export default function MapWorkspace({
   return (
     <div className="space-y-4">
       <style>{MAP_CSS}</style>
+
+      <Modal
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        title="ประวัติการดึงภาพความเขียว (NDVI)"
+        description="ทุกครั้งที่กด “ดึงภาพล่าสุด” ระบบจะบันทึกวันที่ดึงและเก็บไฟล์ภาพไว้"
+        size="lg"
+      >
+        {ndviPulls.length === 0 ? (
+          <p className="text-sm text-slate-500">ยังไม่มีการดึงภาพ</p>
+        ) : (
+          <div className="max-h-[60dvh] overflow-auto">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-white text-left text-xs text-slate-500">
+                <tr>
+                  <th className="py-2 pr-3 font-medium">ดึงเมื่อ</th>
+                  <th className="py-2 pr-3 font-medium">ภาพดาวเทียมวันที่</th>
+                  <th className="py-2 pr-3 font-medium">Source</th>
+                  <th className="py-2 pr-3 text-right font-medium">NDVI เฉลี่ย</th>
+                  <th className="py-2 pr-3 text-right font-medium">แปลง</th>
+                  <th className="py-2 font-medium" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {ndviPulls.map((p) => (
+                  <tr key={p.id}>
+                    <td className="py-2 pr-3 whitespace-nowrap">
+                      {formatThaiShortDate(bangkokDay(p.pulledAt))} {bangkokTime(p.pulledAt)}
+                    </td>
+                    <td className="py-2 pr-3 whitespace-nowrap">{formatThaiShortDate(p.sceneDate)}</td>
+                    <td className="py-2 pr-3">{plantNameById.get(p.plantId) ?? ""}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums">{p.meanNdvi == null ? "–" : p.meanNdvi.toFixed(2)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums">{p.plots || "–"}</td>
+                    <td className="py-2">
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNdviPick(p.sceneDate);
+                            setHistoryOpen(false);
+                          }}
+                          className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
+                        >
+                          ดูบนแผนที่
+                        </button>
+                        {(p.snapshotUrl || p.sceneId) && (
+                          <a
+                            href={p.snapshotUrl ?? `/api/ndvi/snapshot?scene=${p.sceneId}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            download
+                            title={p.snapshotUrl ? "ไฟล์ภาพที่เก็บไว้ตอนดึง" : "สร้างไฟล์ภาพจากข้อมูลที่เก็บไว้"}
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs text-emerald-800 hover:bg-emerald-100"
+                          >
+                            <Download className="size-3.5" aria-hidden />
+                            ไฟล์ภาพ
+                          </a>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Modal>
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -1195,9 +1334,16 @@ export default function MapWorkspace({
                 {ndviDates.map((d) => (
                   <option key={d} value={d}>
                     ภาพวันที่ {formatThaiShortDate(d)}
+                    {lastPullByScene.has(d) ? ` · ดึง ${formatThaiShortDate(bangkokDay(lastPullByScene.get(d) as string))}` : ""}
                   </option>
                 ))}
               </select>
+            )}
+            {layer === "ndvi" && ndviPullsReady && (
+              <Button variant="secondary" onClick={() => setHistoryOpen(true)} className="py-1.5" title="ดูวันที่ดึงภาพและไฟล์ภาพแต่ละครั้ง">
+                <History className="size-4" aria-hidden />
+                ประวัติการดึง ({ndviPulls.length})
+              </Button>
             )}
             {layer === "ndvi" && canEdit && growthReady && (
               <Button
@@ -1216,7 +1362,13 @@ export default function MapWorkspace({
           {ndviBusy && <p className="text-sm text-slate-600">{ndviBusy}</p>}
 
           {/* Map */}
-          <div className="relative isolate z-0 overflow-hidden rounded-2xl border border-slate-200 shadow-sm">
+          <div
+            ref={frameRef}
+            className={clsx(
+              "relative isolate overflow-hidden bg-slate-800",
+              fullscreen ? "gcb-map-fs fixed inset-0 z-[2000]" : "z-0 rounded-2xl border border-slate-200 shadow-sm",
+            )}
+          >
             <div
               ref={divRef}
               // Static className: Leaflet adds its own classes to this element, React must not overwrite them.
@@ -1224,14 +1376,23 @@ export default function MapWorkspace({
             />
             <button
               type="button"
-              onClick={fitAll}
-              title="ดูทุกแปลง"
+              onClick={toggleFullscreen}
+              title={fullscreen ? "ออกจากเต็มจอ (Esc)" : "ขยายแผนที่เต็มจอ"}
+              aria-pressed={fullscreen}
               className="absolute left-[10px] top-[84px] z-[1000] grid size-[34px] place-items-center rounded-md border-2 border-black/20 bg-white text-slate-700 hover:bg-slate-50"
             >
-              <Maximize2 className="size-4" aria-hidden />
+              {fullscreen ? <Minimize2 className="size-4" aria-hidden /> : <Maximize2 className="size-4" aria-hidden />}
+            </button>
+            <button
+              type="button"
+              onClick={fitAll}
+              title="ซูมให้เห็นทุกแปลง"
+              className="absolute left-[10px] top-[124px] z-[1000] grid size-[34px] place-items-center rounded-md border-2 border-black/20 bg-white text-slate-700 hover:bg-slate-50"
+            >
+              <Scan className="size-4" aria-hidden />
             </button>
             {DRONE_MAPS.map((m, i) => (
-              <div key={m.id} className="absolute left-[10px] z-[1000] flex flex-col gap-1" style={{ top: 124 + i * 80 }}>
+              <div key={m.id} className="absolute left-[10px] z-[1000] flex flex-col gap-1" style={{ top: 164 + i * 80 }}>
                 <button
                   type="button"
                   onClick={() => showDroneMap(i)}
@@ -1685,6 +1846,7 @@ function AreaDiff({ recorded, measured }: { recorded: number; measured: number }
 }
 
 const MAP_CSS = `
+.gcb-map-fs > .leaflet-container { height: 100% !important; min-height: 0 !important; }
 .gcb-plot-label { background: rgba(15,23,42,.55); border: 0; box-shadow: none; color: #fff; font-size: 11px; font-weight: 600; padding: 1px 5px; border-radius: 4px; }
 .gcb-plot-label::before { display: none; }
 .gcb-hide-labels .gcb-plot-label { display: none; }
