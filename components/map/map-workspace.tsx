@@ -97,6 +97,8 @@ const WORK_RANGES: { days: number; label: string }[] = [
   { days: 7, label: "7 วัน" },
   { days: 30, label: "30 วัน" },
   { days: 120, label: "120 วัน" },
+  { days: 365, label: "1 ปี" },
+  { days: 36500, label: "ทั้งหมด" },
 ];
 
 interface NdviTileData {
@@ -563,9 +565,10 @@ export default function MapWorkspace({
       for (const c of w.circles) {
         const style = { color, weight: 2, fillColor: color, fillOpacity: 0.35, pane: "growth" };
         (c.pts ? L.polygon(c.pts.map(([lng, lat]) => [lat, lng] as L.LatLngTuple), style) : L.circle([c.lat, c.lng], { ...style, radius: c.r }))
-          .bindTooltip(
+          // step 48c: date always visible, so you can see which part was worked on which day
+          .bindTooltip(w.date ? formatThaiShortDate(w.date) : "ไม่มีวันที่", { permanent: true, direction: "center", className: "gcb-plot-label" })
+          .bindPopup(
             `${w.date ? formatThaiShortDate(w.date) : ""} · ${w.taskName} · ${plotName}${w.report ? ` · รายงานโดย ${w.report.reporter || "-"}` : ""}`,
-            { direction: "top" },
           )
           .addTo(wl);
       }

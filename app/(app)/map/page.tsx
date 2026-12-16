@@ -62,7 +62,7 @@ export default async function MapPage({
   const plantIds = selectedPlant ? [selectedPlant.id] : plants.map((p) => p.id);
 
   // Step-22 data (growth layers). Small lists only; images and points load on demand.
-  const workSince = new Date(Date.now() - 125 * 86_400_000).toISOString().slice(0, 10);
+  const workSince = new Date(Date.now() - 36_500 * 86_400_000).toISOString().slice(0, 10);
   const [scenesRes, surveysRes, workRes, pullsRes] = await Promise.all([
     supabase
       .from("ndvi_scenes")

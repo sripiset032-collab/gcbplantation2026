@@ -137,7 +137,8 @@ export function ActivityTable({
         )}
       </span>
     ) : (
-      <span className="inline-flex items-center gap-1.5">
+      <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+        {canEdit(a) && a.groupId && <DeliveryAreaButton entry={a} />}
         {canEdit(a) ? (
           <button type="button" onClick={() => onEdit(a)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-sm font-medium text-emerald-800 hover:bg-emerald-100">
             <Pencil className="size-4" aria-hidden /> แก้ไข

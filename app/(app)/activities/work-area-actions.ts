@@ -11,7 +11,7 @@ export interface WorkMapData {
   plot: { id: string; name: string; areaRai: number; boundary: PolygonGeometry | null };
   /** other plots of the same Plant (outlines for orientation) */
   neighbours: { id: string; name: string; boundary: PolygonGeometry }[];
-  /** earlier activities on this plot that have circles (last 120 days) */
+  /** earlier activities on this plot that have drawn areas (all history, newest first) */
   recent: { key: string; date: string | null; taskName: string; stageIndex: number; circles: WorkCircle[] }[];
 }
 
@@ -25,7 +25,7 @@ export async function getWorkMapData(
   const { data: sp, error } = await supabase.from("sub_plots").select("*").eq("id", subPlotId).single();
   if (error || !sp) return { ok: false, error: "ไม่พบแปลงย่อย" };
 
-  const since = new Date(Date.now() - 120 * 86_400_000).toISOString().slice(0, 10);
+  const since = new Date(Date.now() - 36_500 * 86_400_000).toISOString().slice(0, 10); // step 48c: whole history
   const [nbRes, actRes] = await Promise.all([
     supabase.from("sub_plots").select("*").eq("plant_id", sp.plant_id),
     supabase
@@ -35,7 +35,7 @@ export async function getWorkMapData(
       .not("work_areas", "is", null)
       .or(`actual_date.gte.${since},actual_date.is.null`)
       .order("actual_date", { ascending: false })
-      .limit(50),
+      .limit(200),
   ]);
 
   return {
@@ -108,5 +108,23 @@ export async function saveDeliveryEvidence(
     return { ok: false, error: thaiDbError(error) };
   }
   revalidatePath("/activities");
+  return { ok: true };
+}
+
+/** Step 48c: draw the area of a manual activity straight from the list (no need to open the form). */
+export async function saveActivityWorkAreas(
+  groupId: string,
+  subPlotId: string,
+  circles: WorkCircle[],
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireSession();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_activity_work_areas", {
+    p_group: groupId,
+    p_areas: [{ sub_plot_id: subPlotId, circles: cleanCircles(circles) }],
+  });
+  if (error) return { ok: false, error: thaiDbError(error) };
+  revalidatePath("/activities");
+  revalidatePath("/map");
   return { ok: true };
 }

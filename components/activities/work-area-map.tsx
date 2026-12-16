@@ -69,7 +69,9 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
     return Math.max(10, Math.min(300, Math.round(w / 10 / 5) * 5));
   };
 
-  const area = useMemo(() => circlesAreaRai(circles, data.plot.boundary), [circles, data.plot.boundary]);
+  // A hand-drawn shape with 3+ corners counts even before "เสร็จ" is pressed (step 48c).
+  const shapes = useMemo(() => (mode === "poly" && draft.length >= 3 ? [...circles, polygonShape(draft)] : circles), [circles, draft, mode]);
+  const area = useMemo(() => circlesAreaRai(shapes, data.plot.boundary), [shapes, data.plot.boundary]);
 
   // Map with the plot, its neighbours and earlier worked areas (drawn once).
   useEffect(() => {
@@ -99,12 +101,18 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
         interactive: false,
       }).addTo(base);
     }
-    for (const r of data.recent) {
+    // Earlier work on this plot: one colour per day, with its date, so you can see what was done when.
+    const PALETTE = ["#38bdf8", "#a78bfa", "#facc15", "#34d399", "#f472b6", "#94a3b8"];
+    data.recent.forEach((r, k) => {
+      const col = PALETTE[k % PALETTE.length];
+      const label = r.date ? formatThaiShortDate(r.date) : "ไม่มีวันที่";
       for (const c of r.circles) {
-        const style = { color: "#e2e8f0", weight: 1.5, dashArray: "4 4", fillColor: "#94a3b8", fillOpacity: 0.25, interactive: false };
-        (c.pts ? L.polygon(c.pts.map(ll), style) : L.circle([c.lat, c.lng], { ...style, radius: c.r })).addTo(base);
+        const style = { color: col, weight: 1.5, dashArray: "4 4", fillColor: col, fillOpacity: 0.2, interactive: false };
+        (c.pts ? L.polygon(c.pts.map(ll), style) : L.circle([c.lat, c.lng], { ...style, radius: c.r }))
+          .bindTooltip(label, { permanent: true, direction: "center", className: "gcb-wa-label" })
+          .addTo(base);
       }
-    }
+    });
     drawRef.current = L.layerGroup().addTo(map);
     draftLayerRef.current = L.layerGroup().addTo(map);
 
@@ -228,7 +236,9 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
     if (!layer) return;
     layer.clearLayers();
     if (!draft.length) return;
-    if (draft.length > 1) L.polyline(draft.map(ll), { color: "#ffffff", weight: 2, dashArray: "5 5", interactive: false }).addTo(layer);
+    if (draft.length >= 3)
+      L.polygon(draft.map(ll), { color: "#ffffff", weight: 2, dashArray: "5 5", fillColor: "#f97316", fillOpacity: 0.3, interactive: false }).addTo(layer);
+    else if (draft.length > 1) L.polyline(draft.map(ll), { color: "#ffffff", weight: 2, dashArray: "5 5", interactive: false }).addTo(layer);
     for (const q of draft) L.circleMarker(ll(q), { radius: 6, color: "#ffffff", weight: 2, fillColor: "#f97316", fillOpacity: 1, interactive: false }).addTo(layer);
   }, [draft]);
 
@@ -377,8 +387,8 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
       {gpsError && <p className="text-xs text-rose-700">{gpsError}</p>}
 
       {data.recent.length > 0 && (
-        <details className="text-xs text-slate-600">
-          <summary className="cursor-pointer">งานก่อนหน้าในแปลงนี้ ({data.recent.length})</summary>
+        <details open className="text-xs text-slate-600">
+          <summary className="cursor-pointer">งานก่อนหน้าในแปลงนี้ ({data.recent.length}) · วันที่แสดงบนแผนที่</summary>
           <ul className="mt-1 space-y-0.5 pl-4">
             {data.recent.slice(0, 10).map((r) => (
               <li key={r.key}>
@@ -392,7 +402,7 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-orange-50 px-3 py-2">
         <p className="text-sm text-orange-900">
-          {circles.length} รูป · พื้นที่ ≈ <b>{formatRai(area)} ไร่</b> ({formatRaiNganWa(area)})
+          {shapes.length} รูป · พื้นที่ ≈ <b>{formatRai(area)} ไร่</b> ({formatRaiNganWa(area)})
           {data.plot.boundary && " ในขอบแปลง"}
         </p>
         {raiOption && <label className="flex items-center gap-1.5 text-sm text-slate-700">
@@ -411,9 +421,10 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
           <X className="size-4" aria-hidden />
           ยกเลิก
         </Button>
-        <Button type="button" onClick={() => onConfirm(circles, area, raiOption && useAsRai)}>
+        {mode === "rect" && draft.length === 1 && <span className="self-center text-xs text-orange-800">ยังแตะมุมที่ 2 ไม่ครบ</span>}
+        <Button type="button" onClick={() => onConfirm(shapes, area, raiOption && useAsRai)}>
           <Check className="size-4" aria-hidden />
-          ใช้พื้นที่นี้
+          {raiOption ? "ใช้พื้นที่นี้" : "บันทึกพื้นที่นี้"}
         </Button>
       </div>
     </div>

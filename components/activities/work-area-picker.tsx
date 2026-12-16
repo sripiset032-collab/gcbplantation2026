@@ -5,7 +5,7 @@ import { useState } from "react";
 import { LoaderCircle, MapPinned } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { getWorkMapData, type WorkMapData } from "@/app/(app)/activities/work-area-actions";
-import type { WorkCircle } from "@/lib/work-areas";
+import { circlesAreaRai, type WorkCircle } from "@/lib/work-areas";
 import type { WorkShapeMode } from "@/components/activities/work-area-map";
 
 // The map library loads only when someone opens the drawing dialog.
@@ -50,6 +50,8 @@ export function WorkAreaPicker({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  // Area on the button: from the dialog when known, else measured from the shapes (not clipped to the plot).
+  const shownArea = areaRai ?? (circles.length ? circlesAreaRai(circles, null) : null);
   const [data, setData] = useState<WorkMapData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,7 +74,7 @@ export function WorkAreaPicker({
       >
         <MapPinned className="size-3.5" aria-hidden />
         {circles.length
-          ? `วาดไว้ ${circles.length} รูป${areaRai !== null ? ` ≈ ${areaRai.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่` : ""} · แก้`
+          ? `วาดไว้ ${circles.length} รูป${shownArea !== null ? ` ≈ ${shownArea.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่` : ""} · แก้`
           : (label ?? "วาดพื้นที่ที่ทำบนแผนที่")}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title={`พื้นที่ที่ทำ · ${plotName}`} size="lg">
