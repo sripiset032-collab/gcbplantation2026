@@ -8,6 +8,10 @@ const nextConfig: NextConfig = {
   // the build does not pick up by itself, so ship it with that route.
   outputFileTracingIncludes: {
     "/api/pdf": ["./node_modules/@sparticuz/chromium/bin/**"],
+    // step 46b: the daily report email attaches PDFs made with the same Chrome
+    "/api/cron/daily-report": ["./node_modules/@sparticuz/chromium/bin/**"],
+    "/daily-report": ["./node_modules/@sparticuz/chromium/bin/**"],
+    "/api/reports/email": ["./node_modules/@sparticuz/chromium/bin/**"],
   },
   experimental: {
     serverActions: { bodySizeLimit: "10mb" },

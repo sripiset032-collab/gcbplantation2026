@@ -54,7 +54,7 @@ export async function sendDailyReportTest(date: string): Promise<Result> {
     onlyTo: { userId, name: profile.full_name, email, role: profile.role, withMoney: canSeeAll(profile.role) },
   });
   if (!r.sent) return { ok: false, error: r.failed.join(" · ") || "ส่งไม่สำเร็จ" };
-  return { ok: true, message: `ส่งทดสอบถึง ${email} แล้ว` };
+  return { ok: true, message: `ส่งทดสอบถึง ${email} แล้ว${r.attached ? ` · ${r.attached}` : ""}` };
 }
 
 /** Sends the report of `date` to everyone now (even if it was sent before). */
@@ -65,5 +65,5 @@ export async function sendDailyReportNow(date: string): Promise<Result> {
   const r = await sendDailyOpsReport(g.admin, { date, baseUrl: await appBaseUrl(), force: true, sentBy: g.session.userId });
   revalidatePath("/daily-report");
   if (!r.sent) return { ok: false, error: r.failed.join(" · ") || "ส่งไม่สำเร็จ" };
-  return { ok: true, message: `ส่งแล้ว ${r.sent} คน${r.failed.length ? ` · ไม่สำเร็จ ${r.failed.length}: ${r.failed.join(" · ")}` : ""}` };
+  return { ok: true, message: `ส่งแล้ว ${r.sent} คน${r.attached ? ` · ${r.attached}` : ""}${r.failed.length ? ` · ไม่สำเร็จ ${r.failed.length}: ${r.failed.join(" · ")}` : ""}` };
 }

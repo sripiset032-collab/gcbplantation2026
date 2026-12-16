@@ -6,6 +6,9 @@ import { qtyText } from "@/lib/day-plan";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { createClient } from "@/lib/supabase/server";
+import { canSeeAll } from "@/lib/roles";
+import { loadDailyOps } from "@/lib/daily-ops";
+import { dailyOpsBody, opsPrintHeader } from "@/lib/daily-ops-email";
 import { ReportToolbar } from "@/components/tasks/report-toolbar";
 import { ReportMap, type ReportMapPlot } from "@/components/tasks/report-map";
 import {
@@ -31,12 +34,53 @@ const RESULT_CLASS: Record<string, string> = {
   skipped: "text-slate-500",
 };
 
-export default async function DailyTaskReportPage({
+/**
+ * Step 46b: this page now shows the SAME report as the daily email (lib/daily-ops-email.ts), so the printed PDF,
+ * the email and its attached PDF always agree. Money figures follow the viewer's role.
+ * The older table layout is still at ?view=table.
+ */
+export default async function DailyReportPage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string; plant?: string | string[] }>;
+  searchParams: Promise<{ date?: string; plant?: string | string[]; view?: string }>;
 }) {
-  const [{ date: dateParam, plant }, , plants] = await Promise.all([searchParams, requireWorkPages(), getPlants()]);
+  const sp = await searchParams;
+  if (sp.view === "table") return <DailyTaskReportPage sp={sp} />;
+  const session = await requireWorkPages();
+  const today = todayInBangkok();
+  const date = sp.date && DATE_RE.test(sp.date) && sp.date <= today ? sp.date : today;
+  const d = await loadDailyOps(await createClient(), date);
+  const mapUrls = Object.fromEntries(d.maps.map((m) => [m.plantId, `/api/daily-report/map?date=${date}&plant=${m.plantId}`]));
+  const body = dailyOpsBody(d, { withMoney: canSeeAll(session.profile.role), baseUrl: "", mapUrls, print: true });
+  return (
+    <div className="min-h-screen bg-slate-100 py-6 print:bg-white print:py-0">
+      <style>{`
+        @page { size: A4; margin: 10mm 12mm; }
+        .ops-sheet table { page-break-inside: auto; }
+        .ops-sheet tr, .ops-sheet img { break-inside: avoid; }
+        @media print {
+          html, body { background: #fff !important; }
+          .rp-sheet { box-shadow: none !important; margin: 0 !important; padding: 0 !important; max-width: none !important; }
+          * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        }
+      `}</style>
+      <ReportToolbar title={`สรุปงาน Operation ประจำวัน ${date}`} date={date} prev={addDays(date, -1)} next={addDays(date, 1)} today={today} />
+      <p className="mx-auto mb-2 w-full max-w-[210mm] px-4 text-right text-xs text-slate-500 sm:px-0 print:hidden">
+        เนื้อหาเดียวกับอีเมลรายงานประจำวัน ·{" "}
+        <a href={`/report/tasks?date=${date}&view=table`} className="text-sky-700 underline">
+          ดูแบบตารางเดิม
+        </a>
+      </p>
+      <article className="rp-sheet ops-sheet mx-auto w-full max-w-[210mm] bg-white p-5 text-slate-800 shadow-sm sm:p-[12mm]">
+        <div dangerouslySetInnerHTML={{ __html: opsPrintHeader() + body }} />
+      </article>
+    </div>
+  );
+}
+
+async function DailyTaskReportPage({ sp }: { sp: { date?: string; plant?: string | string[] } }) {
+  const { date: dateParam, plant } = sp;
+  const [, plants] = await Promise.all([requireWorkPages(), getPlants()]);
   const today = todayInBangkok();
   const date = dateParam && DATE_RE.test(dateParam) && dateParam <= today ? dateParam : today;
   const selected = resolvePlant(plants, plant);

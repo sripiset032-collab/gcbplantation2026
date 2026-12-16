@@ -72,6 +72,8 @@ export interface OpsActivity {
   cost: number | null;
   movedTo: string | null;
   extra: boolean;
+  /** step 46b: cut recorded through a delivery note (ใบส่งมอบ), not a planned task: not counted in "งานตามแผน" */
+  fromDelivery?: boolean;
 }
 
 export interface OpsProgress {
@@ -310,6 +312,7 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
         cost: null,
         movedTo: null,
         extra: false,
+        fromDelivery: true,
       });
     }
   }
@@ -324,6 +327,7 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
   // ---- progress by plan type
   const prog = new Map<string, OpsProgress>();
   for (const a of activities) {
+    if (a.fromDelivery) continue;
     const p = prog.get(a.planType) ?? { planType: a.planType, planRai: 0, actualRai: 0, done: 0, total: 0, movedTo: null };
     p.planRai += a.planRai ?? a.actualRai ?? 0;
     p.actualRai += a.actualRai ?? 0;

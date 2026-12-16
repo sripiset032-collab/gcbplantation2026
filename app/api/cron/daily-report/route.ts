@@ -9,8 +9,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * Step 46: Vercel Cron (vercel.json "0 12 * * *" = 19:00 Bangkok) with `Authorization: Bearer <CRON_SECRET>`.
- * Emails today's operations report (progress, money, activities with photos, map) once.
+ * Step 46: Vercel Cron (vercel.json "0 0 * * *" = 07:00 Bangkok) with `Authorization: Bearer <CRON_SECRET>`.
+ * Step 46c: emails YESTERDAY's operations report once, with the activities PDF + executive YTD PDF attached.
  */
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET?.trim();

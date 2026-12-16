@@ -53,7 +53,7 @@ export function DailyReportView(p: Props) {
           <Mail className="size-5 text-emerald-700" aria-hidden /> อีเมลรายงานประจำวัน
         </h1>
         <p className="text-sm text-slate-600">
-          ส่งอัตโนมัติทุกวัน 19:00 น. {p.settings.enabled ? "" : "(ปิดอยู่)"} · ความคืบหน้า รายได้ ค่าใช้จ่าย (รวม/แยก Plant) กิจกรรมพร้อมภาพหน้างาน และแผนที่ขอบเขตงาน
+          ส่งอัตโนมัติทุกวัน 07:00 น. (รายงานของเมื่อวาน) {p.settings.enabled ? "" : "(ปิดอยู่)"} · แนบ PDF 2 ไฟล์: รายงานกิจกรรมประจำวัน + ภาพรวมผู้บริหาร YTD ทุก Plant (ฉบับไม่มีเงินแนบเฉพาะรายงานกิจกรรม)
         </p>
       </div>
 
@@ -158,7 +158,7 @@ function Recipients(p: Props) {
       </button>
       {!open ? (
         <ul className="mt-2 space-y-1 text-sm text-slate-600">
-          <li>📅 ทุกวัน 19:00 น. {s.skipEmpty ? "· วันที่ไม่มีงาน/ขาย/ค่าใช้จ่าย ไม่ส่ง" : "· ส่งทุกวันแม้ไม่มีงาน"}</li>
+          <li>📅 ทุกวัน 07:00 น. ส่งรายงานของเมื่อวาน {s.skipEmpty ? "· วันที่ไม่มีงาน/ขาย/ค่าใช้จ่าย ไม่ส่ง" : "· ส่งทุกวันแม้ไม่มีงาน"}</li>
           <li>👥 ผู้รับ: {s.includeRoles.map((r) => ROLE_LABEL[r]).join(", ") || "—"}{s.extraEmails ? ` + ${s.extraEmails}` : ""}</li>
           <li>💰 เห็นตัวเลขเงิน: PM, ผู้บริหาร, staff{s.extraWithMoney ? " และอีเมลเพิ่มเติม" : ""} · Admin/ฝ่ายบัญชี{s.extraEmails && !s.extraWithMoney ? "/อีเมลเพิ่มเติม" : ""} ได้ฉบับไม่มีเงิน</li>
         </ul>
@@ -176,7 +176,7 @@ function Recipients(p: Props) {
         >
           <div className="flex flex-wrap gap-4 text-sm">
             <label className="flex items-center gap-2">
-              <input type="checkbox" disabled={!can} checked={s.enabled} onChange={(e) => setS({ ...s, enabled: e.target.checked })} /> ส่งอัตโนมัติ 19:00 น.
+              <input type="checkbox" disabled={!can} checked={s.enabled} onChange={(e) => setS({ ...s, enabled: e.target.checked })} /> ส่งอัตโนมัติ 07:00 น.
             </label>
             <label className="flex items-center gap-2">
               <input type="checkbox" disabled={!can} checked={s.skipEmpty} onChange={(e) => setS({ ...s, skipEmpty: e.target.checked })} /> ไม่ส่งวันที่ไม่มีอะไรเลย

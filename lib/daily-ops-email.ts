@@ -51,7 +51,37 @@ export function dailyOpsSubject(d: DailyOps): string {
   return bits.join(" · ");
 }
 
-export function dailyOpsHtml(d: DailyOps, o: { withMoney: boolean; baseUrl: string; mapUrls: Record<string, string>; name?: string }): string {
+export interface OpsRenderOptions {
+  withMoney: boolean;
+  baseUrl: string;
+  mapUrls: Record<string, string>;
+  name?: string;
+  /** printable page / PDF: no buttons */
+  print?: boolean;
+}
+
+export function dailyOpsHtml(d: DailyOps, o: OpsRenderOptions): string {
+  return emailLayout(dailyOpsSubject(d), dailyOpsBody(d, o));
+}
+
+/**
+ * Step 46b: the same content for the printable page (/report/tasks) and the PDF attached to the email,
+ * so the email and the PDF always show the same numbers.
+ */
+export function dailyOpsPrintHtml(d: DailyOps, o: OpsRenderOptions): string {
+  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${e(`สรุปงาน Operation ประจำวัน ${d.date}`)}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=block" rel="stylesheet">
+<style>@page{size:A4;margin:10mm 12mm}body{margin:0;font-family:'Sarabun','Leelawadee UI',Tahoma,sans-serif;color:#1e293b;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.sheet{max-width:186mm;margin:0 auto}table{page-break-inside:auto}tr,img,.avoid{break-inside:avoid}</style></head>
+<body><div class="sheet">${opsPrintHeader()}${dailyOpsBody(d, { ...o, print: true })}</div></body></html>`;
+}
+
+export function opsPrintHeader(): string {
+  return `<div style="background:${GREEN};color:#fff;padding:14px 18px;border-radius:12px;margin:0 0 14px"><div style="font-size:18px;font-weight:700">GCB Plantation</div><div style="font-size:11px;opacity:.85">หญ้าเนเปียร์ · ข้าวฟ่างยักษ์ · พืชพลังงานชีวมวล</div></div>`;
+}
+
+export function dailyOpsBody(d: DailyOps, o: OpsRenderOptions): string {
   const money = o.withMoney;
   const t = d.total;
   const tile = (label: string, value: string, sub: string) =>
@@ -116,7 +146,9 @@ export function dailyOpsHtml(d: DailyOps, o: { withMoney: boolean; baseUrl: stri
         return `<tr><td style="padding:5px 0;font-size:13px;width:110px">${st.icon} ${st.label}</td><td style="padding:5px 8px">${bar(pct, st.bar)}</td><td style="padding:5px 0;font-size:12px;text-align:right;width:170px;${late ? "color:#dc2626" : ""}">${right}${late}</td></tr>`;
       })
       .join("");
-    body += sec("③ ความคืบหน้าเทียบแผน", `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${lines}</table>`);
+    body += sec("③ ความคืบหน้าเทียบแผน", `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${lines}</table>${planTable(d)}`);
+  } else if (d.unreported.length) {
+    body += sec("③ ความคืบหน้าเทียบแผน", planTable(d));
   }
 
   // ④ maps
@@ -200,11 +232,31 @@ ${a.notes.length ? `<div style="font-size:12px;margin-top:6px">📝 ${e(a.notes.
   body += sec(`⑥ แผนพรุ่งนี้ (${shortThai(nextIso)}) และสิ่งที่ต้องติดตาม`, six);
 
   body += `</table>
-<p style="margin:18px 0 4px;text-align:center">${emailButton(`${o.baseUrl}/report/tasks?date=${d.date}`, "เปิดรายงานเต็ม / PDF")}${emailButton(`${o.baseUrl}/map`, "ดูแผนที่ในระบบ", false)}</p>
+${o.print ? "" : `<p style="margin:18px 0 4px;text-align:center">${emailButton(`${o.baseUrl}/report/tasks?date=${d.date}`, "เปิดรายงานเต็ม / PDF")}${emailButton(`${o.baseUrl}/map`, "ดูแผนที่ในระบบ", false)}</p>
+<p style="margin:4px 0 0;font-size:11px;color:#64748b;text-align:center">📎 ไฟล์แนบ (พิมพ์ได้): รายงานกิจกรรมประจำวัน${money ? " + ภาพรวมผู้บริหาร YTD ทุก Plant" : ""}</p>`}
 ${money ? "" : `<p style="margin:8px 0 0;font-size:11px;color:#94a3b8;text-align:center">ฉบับนี้ไม่แสดงตัวเลขเงินตามสิทธิ์ของผู้รับ</p>`}`;
-  return emailLayout(dailyOpsSubject(d), body);
+  return body;
 }
 
 export function dailyOpsText(d: DailyOps, baseUrl: string): string {
   return `${dailyOpsSubject(d)}\n${baseUrl}/report/tasks?date=${d.date}`;
+}
+
+/** Plan vs actual, one row per task (same rows as the old daily PDF section 1.1). */
+function planTable(d: DailyOps): string {
+  const rows: string[] = [];
+  const cell = (v: string, extra = "") => `<td style="padding:6px 6px;border-bottom:1px solid #eef2f7;font-size:12px;vertical-align:top;${extra}">${v}</td>`;
+  for (const a of d.activities) {
+    if (a.fromDelivery) continue;
+    const s = STATUS[a.status];
+    const plan = a.planRai !== null ? `${rai(a.planRai)} ไร่` : a.qty.startsWith("เป้า") ? e(a.qty.split(" ได้ ")[0]) : "—";
+    const actual = a.status === "moved" || a.status === "skipped" ? "ยังไม่ได้ทำ" : [a.actualRai !== null ? `${rai(a.actualRai)} ไร่` : "", a.qty.includes("ได้ ") ? e(`ได้ ${a.qty.split(" ได้ ")[1]}`) : ""].filter(Boolean).join(" · ") || "ทำแล้ว";
+    const next = a.status === "done" ? "ปิดงาน" : a.movedTo ? `${dm(a.movedTo)} ${a.status === "partial" ? "เก็บตก" : "ทำต่อ"}` : e(a.notes[0] ?? "ติดตาม");
+    rows.push(`<tr>${cell(`${e(a.task)} <b>${e(a.plantName)}${a.plots.length ? ` · ${e(a.plots.join(", "))}` : ""}</b>${a.extra ? ' <span style="color:#7c3aed">(นอกแผน)</span>' : ""}${a.who ? `<div style="font-size:11px;color:#64748b">${e(a.who)}</div>` : ""}`)}${cell(plan)}${cell(actual)}${cell(s.label, `font-weight:700;color:${s.color};white-space:nowrap`)}${cell(next)}</tr>`);
+  }
+  for (const u of d.unreported)
+    rows.push(`<tr>${cell(`${e(u.taskName)}${u.plots.length ? ` <b>${e(u.plots.join(", "))}</b>` : ""}${u.assignee ? `<div style="font-size:11px;color:#64748b">ผู้รับผิดชอบ ${e(u.assignee)}</div>` : ""}`)}${cell("—")}${cell('<span style="color:#94a3b8">ไม่ได้รายงาน</span>')}${cell("ไม่มีรายงาน", "font-weight:700;color:#be123c;white-space:nowrap")}${cell("ติดตาม")}</tr>`);
+  if (!rows.length) return "";
+  const th = (v: string) => `<th style="background:#f1f5f9;padding:6px;font-size:11px;color:#475569;text-align:left">${v}</th>`;
+  return `<div style="font-size:13px;font-weight:700;margin:12px 0 6px">รายการเทียบแผน</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr>${th("งาน / แปลง")}${th("แผน")}${th("ทำจริง")}${th("ผล")}${th("ต่อไป")}</tr>${rows.join("")}</table>`;
 }

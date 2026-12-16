@@ -4,6 +4,9 @@ import { bangkokStamp, loadExecutive, periodQuery, resolvePeriod, thaiDate } fro
 import { todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, serviceKeyStatus } from "@/lib/supabase/admin";
+import { verifyReportToken } from "@/lib/report-token";
+import type { Plant } from "@/lib/types";
 import { ExecBoard, reportRows, ValidationChip } from "@/components/executive/exec-board";
 import { parseHide } from "@/components/executive/sections";
 import { ShareTools } from "@/components/executive/share-tools";
@@ -11,7 +14,7 @@ import { appBaseUrl } from "@/lib/email";
 import { ExecHeader } from "@/components/executive/exec-header";
 import { FitSheet, ReportToolbar } from "@/components/executive/report-toolbar";
 
-type SP = { plant?: string | string[]; period?: string; date?: string; from?: string; to?: string; bare?: string; print?: string; hide?: string };
+type SP = { plant?: string | string[]; period?: string; date?: string; from?: string; to?: string; bare?: string; print?: string; hide?: string; rt?: string };
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 export async function generateMetadata({ searchParams }: { searchParams: Promise<SP> }): Promise<Metadata> {
@@ -26,7 +29,11 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
  * ?print=1 opens the print dialog.
  */
 export default async function DailyExecutiveReport({ searchParams }: { searchParams: Promise<SP> }) {
-  const [sp, session, plants] = await Promise.all([searchParams, requireSeeAll(), getPlants()]);
+  const sp = await searchParams;
+  // step 46c: signed link from the daily email cron (no signed-in user): read with the service key
+  const token = sp.rt ? await verifyReportToken(sp.rt) : null;
+  if (token && serviceKeyStatus() === "ok") return <CronExecReport sp={sp} showProfit={token.showProfit} />;
+  const [session, plants] = await Promise.all([requireSeeAll(), getPlants()]);
   const today = todayInBangkok();
   const selectedPlant = resolvePlant(plants, sp.plant);
   const period = resolvePeriod({ period: sp.period, date: one(sp.date), from: one(sp.from), to: one(sp.to) }, today);
@@ -77,6 +84,37 @@ export default async function DailyExecutiveReport({ searchParams }: { searchPar
           </article>
         </FitSheet>
       </div>
+    </div>
+  );
+}
+
+/** step 46c: bare report for the 07:00 email (service key, all plants unless ?plant=). */
+async function CronExecReport({ sp, showProfit }: { sp: SP; showProfit: boolean }) {
+  const admin = createAdminClient();
+  const { data: plantRows } = await admin.from("plants").select("*").order("code");
+  const plants = (plantRows ?? []) as Plant[];
+  const today = todayInBangkok();
+  const selectedPlant = resolvePlant(plants, sp.plant);
+  const period = resolvePeriod({ period: sp.period, date: one(sp.date), from: one(sp.from), to: one(sp.to) }, today);
+  const data = await loadExecutive(admin, { plants, selectedPlant, showProfit, period, today });
+  const hide = parseHide(one(sp.hide));
+  return (
+    <div className="report-page min-h-screen bg-white">
+      <style>{PRINT_CSS}</style>
+      <FitSheet>
+        <article className="report-container report-sheet" id="report-sheet" style={{ gridTemplateRows: reportRows(hide) }}>
+          <ExecHeader data={data} report subtitle="Daily Executive Report" />
+          <ExecBoard data={data} report hide={hide} />
+          <footer className="report-footer">
+            <span>
+              ช่วงรายงาน: {period.modeLabel} · {thaiDate(period.from, true)} – {thaiDate(period.to, true)}
+            </span>
+            <span>สร้างรายงานเมื่อ {bangkokStamp(data.generatedAt)}</span>
+            <span>หน้า 1/1</span>
+            <b>GCB Plantation | Internal Management Report</b>
+          </footer>
+        </article>
+      </FitSheet>
     </div>
   );
 }

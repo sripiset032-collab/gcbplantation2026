@@ -1,5 +1,7 @@
 /**
- * Step 46: who gets the daily operations email, building the map images, sending, and the 19:00 cron.
+ * Step 46: who gets the daily operations email, building the map images, sending, and the cron.
+ * Step 46c: sent at 07:00 for YESTERDAY, with 2 PDFs attached: the daily activities report and the
+ * executive overview (YTD, all plants). Admin / no-money recipients get only the activities PDF without money.
  * Money figures follow the app's roles: PM / ผู้บริหาร / staff see money, Admin gets the version without money,
  * ฝ่ายบัญชี is not sent to by default. Extra (outside) emails get no money unless the PM allows it.
  */
@@ -10,7 +12,9 @@ import { canSeeAll } from "@/lib/roles";
 import type { Role } from "@/lib/types";
 import { loadDailyOps, type DailyOps } from "@/lib/daily-ops";
 import { buildOpsMapPng } from "@/lib/daily-ops-map";
-import { dailyOpsHtml, dailyOpsSubject, dailyOpsText } from "@/lib/daily-ops-email";
+import { dailyOpsHtml, dailyOpsPrintHtml, dailyOpsSubject, dailyOpsText } from "@/lib/daily-ops-email";
+import { renderPdfs, type PdfJob } from "@/lib/html-pdf";
+import { makeReportToken } from "@/lib/report-token";
 
 export const DAILY_REPORT_NOT_READY = "ยังไม่ได้รัน SQL ของ step 46 (step46-daily-ops-report.sql) ใน Supabase";
 export const DAILY_ROLES: { role: Role; label: string }[] = [
@@ -64,6 +68,9 @@ export interface DailyRecipient {
   withMoney: boolean;
 }
 
+/** PM / ผู้บริหาร see profit in the executive report; staff and outside emails with money see it without profit. */
+const showsProfit = (r: DailyRecipient) => r.role === "owner" || r.role === "executive";
+
 /** Everyone the email goes to (one row per address), with the version each one gets. */
 export async function dailyRecipients(admin: SupabaseClient, s: DailyReportSettings): Promise<DailyRecipient[]> {
   const { data: profiles } = await admin.from("profiles").select("id, full_name, role");
@@ -114,9 +121,12 @@ export interface SendResult {
   sent: number;
   failed: string[];
   skipped?: string;
+  attached?: string;
 }
 
-/** Sends the report of `date` to everyone (or only `onlyTo`, for a test) and logs it. */
+const addDay = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+/** Sends the report of `date` to everyone (or only `onlyTo`, for a test) with the PDFs attached, and logs it. */
 export async function sendDailyOpsReport(
   admin: SupabaseClient,
   o: { date: string; baseUrl: string; onlyTo?: DailyRecipient; force?: boolean; sentBy?: string | null },
@@ -124,7 +134,7 @@ export async function sendDailyOpsReport(
   const { ready, settings } = await loadDailyReportSettings(admin);
   if (!ready) return { sent: 0, failed: [DAILY_REPORT_NOT_READY] };
   const d = await loadDailyOps(admin, o.date);
-  if (!o.onlyTo && !o.force && settings.skipEmpty && d.empty) return { sent: 0, failed: [], skipped: "วันนี้ไม่มีงาน การขาย หรือค่าใช้จ่าย" };
+  if (!o.onlyTo && !o.force && settings.skipEmpty && d.empty) return { sent: 0, failed: [], skipped: "ไม่มีงาน การขาย หรือค่าใช้จ่ายของวันนั้น" };
 
   const mapUrls = await storeDailyMaps(admin, d, o.baseUrl);
   const to = o.onlyTo ? [o.onlyTo] : await dailyRecipients(admin, settings);
@@ -136,10 +146,56 @@ export async function sendDailyOpsReport(
     money: dailyOpsHtml(d, { withMoney: true, baseUrl: o.baseUrl, mapUrls }),
     plain: dailyOpsHtml(d, { withMoney: false, baseUrl: o.baseUrl, mapUrls }),
   };
+
+  // ---- PDFs: only the versions someone needs
+  const need = {
+    opsMoney: to.some((r) => r.withMoney),
+    opsPlain: to.some((r) => !r.withMoney),
+    execProfit: to.some((r) => r.withMoney && showsProfit(r)),
+    execPlain: to.some((r) => r.withMoney && !showsProfit(r)),
+  };
+  const execUrl = async (profit: boolean) => {
+    const rt = await makeReportToken(profit);
+    return rt ? `${o.baseUrl}/reports/daily-executive?period=ytd&date=${o.date}&bare=1&rt=${rt}` : null;
+  };
+  const keys: (keyof typeof need)[] = [];
+  const jobs: PdfJob[] = [];
+  const add = (k: keyof typeof need, job: PdfJob | null) => {
+    if (need[k] && job) {
+      keys.push(k);
+      jobs.push(job);
+    }
+  };
+  add("opsMoney", { html: dailyOpsPrintHtml(d, { withMoney: true, baseUrl: o.baseUrl, mapUrls }) });
+  add("opsPlain", { html: dailyOpsPrintHtml(d, { withMoney: false, baseUrl: o.baseUrl, mapUrls }) });
+  const ep = need.execProfit ? await execUrl(true) : null;
+  const en = need.execPlain ? await execUrl(false) : null;
+  add("execProfit", ep ? { url: ep, viewport: { width: 1160, height: 820 } } : null);
+  add("execPlain", en ? { url: en, viewport: { width: 1160, height: 820 } } : null);
+  const pdfs = await renderPdfs(jobs).catch(() => jobs.map(() => null));
+  const pdf: Partial<Record<keyof typeof need, string>> = {};
+  keys.forEach((k, i) => {
+    if (pdfs[i]) pdf[k] = pdfs[i]!.toString("base64");
+  });
+  const opsName = `GCB_Daily_Activities_${o.date}.pdf`;
+  const execName = `GCB_Executive_YTD_${o.date}.pdf`;
+  const attachFor = (r: DailyRecipient) => {
+    const list: { filename: string; content: string }[] = [];
+    const ops = r.withMoney ? pdf.opsMoney : pdf.opsPlain;
+    if (ops) list.push({ filename: opsName, content: ops });
+    if (r.withMoney) {
+      const ex = showsProfit(r) ? pdf.execProfit : pdf.execPlain;
+      if (ex) list.push({ filename: execName, content: ex });
+    }
+    return list;
+  };
+  const missing = keys.filter((k) => !pdf[k]);
+  const attached = missing.length ? `สร้าง PDF ไม่สำเร็จ ${missing.length} ไฟล์ (ส่งอีเมลโดยไม่มีไฟล์นั้น)` : `แนบ PDF แล้ว`;
+
   let sent = 0;
   const failed: string[] = [];
   for (const r of to) {
-    const res = await sendEmail({ to: [r.email], subject, html: r.withMoney ? html.money : html.plain, text });
+    const res = await sendEmail({ to: [r.email], subject, html: r.withMoney ? html.money : html.plain, text, attachments: attachFor(r) });
     if (res.ok) sent++;
     else failed.push(`${r.email}: ${res.error}`);
     await new Promise((x) => setTimeout(x, 600)); // Resend ~2 emails/second
@@ -152,21 +208,22 @@ export async function sendDailyOpsReport(
       failed,
       recipients: to.map((r) => ({ email: r.email, money: r.withMoney })),
       map_urls: mapUrls,
-      note: o.sentBy ? "ส่งจากหน้าอีเมลรายงาน" : "ส่งอัตโนมัติ",
+      note: `${o.sentBy ? "ส่งจากหน้าอีเมลรายงาน" : "ส่งอัตโนมัติ 07:00"} · ${attached}`,
       sent_by: o.sentBy ?? null,
       updated_at: new Date().toISOString(),
     });
   }
-  return { sent, failed };
+  return { sent, failed, attached };
 }
 
-/** Cron 19:00 Bangkok: send today's report once. */
+/** Cron 07:00 Bangkok: send YESTERDAY's report once. */
 export async function runDailyOpsCron(admin: SupabaseClient, today: string, baseUrl: string): Promise<Record<string, unknown>> {
   const { ready, settings } = await loadDailyReportSettings(admin);
   if (!ready) return { skipped: "step46 SQL not run" };
   if (!settings.enabled) return { skipped: "disabled" };
-  const { data: log } = await admin.from("daily_report_sends").select("sent_at").eq("report_date", today).maybeSingle();
-  if ((log as { sent_at: string | null } | null)?.sent_at) return { skipped: "already sent today" };
-  const r = await sendDailyOpsReport(admin, { date: today, baseUrl });
-  return { today, ...r };
+  const date = addDay(today, -1);
+  const { data: log } = await admin.from("daily_report_sends").select("sent_at").eq("report_date", date).maybeSingle();
+  if ((log as { sent_at: string | null } | null)?.sent_at) return { skipped: `already sent for ${date}` };
+  const r = await sendDailyOpsReport(admin, { date, baseUrl });
+  return { date, ...r };
 }

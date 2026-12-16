@@ -21,7 +21,9 @@ export default async function DailyReportPage({ searchParams }: { searchParams: 
   const role = session.profile.role;
   if (role !== "owner" && role !== "executive") redirect(homeOf(role));
   const today = todayInBangkok();
-  const date = dateParam && DATE_RE.test(dateParam) && dateParam <= today ? dateParam : today;
+  // step 46c: the 07:00 email reports yesterday, so the preview starts there too
+  const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const date = dateParam && DATE_RE.test(dateParam) && dateParam <= today ? dateParam : yesterday;
   const withMoney = money !== "0";
   const supabase = await createClient();
   const pm = isPM(role);

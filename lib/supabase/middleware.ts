@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { supabaseEnv } from "@/lib/env";
 import { USER_EMAIL_HEADER, USER_ID_HEADER } from "@/lib/supabase/session-headers";
+import { verifyReportToken } from "@/lib/report-token";
 
 const PUBLIC_PATHS = ["/login", "/forgot-password", "/auth", "/manifest.webmanifest", "/api/line/webhook", "/api/cron"];
 
@@ -50,7 +51,10 @@ export async function updateSession(request: NextRequest) {
   Object.entries(headersToApply).forEach(([key, value]) => response.headers.set(key, value));
 
   const { pathname } = request.nextUrl;
-  const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const isPublic =
+    PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ||
+    // step 46c: the daily email cron opens the executive report with a short-lived signed token
+    (pathname === "/reports/daily-executive" && !!(await verifyReportToken(request.nextUrl.searchParams.get("rt"))));
 
   if (!userId && !isPublic) {
     const loginUrl = request.nextUrl.clone();
