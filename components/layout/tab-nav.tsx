@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import {
+  BellRing,
   Building2,
   CalendarCheck,
   ClipboardList,
@@ -87,6 +88,14 @@ const TABS: Tab[] = [
     available: true,
   },
   {
+    href: "/map/monthly",
+    label: "เช็กแปลงทุก 2 สัปดาห์",
+    shortLabel: "เช็กแปลง",
+    icon: BellRing,
+    roles: ["owner", "executive", "staff"],
+    available: true,
+  },
+  {
     href: "/expenses",
     label: "บันทึกค่าใช้จ่าย",
     shortLabel: "ค่าใช้จ่าย",
@@ -162,6 +171,7 @@ function useNavQuery() {
 
 function isActive(pathname: string, href: string) {
   if (href === "/tasks" && (pathname === "/tasks/today" || pathname === "/tasks/day")) return false;
+  if (href === "/map" && pathname.startsWith("/map/monthly")) return false;
   if (pathname === href || pathname.startsWith(`${href}/`)) return true;
   // หน้ารายละเอียดแปลงถือว่าอยู่ในเมนู "จัดการ Plant & แปลงย่อย" ไม่ได้ แต่ใกล้ "กิจกรรม" ที่สุด
   return href === "/activities" && pathname.startsWith("/plots");
