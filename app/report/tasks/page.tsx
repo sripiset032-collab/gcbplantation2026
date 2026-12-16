@@ -1,6 +1,6 @@
 /* eslint-disable @next/next/no-img-element -- report photos come from Supabase Storage at print time */
 import type { Metadata } from "next";
-import { requireSession } from "@/lib/auth";
+import { requireWorkPages } from "@/lib/auth";
 import { addDays } from "@/lib/crop-tasks";
 import { qtyText } from "@/lib/day-plan";
 import { todayInBangkok } from "@/lib/format";
@@ -36,7 +36,7 @@ export default async function DailyTaskReportPage({
 }: {
   searchParams: Promise<{ date?: string; plant?: string | string[] }>;
 }) {
-  const [{ date: dateParam, plant }, , plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  const [{ date: dateParam, plant }, , plants] = await Promise.all([searchParams, requireWorkPages(), getPlants()]);
   const today = todayInBangkok();
   const date = dateParam && DATE_RE.test(dateParam) && dateParam <= today ? dateParam : today;
   const selected = resolvePlant(plants, plant);

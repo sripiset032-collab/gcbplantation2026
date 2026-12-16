@@ -148,7 +148,7 @@ export function TasksView({
   /** "" = everyone, "mine", "none" = not assigned, or a user id */
   const [who, setWho] = useState(initialMine ? "mine" : "");
 
-  const canManage = role === "owner" || role === "admin";
+  const canManage = role === "owner";
   const canAssign = canManage && data.assignReady && people.length > 0;
   const assignees = useMemo(() => {
     const m = new Map<string, string>();
@@ -492,7 +492,7 @@ export function TasksView({
           <p className="mt-1 text-sm text-slate-500">
             {canManage
               ? "กด “ตั้งวันเพาะปลูก” แล้วเลือกแปลงที่ปลูกวันเดียวกัน (แปลงเก่าเลือกแค่เดือนได้) ระบบจะสร้างตารางรดน้ำ ตรวจงอก วัชพืช ใส่ปุ๋ย ให้อัตโนมัติ"
-              : "ให้ผู้บริหารหรือผู้ดูแลระบบตั้งวันเพาะปลูกของแปลงก่อน"}
+              : "ให้ Project manager ตั้งวันเพาะปลูกของแปลงก่อน"}
           </p>
         </div>
       ) : (

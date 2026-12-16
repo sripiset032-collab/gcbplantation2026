@@ -7,6 +7,7 @@ import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
 import { loadCropTasks } from "@/lib/crop-tasks";
 import { parseAllocation } from "@/lib/fuel";
 import { parsePlotSplit } from "@/lib/expense-split";
+import { canLogWork, writablePlantIdsOf } from "@/lib/roles";
 
 export interface StageProgress {
   index: number;
@@ -508,10 +509,9 @@ export async function loadActivities(options: {
     }));
 
   // Staff tied to one plant can only log activities there (matches RLS)
-  const writablePlants =
-    profile.role === "staff" && profile.assigned_plant_id
-      ? plants.filter((p) => p.id === profile.assigned_plant_id)
-      : plants;
+  // Step 43: ตรงกับสิทธิ์ในฐานข้อมูล (ผู้บริหาร/ฝ่ายบัญชี = บันทึกไม่ได้)
+  const writableIds = new Set(canLogWork(profile.role) ? writablePlantIdsOf(profile, plants) : []);
+  const writablePlants = plants.filter((p) => writableIds.has(p.id));
 
   const form: FormOptions = {
     plants: writablePlants.map((p) => ({ id: p.id, name: p.name })),

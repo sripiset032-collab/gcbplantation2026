@@ -13,6 +13,7 @@ import { lineConfig, pushLine } from "@/lib/line";
 import { loadLineLink } from "@/lib/delivery-line";
 import { dayEmailHtml, dayEmailSubject } from "@/lib/day-plan-email";
 import { dayTasks } from "@/lib/day-plan-tasks";
+import { isPM, PM_ONLY_ERROR } from "@/lib/roles";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 41 (step41-day-plan.sql) ใน Supabase";
@@ -31,7 +32,7 @@ export interface DayPlanInput {
 /** Owner/Admin: save the plan of one day and email each person their list (one email per person). */
 export async function saveDayPlan(input: DayPlanInput): Promise<ActionResult & { sent?: number; failed?: string[]; unassigned?: number; lineNote?: string }> {
   const { profile, userId } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือผู้ดูแลระบบเท่านั้นที่ส่งแผนรายวันได้" };
+  if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
   if (!DATE_RE.test(input.date)) return { ok: false, error: "วันที่ไม่ถูกต้อง" };
   const today = todayInBangkok();
   const supabase = await createClient();

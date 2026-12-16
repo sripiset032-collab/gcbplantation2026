@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Map } from "lucide-react";
-import { canSeeProfit, requireSession } from "@/lib/auth";
+import { canSeeProfit, requireSeeAll } from "@/lib/auth";
 import { loadDashboard } from "@/lib/dashboard";
 import { buildPlotGroups } from "@/lib/dashboard-overview";
 import { formatNumber, todayInBangkok } from "@/lib/format";
@@ -28,7 +28,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
 
 /** Step 25 — drill-down of one พื้นที่ (Plant) for executives. */
 export default async function AreaDetailPage({ params }: { params: Params }) {
-  const [{ code }, session, plants] = await Promise.all([params, requireSession(), getPlants()]);
+  const [{ code }, session, plants] = await Promise.all([params, requireSeeAll(), getPlants()]);
   const plant = plants.find((p) => p.code === decodeURIComponent(code));
   if (!plant) notFound();
 

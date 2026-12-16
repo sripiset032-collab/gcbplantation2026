@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
-import { requireSession } from "@/lib/auth";
+import { requireSeeAll } from "@/lib/auth";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants } from "@/lib/plants";
 import { canEditTargets, loadTargets } from "@/lib/sales-targets";
@@ -13,9 +12,7 @@ export const metadata: Metadata = { title: "แผนเป้ายอดขา
 type Search = Promise<{ year?: string; product?: string; source?: string }>;
 
 export default async function TargetsPage({ searchParams }: { searchParams: Search }) {
-  const [sp, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
-  const role = session.profile.role;
-  if (role !== "owner" && role !== "admin") redirect("/dashboard");
+  const [sp, , plants] = await Promise.all([searchParams, requireSeeAll(), getPlants()]);
 
   const today = todayInBangkok();
   const thisYear = Number(today.slice(0, 4));

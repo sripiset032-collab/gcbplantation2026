@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { PrintToolbar } from "@/components/dn/print-toolbar";
 import { SignerPicker } from "@/components/dn/signer-picker";
 import { loadDnSigners, signatureText } from "@/lib/dn-signers";
-import { requireSession } from "@/lib/auth";
+import { requireSeeSales } from "@/lib/auth";
 import { bahtText } from "@/lib/baht-text";
 import { PRODUCT_DOC } from "@/lib/constants";
 import { addDays, loadDocumentSettings, maskAccount } from "@/lib/document-settings";
@@ -65,7 +65,7 @@ const shortBank = (name: string) => name.replace(/^ธนาคาร/, "ธ.").
 
 const loadDelivery = cache(async (id: string) => {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  await requireSession();
+  await requireSeeSales();
   const supabase = await createClient();
   const { data } = await supabase.from("deliveries").select("*").eq("id", id).maybeSingle<Row>();
   return data;
@@ -126,7 +126,7 @@ function Evidence({ url, alt, maxH }: { url: string; alt: string; maxH: string }
 export default async function DeliveryNotePage({ params }: { params: Promise<{ id: string }> }) {
   const d = await loadDelivery((await params).id);
   if (!d) notFound();
-  const { profile } = await requireSession();
+  const { profile } = await requireSeeSales();
   const supabase = await createClient();
 
   const [plantRes, customerRes, doc, signerList] = await Promise.all([
@@ -174,7 +174,7 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
       <PrintToolbar title={`${d.dn_number} ${d.customer_name}`} />
       <SignerPicker
         deliveryId={d.id}
-        canSign={profile.role === "owner" || profile.role === "admin"}
+        canSign={profile.role === "owner" || profile.role === "staff" || profile.role === "accounting"}
         current={d.dn_signer_id ?? null}
         signers={signerList.signers
           .filter((s) => s.active || s.id === d.dn_signer_id)

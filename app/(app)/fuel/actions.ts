@@ -5,6 +5,7 @@ import { requireSession } from "@/lib/auth";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { validPurposeName, VEHICLE_TYPES } from "@/lib/fuel";
 import { createClient } from "@/lib/supabase/server";
+import { isPM } from "@/lib/roles";
 
 export interface FuelPlanInput {
   vehicleType: string;
@@ -18,7 +19,7 @@ const ok = (n: number | null) => n === null || (Number.isFinite(n) && n >= 0 && 
 /** Step 30: แผนน้ำมันต่อตัน (owner/admin). Rows with both values empty are removed. */
 export async function saveFuelPlans(rows: FuelPlanInput[]): Promise<ActionResult> {
   const { userId, profile } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: NO_PERMISSION };
+  if (!isPM(profile.role)) return { ok: false, error: NO_PERMISSION };
   for (const r of rows) {
     if (!(VEHICLE_TYPES as readonly string[]).includes(r.vehicleType) || !validPurposeName(r.purpose))
       return { ok: false, error: "ประเภทรถหรืองานไม่ถูกต้อง" };

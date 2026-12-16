@@ -35,8 +35,16 @@ const yieldOf = (d: DeliveryItem) => (d.cutRai && d.cutRai > 0 ? d.netWeightTons
 const PAGE_SIZES = [25, 50, 100] as const;
 
 export interface RowHandlers {
-  isAdminLike: boolean;
+  /** step 43: อัปเดต PO (PM / Plantation staff / ฝ่ายบัญชี) */
+  canPo: boolean;
+  /** แก้รายการขาย (PM) */
+  canEdit: boolean;
+  /** ลบ (PM) */
   isOwner: boolean;
+  /** Plantation staff: ขออนุมัติลบ */
+  canRequestDelete: boolean;
+  pendingDeleteIds: Set<string>;
+  onRequestDelete: (d: DeliveryItem) => void;
   onFile: (url: string, caption: string) => void;
   onPo: (d: DeliveryItem) => void;
   onEdit: (d: DeliveryItem) => void;
@@ -427,7 +435,7 @@ function IconButton({ label, onClick, danger, children }: { label: string; onCli
   );
 }
 
-export function ActionButtons({ d, isAdminLike, isOwner, onFile, onPo, onEdit, onDelete, wrap }: RowHandlers & { d: DeliveryItem; wrap?: boolean }) {
+export function ActionButtons({ d, canPo, canEdit, isOwner, canRequestDelete, pendingDeleteIds, onFile, onPo, onEdit, onDelete, onRequestDelete, wrap }: RowHandlers & { d: DeliveryItem; wrap?: boolean }) {
   return (
     <div className={clsx("flex items-center gap-1", wrap ? "flex-wrap" : "ml-auto w-[8.5rem] flex-wrap justify-end")}>
       <a
@@ -440,7 +448,7 @@ export function ActionButtons({ d, isAdminLike, isOwner, onFile, onPo, onEdit, o
       >
         <FileText className="size-3.5" aria-hidden /> PDF
       </a>
-      {isAdminLike && (
+      {canPo && (
         <button
           type="button"
           onClick={() => onPo(d)}
@@ -456,14 +464,22 @@ export function ActionButtons({ d, isAdminLike, isOwner, onFile, onPo, onEdit, o
           <Scale className="size-4" aria-hidden />
         </IconButton>
       )}
-      {isAdminLike && (
+      {canEdit && (
         <IconButton label="แก้ไข" onClick={() => onEdit(d)}>
           <Pencil className="size-4" aria-hidden />
         </IconButton>
       )}
       {isOwner && (
-        <IconButton label="ลบ" onClick={() => onDelete(d)} danger>
+        <IconButton label={pendingDeleteIds.has(d.id) ? "ลบ (มีคำขอลบรออนุมัติ)" : "ลบ"} onClick={() => onDelete(d)} danger>
           <Trash2 className="size-4" aria-hidden />
+        </IconButton>
+      )}
+      {!isOwner && pendingDeleteIds.has(d.id) && (
+        <span className="inline-flex h-8 items-center rounded-lg bg-amber-100 px-2 text-[11px] font-semibold text-amber-800">รออนุมัติลบ</span>
+      )}
+      {!isOwner && canRequestDelete && !pendingDeleteIds.has(d.id) && (
+        <IconButton label="ขออนุมัติลบ" onClick={() => onRequestDelete(d)}>
+          <Trash2 className="size-4 text-amber-600" aria-hidden />
         </IconButton>
       )}
     </div>

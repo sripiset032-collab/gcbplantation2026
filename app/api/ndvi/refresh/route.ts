@@ -5,14 +5,15 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buildLatestNdvi, ndviConfigured, type PlotShape } from "@/lib/ndvi-server";
 import type { PolygonGeometry } from "@/lib/geo";
+import { canDrawPlots } from "@/lib/roles";
 
 export const maxDuration = 60;
 
 /** Fetches the newest mostly cloud-free Sentinel-2 NDVI for one plant and stores it. Owner/admin only. */
 export async function POST(request: Request) {
   const { profile, userId } = await requireSession();
-  if (profile.role !== "owner" && profile.role !== "admin") {
-    return NextResponse.json({ ok: false, error: "เฉพาะผู้บริหารและแอดมินเท่านั้น" }, { status: 403 });
+  if (!canDrawPlots(profile.role)) {
+    return NextResponse.json({ ok: false, error: "เฉพาะ Project manager และ Plantation staff เท่านั้น" }, { status: 403 });
   }
   if (!ndviConfigured()) {
     return NextResponse.json(

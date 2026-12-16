@@ -61,7 +61,7 @@ export function SignerPicker({
           ))}
         </select>
         {pending && <LoaderCircle className="size-4 animate-spin text-slate-400" aria-hidden />}
-        {!canSign && <span className="text-xs text-slate-500">เฉพาะฝ่ายบัญชี/ผู้บริหาร</span>}
+        {!canSign && <span className="text-xs text-slate-500">เฉพาะ PM / Plantation staff / ฝ่ายบัญชี</span>}
         {error && <p className="w-full text-sm text-rose-700">{error}</p>}
       </div>
     </div>

@@ -8,6 +8,7 @@ import { loadExpenseCategories } from "@/lib/expense-categories";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { computeShares, mainPlotOf, type SplitMode } from "@/lib/expense-split";
 import { FUEL_TYPES, validPurposeName, allocationTotal, isFuelCategory, round2, type FuelAllocation } from "@/lib/fuel";
+import { isPM } from "@/lib/roles";
 
 export interface ExpenseInput {
   id?: string;
@@ -29,7 +30,7 @@ export interface ExpenseInput {
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const STAFF_LOCKED = "รายการนี้ถูกล็อกแล้ว (เกิน 24 ชั่วโมง หรือฝ่ายบัญชียืนยันบิลแล้ว) แก้ไขหรือลบไม่ได้";
+const STAFF_LOCKED = "รายการนี้ถูกล็อกแล้ว (เกิน 24 ชั่วโมง หรือ Project manager ยืนยันบิลแล้ว) แก้ไขไม่ได้";
 
 const FUEL_NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 19 (step19-fuel-details.sql) ใน Supabase จึงบันทึกรายละเอียดค่าน้ำมันไม่ได้";
 
@@ -150,12 +151,12 @@ export async function saveExpense(input: ExpenseInput): Promise<ActionResult> {
 
 export async function deleteExpense(id: string): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role === "admin") return { ok: false, error: "ฝ่ายบัญชีลบรายการไม่ได้ กรุณาติดต่อผู้บริหาร" };
+  if (!isPM(profile.role)) return { ok: false, error: "ลบค่าใช้จ่ายได้เฉพาะ Project manager" };
 
   const supabase = await createClient();
   const { data, error } = await supabase.from("expenses").delete().eq("id", id).select("id");
   if (error) return { ok: false, error: thaiDbError(error) };
-  if (!data?.length) return { ok: false, error: profile.role === "staff" ? STAFF_LOCKED : NO_PERMISSION };
+  if (!data?.length) return { ok: false, error: NO_PERMISSION };
 
   refresh();
   return { ok: true };
@@ -163,7 +164,7 @@ export async function deleteExpense(id: string): Promise<ActionResult> {
 
 export async function setExpenseVerified(id: string, verified: boolean): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: "เฉพาะฝ่ายบัญชีหรือผู้บริหารเท่านั้นที่ยืนยันบิลได้" };
+  if (!isPM(profile.role)) return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่ยืนยันบิลได้" };
 
   const supabase = await createClient();
   const patch = verified ? { verified: true } : { verified: false, locked: false };
@@ -181,7 +182,7 @@ export async function setExpenseVerified(id: string, verified: boolean): Promise
  */
 export async function verifyExpensesBulk(ids: string[]): Promise<ActionResult & { count?: number }> {
   const { profile } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: "เฉพาะฝ่ายบัญชีหรือผู้บริหารเท่านั้นที่ยืนยันบิลได้" };
+  if (!isPM(profile.role)) return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่ยืนยันบิลได้" };
   const clean = [...new Set(ids.filter((x) => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 500);
   if (clean.length === 0) return { ok: false, error: "ยังไม่ได้เลือกรายการ" };
 

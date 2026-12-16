@@ -195,7 +195,7 @@ export function ActivitiesView({
   );
 
   const canEdit = (a: ActivityEntry) =>
-    role === "owner" || role === "admin" || (a.createdBy === userId && writablePlantIds.has(a.plantId));
+    role === "owner" || (a.createdBy === userId && writablePlantIds.has(a.plantId));
 
   // ?tab= และ ?edit=<key> (ลิงก์จากหน้าแปลง) — ?edit เปิดฟอร์มแก้ไขของรายการนั้น
   const openedFromLink = useRef(false);
@@ -280,6 +280,7 @@ export function ActivitiesView({
               <Target className="size-5" aria-hidden /> ตั้งเป้าหมาย
             </button>
           )}
+          {role !== "executive" && (
           <button
             type="button"
             onClick={() => openNew()}
@@ -288,6 +289,7 @@ export function ActivitiesView({
           >
             <Plus className="size-5" aria-hidden /> บันทึกกิจกรรม
           </button>
+          )}
           </div>
         }
       />
@@ -295,12 +297,12 @@ export function ActivitiesView({
       {noPlots && (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
           ยังไม่มีแปลงย่อย{" "}
-          {role === "staff" ? "กรุณาให้ผู้บริหารเพิ่มแปลงย่อยก่อน" : "เพิ่มได้ที่เมนู “จัดการ Plant & แปลงย่อย”"}
+          {role !== "owner" ? "กรุณาให้ Project manager เพิ่มแปลงย่อยก่อน" : "เพิ่มได้ที่เมนู “จัดการ Plant & แปลงย่อย”"}
         </div>
       )}
 
       <div role="tablist" aria-label="มุมมอง" className="flex gap-1 overflow-x-auto rounded-2xl border border-[#E2E8F0] bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)] [scrollbar-width:none]">
-        {TABS.map(([k, label, Icon]) => (
+        {TABS.filter(([k]) => role !== "admin" || k !== "cost").map(([k, label, Icon]) => (
           <button
             key={k}
             type="button"
@@ -356,7 +358,7 @@ export function ActivitiesView({
       {tab === "list" && (
         <section aria-label="รายการกิจกรรม" className="space-y-3">
           <p className="text-sm text-[#64748B]">
-            กดปุ่ม <b>แก้ไข</b> ทางขวาของแต่ละรายการเพื่อแก้ {role === "owner" ? "หรือ ลบ เพื่อลบรายการที่ซ้ำ" : "(ลบได้เฉพาะผู้บริหาร)"} · รายการเก็บเกี่ยวจากใบส่งมอบแก้ที่ใบส่งมอบเท่านั้น
+            กดปุ่ม <b>แก้ไข</b> ทางขวาของแต่ละรายการเพื่อแก้ {role === "owner" ? "หรือ ลบ เพื่อลบรายการที่ซ้ำ" : "(ลบได้เฉพาะ Project manager)"} · รายการเก็บเกี่ยวจากใบส่งมอบแก้ที่ใบส่งมอบเท่านั้น
           </p>
           {filtered.length === 0 ? (
             <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">ยังไม่มีกิจกรรมที่ตรงกับตัวกรอง</p>
@@ -407,7 +409,7 @@ export function ActivitiesView({
 
       {tab === "harvest" && <HarvestTab data={data} entries={filtered} from={filters.from} to={filters.to} subPlot={filters.subPlot} areaOf={areaOf} />}
 
-      {tab === "cost" && <CostTab data={data} entries={filtered} from={filters.from} to={filters.to} subPlot={filters.subPlot} />}
+      {tab === "cost" && role !== "admin" && <CostTab data={data} entries={filtered} from={filters.from} to={filters.to} subPlot={filters.subPlot} />}
 
       <Modal
         open={formInitial !== null}

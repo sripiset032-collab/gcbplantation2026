@@ -151,7 +151,7 @@ export function ActivityList({
                       <Pencil className="size-4" aria-hidden /> แก้ไข
                     </button>
                   ) : (
-                    <span className="text-[11px] text-slate-400">แก้ได้เฉพาะผู้บันทึก/ฝ่ายบัญชี</span>
+                    <span className="text-[11px] text-slate-400">แก้ได้เฉพาะผู้บันทึก/Project manager</span>
                   )}
                   {canDelete && (
                     <button

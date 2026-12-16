@@ -81,7 +81,7 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
 
       {plants.length === 0 && (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
-          ยังไม่มี Plant {isOwner ? "กดปุ่ม “เพิ่ม Plant” เพื่อเริ่มต้น" : "กรุณาให้ผู้บริหารเพิ่ม Plant ก่อน"}
+          ยังไม่มี Plant {isOwner ? "กดปุ่ม “เพิ่ม Plant” เพื่อเริ่มต้น" : "กรุณาให้ Project manager เพิ่ม Plant ก่อน"}
         </div>
       )}
 
@@ -121,9 +121,11 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              {isOwner && (
               <Button type="button" variant="secondary" onClick={() => setDialog({ kind: "sub_plot", subPlot: emptySubPlot(plant.id) })}>
                 <Plus className="size-4" aria-hidden /> เพิ่มแปลงย่อย
               </Button>
+              )}
               {isOwner && (
                 <>
                   <Button
@@ -178,6 +180,7 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
                       <td className="px-3 py-3 text-right tabular-nums">{formatBaht(Number(sp.target_revenue))}</td>
                       <td className="px-3 py-3 text-slate-600">{sp.planting_date ? formatThaiShortDate(sp.planting_date) : "–"}</td>
                       <td className="px-5 py-2 text-right whitespace-nowrap">
+                        {isOwner && (
                         <button
                           type="button"
                           onClick={() =>
@@ -199,6 +202,7 @@ export function PlantManager({ plants, role }: { plants: ManagedPlant[]; role: R
                         >
                           <Pencil className="size-4" />
                         </button>
+                        )}
                         {isOwner && (
                           <button
                             type="button"

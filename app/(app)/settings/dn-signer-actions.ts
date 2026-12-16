@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/server";
+import { isPM } from "@/lib/roles";
 
 const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 24 (step24.sql) ใน Supabase";
 
@@ -25,7 +26,7 @@ function signerError(error: { code?: string; message: string }): string {
 /** Owner/admin add or edit a delivery-note signer (step 24) */
 export async function saveDnSigner(input: DnSignerInput): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: NO_PERMISSION };
+  if (!isPM(profile.role)) return { ok: false, error: NO_PERMISSION };
   const account = input.account.replace(/\s+/g, " ").trim();
   const nameTh = input.name_th.replace(/\s+/g, " ").trim();
   if (!account) return { ok: false, error: "กรุณากรอกชื่อบัญชี" };

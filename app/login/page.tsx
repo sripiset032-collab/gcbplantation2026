@@ -16,7 +16,7 @@ export default async function LoginPage({
     <AuthShell
       intro
       title="เข้าสู่ระบบ"
-      description="ใช้อีเมลและรหัสผ่านที่ผู้บริหารสร้างให้"
+      description="ใช้อีเมลและรหัสผ่านที่ Project manager สร้างให้"
       notice={
         error === "link" ? (
           <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">

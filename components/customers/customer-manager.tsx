@@ -17,7 +17,20 @@ export type CustomerRow = Customer & { stats: { trips: number; tons: number; amo
 
 const tons = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 2 });
 
-export function CustomerManager({ customers, canDelete, ready }: { customers: CustomerRow[]; canDelete: boolean; ready: boolean }) {
+export function CustomerManager({
+  customers,
+  canDelete,
+  ready,
+  canAdd = true,
+  canEdit = true,
+}: {
+  customers: CustomerRow[];
+  canDelete: boolean;
+  ready: boolean;
+  /** step 43: เพิ่มลูกค้า = PM / Plantation staff · แก้ไข = PM */
+  canAdd?: boolean;
+  canEdit?: boolean;
+}) {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<CustomerRow | "new" | null>(null);
@@ -45,9 +58,11 @@ export function CustomerManager({ customers, canDelete, ready }: { customers: Cu
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">จัดการลูกค้า</h1>
           <p className="mt-1 text-sm text-slate-500">ทะเบียนลูกค้า รหัส C001, C002… ใช้เลือกในฟอร์มส่งมอบและพิมพ์ในใบส่งสินค้า</p>
         </div>
+        {canAdd && (
         <Button type="button" onClick={() => setEditing("new")} className="w-full sm:w-auto">
           <Plus className="size-4" aria-hidden /> เพิ่มลูกค้า
         </Button>
+        )}
       </div>
 
       {!ready && (
@@ -117,9 +132,11 @@ export function CustomerManager({ customers, canDelete, ready }: { customers: Cu
                     )}
                   </div>
                   <div className="flex gap-1">
+                    {canEdit && (
                     <button type="button" onClick={() => setEditing(c)} className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800" aria-label={`แก้ไข ${c.code}`}>
                       <Pencil className="size-4" />
                     </button>
+                    )}
                     {canDelete && !c.stats && (
                       <button type="button" onClick={() => setDeleting(c)} className="grid size-8 place-items-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label={`ลบ ${c.code}`}>
                         <Trash2 className="size-4" />

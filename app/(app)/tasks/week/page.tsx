@@ -1,18 +1,19 @@
 import type { Metadata } from "next";
-import { requireSession } from "@/lib/auth";
+import { requireWorkPages } from "@/lib/auth";
 import { loadCropTasks } from "@/lib/crop-tasks";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { createClient } from "@/lib/supabase/server";
 import { mondayOf, type ReplyStatus, type WeekPlanRow, type WeekReplyRow } from "@/lib/week-plan";
 import { WeekPlanView } from "@/components/tasks/week-plan-view";
+import { writablePlantIdsOf } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "แผนงานสัปดาห์" };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export default async function WeekPlanPage({ searchParams }: { searchParams: Promise<{ plant?: string | string[]; start?: string }> }) {
-  const [{ plant: plantParam, start }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  const [{ plant: plantParam, start }, session, plants] = await Promise.all([searchParams, requireWorkPages(), getPlants()]);
   const selected = resolvePlant(plants, plantParam);
   const today = todayInBangkok();
   const week = mondayOf(start && DATE_RE.test(start) ? start : today);
@@ -54,8 +55,8 @@ export default async function WeekPlanPage({ searchParams }: { searchParams: Pro
     note: String(r.note ?? ""),
     createdAt: String(r.created_at ?? ""),
   }));
-  const { role, assigned_plant_id } = session.profile;
-  const writablePlantIds = role === "staff" && assigned_plant_id ? [assigned_plant_id] : plants.map((p) => p.id);
+  const { role } = session.profile;
+  const writablePlantIds = writablePlantIdsOf(session.profile, plants);
 
   return (
     <WeekPlanView

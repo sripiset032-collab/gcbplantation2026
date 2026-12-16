@@ -5,12 +5,13 @@ import { requireSession } from "@/lib/auth";
 import { appBaseUrl, emailButton, emailConfig, emailLayout, escapeHtml, parseEmails, sendEmail } from "@/lib/email";
 import { NO_PERMISSION, thaiDbError } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/server";
+import { isPM } from "@/lib/roles";
 
 export type SaveSettingsResult = { ok: true; admin_email: string; cc_email: string } | { ok: false; error: string };
 
 export async function saveEmailSettings(input: { admin_email: string; cc_email: string }): Promise<SaveSettingsResult> {
   const { profile } = await requireSession();
-  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่แก้ไขการตั้งค่าได้" };
+  if (!isPM(profile.role)) return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่แก้ไขการตั้งค่าได้" };
 
   const to = parseEmails(input.admin_email);
   const cc = parseEmails(input.cc_email);
@@ -33,7 +34,7 @@ export type TestEmailResult = { ok: true; to: string[]; cc: string[] } | { ok: f
 
 export async function sendTestEmail(): Promise<TestEmailResult> {
   const { profile, email } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: NO_PERMISSION };
+  if (!isPM(profile.role)) return { ok: false, error: NO_PERMISSION };
 
   const supabase = await createClient();
   const { data } = await supabase.from("app_settings").select("admin_email, cc_email").eq("id", 1).maybeSingle<{ admin_email: string | null; cc_email: string | null }>();
@@ -76,7 +77,7 @@ export interface DocumentSettingsInput {
 
 export async function saveDocumentSettings(input: DocumentSettingsInput): Promise<{ ok: true } | { ok: false; error: string }> {
   const { profile } = await requireSession();
-  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่แก้ไขการตั้งค่าได้" };
+  if (!isPM(profile.role)) return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่แก้ไขการตั้งค่าได้" };
   if (!input.company_name_th.trim()) return { ok: false, error: "กรุณากรอกชื่อบริษัท (ภาษาไทย)" };
   const days = Math.round(input.payment_terms_days);
   if (!Number.isFinite(days) || days < 0 || days > 365) return { ok: false, error: "จำนวนวันกำหนดชำระต้องอยู่ระหว่าง 0–365" };

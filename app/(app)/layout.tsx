@@ -6,7 +6,7 @@ import { BackButton } from "@/components/layout/back-button";
 import { SideNav, TabNav } from "@/components/layout/tab-nav";
 import { SIDEBAR_INIT_SCRIPT, SidebarToggle } from "@/components/layout/sidebar-toggle";
 import { Brand } from "@/components/ui/brand";
-import { Sprout } from "lucide-react";
+import { Eye, Sprout } from "lucide-react";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const [session, plants] = await Promise.all([requireSession(), getPlants()]);
@@ -50,6 +50,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <Suspense fallback={null}>
             <BackButton />
           </Suspense>
+          {session.profile.role === "executive" && (
+            <p className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 print:hidden">
+              <Eye className="size-4 shrink-0" aria-hidden />
+              โหมดดูอย่างเดียว · บัญชีผู้บริหารเข้าได้ทุกหน้า แต่แก้ไข/บันทึกข้อมูลไม่ได้
+            </p>
+          )}
           {children}
         </main>
         <footer className="print:hidden border-t border-slate-200 py-4 text-center text-xs text-slate-400">

@@ -186,7 +186,7 @@ export function LineSettings(p: LineSettingsProps) {
             </Button>
           )}
         </div>
-        {!p.canLink && !p.linked && <p className="text-xs text-slate-500">ให้ผู้บริหารเป็นผู้เชื่อมกลุ่ม LINE</p>}
+        {!p.canLink && !p.linked && <p className="text-xs text-slate-500">ให้ Project manager เป็นผู้เชื่อมกลุ่ม LINE</p>}
 
         <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">

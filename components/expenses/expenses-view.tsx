@@ -128,7 +128,9 @@ export function ExpensesView({
   const searchParams = useSearchParams();
   const nowMs = useMemo(() => Date.parse(data.now), [data.now]);
   const today = data.today;
-  const isAdminLike = role === "owner" || role === "admin";
+  // step 43: ยืนยันบิล / ลบ = Project manager เท่านั้น
+  const isAdminLike = role === "owner";
+  const canAdd = data.form.plants.length > 0;
 
   const [preset, setPreset] = useState<DatePreset>("month");
   const [f, setF] = useState<ExpenseFilters>(() => ({ ...EMPTY_FILTERS, ...presetRange("month", today) }));
@@ -200,7 +202,7 @@ export function ExpensesView({
     [userId, nowMs],
   );
   const canEdit = (e: ExpenseItem) => !e.deliveryId && (isAdminLike || staffHoursLeft(e) !== null);
-  const canDelete = (e: ExpenseItem) => !e.deliveryId && (role === "owner" || (role === "staff" && staffHoursLeft(e) !== null));
+  const canDelete = (e: ExpenseItem) => !e.deliveryId && role === "owner";
   const selectable = (e: ExpenseItem) => isAdminLike && billStatus(e) === "pending";
 
   // ---------- ข้อมูลตามตัวกรอง ----------
@@ -485,14 +487,14 @@ export function ExpensesView({
                 <span className="grid h-5 w-6 place-items-center rounded bg-[#DC2626] text-[8px] font-bold text-white">PDF</span> Export PDF
               </button>
               {extraAction}
-              <button
+              {canAdd && <button
                 type="button"
                 onClick={openNew}
                 disabled={data.form.plants.length === 0}
                 className="hidden h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-[#007D60] to-[#064E3B] px-4 text-sm font-semibold text-white shadow-[0_6px_14px_-6px_rgba(6,78,59,0.8)] hover:brightness-110 disabled:opacity-50 md:inline-flex"
               >
                 <Plus className="size-5" aria-hidden /> บันทึกค่าใช้จ่าย
-              </button>
+              </button>}
             </div>
           </div>
           {chips.length > 0 && (
@@ -912,14 +914,14 @@ export function ExpensesView({
       </div>
 
       {/* ปุ่มลอยบนมือถือ */}
-      <button
+      {canAdd && <button
         type="button"
         onClick={openNew}
         disabled={data.form.plants.length === 0}
         className="fixed right-4 bottom-5 z-40 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#007D60] to-[#064E3B] px-5 py-3.5 text-sm font-semibold text-white shadow-[0_10px_24px_-8px_rgba(6,78,59,0.9)] md:hidden print:hidden"
       >
         <Plus className="size-5" /> บันทึกค่าใช้จ่าย
-      </button>
+      </button>}
 
       <ExpenseDrawer
         e={drawerExpense}

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { requireSession } from "@/lib/auth";
+import { requireWorkPages } from "@/lib/auth";
 import { addDays, loadCropTasks } from "@/lib/crop-tasks";
 import { parseDayPlan } from "@/lib/day-plan";
 import { loadDrawCosts, loadGroupCosts } from "@/lib/task-costs";
@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient, serviceKeyStatus } from "@/lib/supabase/admin";
 import { TasksView, type AssignablePerson } from "@/components/tasks/tasks-view";
 import type { Role } from "@/lib/types";
+import { isPM, writablePlantIdsOf } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "ปฏิทินงานแปลง" };
 
@@ -35,13 +36,13 @@ export default async function TasksPage({
 }: {
   searchParams: Promise<{ plant?: string | string[]; mine?: string; view?: string }>;
 }) {
-  const [{ plant: plantParam, mine, view }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  const [{ plant: plantParam, mine, view }, session, plants] = await Promise.all([searchParams, requireWorkPages(), getPlants()]);
   // Step 40: field staff start on the one-tap "งานวันนี้" list
-  if (session.profile.role === "staff" && !view && !mine && !plantParam) redirect("/tasks/today");
+  if ((session.profile.role === "staff" || session.profile.role === "admin") && !view && !mine && !plantParam) redirect("/tasks/today");
   const selectedPlant = resolvePlant(plants, plantParam);
   const supabase = await createClient();
-  const { role, assigned_plant_id } = session.profile;
-  const canAssign = role === "owner" || role === "admin";
+  const { role } = session.profile;
+  const canAssign = isPM(role);
   const today = todayInBangkok();
   const [data, people, reportProbe, dayPlanRes] = await Promise.all([
     loadCropTasks(supabase, { today: todayInBangkok(), plantId: selectedPlant?.id ?? null }),
@@ -68,7 +69,7 @@ export default async function TasksPage({
   const updatedAt = new Intl.DateTimeFormat("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }).format(new Date());
 
   const writablePlantIds =
-    role === "staff" && assigned_plant_id ? [assigned_plant_id] : plants.map((p) => p.id);
+    writablePlantIdsOf(session.profile, plants);
 
   return (
     <TasksView

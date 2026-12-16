@@ -14,7 +14,10 @@ export function PurposeSelect({
   machine,
   purpose,
   purposes,
+  readOnly = false,
 }: {
+  /** step 43: ไม่ใช่ PM = แสดงชื่องานอย่างเดียว */
+  readOnly?: boolean;
   source: "bill" | "draw";
   id: string;
   machine: string;
@@ -27,6 +30,7 @@ export function PurposeSelect({
   const [pending, start] = useTransition();
   const info = purposeInfo(value, purposes);
   const options = purposes.some((p) => p.key === value) || value === UNKNOWN_PURPOSE ? purposes : [info, ...purposes];
+  if (readOnly) return <span className="text-xs text-slate-700">{info.label}</span>;
 
   function change(next: string) {
     if (!next || next === value) return;

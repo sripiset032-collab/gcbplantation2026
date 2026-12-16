@@ -27,9 +27,20 @@ export const PRODUCT_DOC: Record<string, { th: string; en: string }> = {
 export const PO_STATUSES = ["รอหลักฐาน PO", "แนบ PO เรียบร้อย", "วางบิลแล้ว"] as const;
 
 export const ROLE_LABELS: Record<Role, string> = {
-  owner: "ผู้บริหาร",
-  admin: "ฝ่ายบัญชี / ธุรการ",
-  staff: "หัวหน้าแปลง",
+  owner: "Project manager",
+  executive: "ผู้บริหาร",
+  staff: "Plantation staff",
+  admin: "Admin",
+  accounting: "ฝ่ายบัญชี",
+};
+
+/** Step 43: คำอธิบายสั้นของแต่ละบทบาท (หน้าจัดการผู้ใช้) */
+export const ROLE_HINTS: Record<Role, string> = {
+  owner: "ทำได้ทุกอย่าง กำหนดบทบาท ลบ/ยืนยันค่าใช้จ่าย อนุมัติคำขอลบการขาย",
+  executive: "เข้าได้ทุกหน้า ดูอย่างเดียว แก้ไขไม่ได้",
+  staff: "เห็นทุกหน้า วาดแปลง บันทึกงาน ค่าใช้จ่าย การขาย (ลบการขายต้องขออนุมัติ PM)",
+  admin: "บันทึกกิจกรรมการทำงาน วาดพื้นที่ แนบรูป เท่านั้น (ไม่เห็นภาพรวม/ค่าใช้จ่าย)",
+  accounting: "เห็นเฉพาะหน้าส่งมอบ & PO และใบส่งสินค้า เพื่อเช็คตั๋วชั่ง อัปเดต PO ได้",
 };
 
 export const STORAGE_BUCKET = "evidences";

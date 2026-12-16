@@ -134,7 +134,7 @@ export function KpiCards({ kpi, showProfit, plantCode = null }: { kpi: KpiData; 
               </dd>
             </div>
           </dl>
-          <p className="text-xs text-slate-400">เห็นเฉพาะผู้บริหาร</p>
+          <p className="text-xs text-slate-400">เห็นเฉพาะ PM และผู้บริหาร</p>
         </KpiCard>
       ) : (
         <KpiCard

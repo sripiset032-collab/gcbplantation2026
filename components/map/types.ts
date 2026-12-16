@@ -39,6 +39,8 @@ export interface MapWorkspaceProps {
   plots: MapPlot[];
   scopeName: string;
   canEdit: boolean;
+  /** step 43: ติ๊ก "ปรับพื้นที่ในระบบ" ได้เฉพาะ PM */
+  canEditArea?: boolean;
   ready: boolean;
   today: string;
   /** step 22 */

@@ -9,6 +9,7 @@ import { addDays, cycleWord, loadCropTasks, PLAN_TYPES, planTypeOf, plotCycles, 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendAssignEmail } from "@/lib/task-assign-email";
 import { appBaseUrl } from "@/lib/email";
+import { isPM, PM_ONLY_ERROR } from "@/lib/roles";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 17 (step17-crop-tasks.sql) ใน Supabase";
@@ -244,7 +245,7 @@ export async function setPlantingDate(
   opts: { approx?: boolean; fillCuts?: boolean } = {},
 ): Promise<ActionResult & { saved?: number; skipped?: number; cuts?: number }> {
   const { profile, userId } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือผู้ดูแลระบบเท่านั้นที่ตั้งวันเพาะปลูกได้" };
+  if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
   const ids = [...new Set(subPlotIds)].filter(Boolean);
   if (!ids.length) return { ok: false, error: "กรุณาเลือกแปลงย่อยอย่างน้อย 1 แปลง" };
   if (date !== null && !DATE_RE.test(date)) return { ok: false, error: "กรุณาเลือกวันเพาะปลูก" };
@@ -313,7 +314,7 @@ export async function setPlantingDate(
 /** Owner/Admin: plan (or clear) a new planting for plots that are not planted yet. */
 export async function setPlantingPlan(subPlotIds: string[], date: string | null): Promise<ActionResult & { saved?: number }> {
   const { profile } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือผู้ดูแลระบบเท่านั้นที่ตั้งแผนปลูกได้" };
+  if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
   const ids = [...new Set(subPlotIds)].filter(Boolean);
   if (!ids.length) return { ok: false, error: "กรุณาเลือกแปลงย่อยอย่างน้อย 1 แปลง" };
   if (date !== null && !DATE_RE.test(date)) return { ok: false, error: "กรุณาเลือกวันแผนปลูก" };
@@ -349,7 +350,7 @@ const KINDS: TaskKind[] = ["water", "germination", "replant", "weed", "fertilize
 /** Owner: add or edit a calendar task (name, plan type, counted from, day, window). */
 export async function saveTaskTemplate(input: TemplateInput): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่แก้แผนงานได้" };
+  if (!isPM(profile.role)) return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่แก้แผนงานได้" };
   const name = input.name.trim();
   if (!name) return { ok: false, error: "กรุณากรอกชื่องาน" };
   if (!KINDS.includes(input.kind)) return { ok: false, error: "ประเภทงานไม่ถูกต้อง" };
@@ -406,7 +407,7 @@ export async function recordCut(subPlotIds: string[], date: string | null): Prom
 /** Owner: choose which tasks come back after each cut. */
 export async function setRepeatAfterCut(code: string, on: boolean): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ตั้งค่างานที่วนหลังตัดได้" };
+  if (!isPM(profile.role)) return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่ตั้งค่างานที่วนหลังตัดได้" };
   const supabase = await createClient();
   const { data, error } = await supabase.from("crop_task_templates").update({ repeat_after_cut: on }).eq("code", code).select("code");
   if (!error) await supabase.from("crop_task_templates").update({ applies_to: on ? "both" : "plant" }).eq("code", code).in("applies_to", ["both", "plant"]);
@@ -435,7 +436,7 @@ export async function assignTasks(
   input: AssignTasksInput,
 ): Promise<ActionResult & { saved?: number; emailed?: string; emailError?: string }> {
   const { profile, userId } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือผู้ดูแลระบบเท่านั้นที่มอบหมายงานได้" };
+  if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
   const ids = [...new Set(input.sub_plot_ids)].filter(Boolean);
   if (!ids.length) return { ok: false, error: "กรุณาเลือกแปลงย่อยอย่างน้อย 1 แปลง" };
   if (ids.length > 500) return { ok: false, error: "เลือกได้ครั้งละไม่เกิน 500 แปลง" };
@@ -547,7 +548,7 @@ const NOT_READY_36 = "ยังไม่ได้รัน SQL ขั้นท�
 /** Step 36 · Owner/Admin: rai actually planted per sub-plot (null = whole area). */
 export async function setPlantedRai(rows: { id: string; planted_rai: number | null }[]): Promise<ActionResult & { saved?: number }> {
   const { profile } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือผู้ดูแลระบบเท่านั้นที่แก้พื้นที่ปลูกได้" };
+  if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
   const list = rows.filter((r) => r.id).slice(0, 500);
   for (const r of list)
     if (r.planted_rai !== null && (!Number.isFinite(r.planted_rai) || r.planted_rai < 0)) return { ok: false, error: "ไร่ที่ปลูกจริงต้องเป็น 0 หรือมากกว่า" };

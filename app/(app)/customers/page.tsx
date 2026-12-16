@@ -1,15 +1,13 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
 import { CustomerManager, type CustomerRow } from "@/components/customers/customer-manager";
-import { requireSession } from "@/lib/auth";
+import { requireSeeAll } from "@/lib/auth";
 import { loadCustomers } from "@/lib/customers";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "จัดการลูกค้า" };
 
 export default async function CustomersPage() {
-  const { profile } = await requireSession();
-  if (profile.role === "staff") redirect("/dashboard");
+  const { profile } = await requireSeeAll();
 
   const supabase = await createClient();
   const [customers, deliveryRes, check] = await Promise.all([
@@ -30,5 +28,7 @@ export default async function CustomersPage() {
   }
 
   const rows: CustomerRow[] = customers.map((c) => ({ ...c, stats: stats.get(c.id) ?? null }));
-  return <CustomerManager customers={rows} canDelete={profile.role === "owner"} ready={!check.error} />;
+  return <CustomerManager customers={rows} canDelete={profile.role === "owner"}
+      canAdd={profile.role === "owner" || profile.role === "staff"}
+      canEdit={profile.role === "owner"} ready={!check.error} />;
 }

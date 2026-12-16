@@ -5,6 +5,7 @@ import { loadCutCosts, type CutCostMap } from "@/lib/cut-cost";
 import { cutterNames, loadFuelMachines, loadFuelPurposes, parseAllocation, vehicleTypeMap, type FuelAllocation, type FuelPurpose, type VehicleType } from "@/lib/fuel";
 import type { Plant, Profile } from "@/lib/types";
 import { parsePlotSplit, type SplitMode } from "@/lib/expense-split";
+import { canRecordMoney, writablePlantIdsOf } from "@/lib/roles";
 
 export interface ExpenseItem {
   id: string;
@@ -180,10 +181,9 @@ export async function loadExpenses(options: {
     })(),
   }));
 
-  const writablePlants =
-    profile.role === "staff" && profile.assigned_plant_id
-      ? plants.filter((p) => p.id === profile.assigned_plant_id)
-      : plants;
+  // Step 43: ตรงกับสิทธิ์ในฐานข้อมูล (ผู้บริหาร/ฝ่ายบัญชี = บันทึกไม่ได้)
+  const writableIds = new Set(canRecordMoney(profile.role) ? writablePlantIdsOf(profile, plants) : []);
+  const writablePlants = plants.filter((p) => writableIds.has(p.id));
 
   const multiPlant = !selectedPlant && plants.length > 1;
   const filterSubPlots = subPlots

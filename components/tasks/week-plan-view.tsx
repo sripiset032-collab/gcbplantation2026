@@ -59,7 +59,7 @@ export function WeekPlanView({
   plants: { id: string; name: string }[];
 }) {
   const router = useRouter();
-  const canManage = role === "owner" || role === "admin";
+  const canManage = role === "owner";
   const writable = useMemo(() => new Set(writablePlantIds), [writablePlantIds]);
   const all = useMemo(() => weekTasks(data.tasks, week), [data.tasks, week]);
   const [who, setWho] = useState(canManage ? "" : "mine");

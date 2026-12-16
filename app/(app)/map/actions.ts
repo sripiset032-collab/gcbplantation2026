@@ -5,6 +5,7 @@ import { requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { parsePolygon, polygonAreaRai } from "@/lib/geo";
+import { canDrawPlots, isPM } from "@/lib/roles";
 
 export type BoundaryResult = { ok: true; areaRai: number | null } | { ok: false; error: string };
 
@@ -18,8 +19,8 @@ export async function saveSubPlotBoundary(input: {
   updateArea: boolean;
 }): Promise<BoundaryResult> {
   const { profile, userId } = await requireSession();
-  if (profile.role !== "owner" && profile.role !== "admin") {
-    return { ok: false, error: "เฉพาะผู้บริหารและแอดมินเท่านั้นที่วาดขอบเขตแปลงได้" };
+  if (!canDrawPlots(profile.role)) {
+    return { ok: false, error: "เฉพาะ Project manager และ Plantation staff เท่านั้นที่วาดขอบเขตแปลงได้" };
   }
 
   let row: Record<string, unknown>;
@@ -36,7 +37,8 @@ export async function saveSubPlotBoundary(input: {
       boundary_updated_at: new Date().toISOString(),
       boundary_updated_by: userId,
     };
-    if (input.updateArea) row.area_rai = areaRai;
+    // step 43: เปลี่ยนพื้นที่ไร่ของแปลงได้เฉพาะ PM (staff วาดขอบเขตได้อย่างเดียว)
+    if (input.updateArea && isPM(profile.role)) row.area_rai = areaRai;
   }
 
   const supabase = await createClient();

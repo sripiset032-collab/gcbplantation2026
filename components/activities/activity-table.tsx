@@ -130,7 +130,7 @@ export function ActivityTable({
             <Pencil className="size-4" aria-hidden /> แก้ไข
           </button>
         ) : (
-          <span className="text-[11px] text-slate-400">แก้ได้เฉพาะผู้บันทึก/ฝ่ายบัญชี</span>
+          <span className="text-[11px] text-slate-400">แก้ได้เฉพาะผู้บันทึก/Project manager</span>
         )}
         {canDelete && (
           <button type="button" onClick={() => onDelete(a)} aria-label="ลบ" className="inline-flex h-9 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-sm font-medium text-rose-700 hover:bg-rose-50">

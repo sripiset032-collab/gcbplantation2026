@@ -170,7 +170,7 @@ export function ExpenseDrawer({
                   <span className="text-[#64748B]">{dateTime(e.verifiedAt)}</span> · ยืนยันบิลโดย {e.verifiedByName ?? "ไม่ระบุ"}
                 </li>
               )}
-              {status === "pending" && <li className="text-[#D97706]">รอฝ่ายบัญชียืนยันบิล</li>}
+              {status === "pending" && <li className="text-[#D97706]">รอ Project manager ยืนยันบิล</li>}
             </ol>
           </section>
         </div>

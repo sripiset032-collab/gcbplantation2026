@@ -14,6 +14,9 @@ import { KpiCard } from "@/components/deliveries/kpi-card";
 import { PageHeader } from "@/components/deliveries/page-header";
 import { PoUpdateForm } from "@/components/deliveries/po-update-form";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DeleteRequestPanel, RequestDeleteDialog } from "@/components/deliveries/delete-requests";
+import type { DeleteRequestData } from "@/lib/delivery-requests";
+import { canRecordMoney, canUpdatePo, isPM } from "@/lib/roles";
 import { Button } from "@/components/ui/form";
 import { Lightbox, type LightboxImage } from "@/components/ui/lightbox";
 import { Modal } from "@/components/ui/modal";
@@ -36,7 +39,19 @@ type Dialog =
   | null;
 
 /** หน้า ส่งมอบลูกค้า & ใบสั่งซื้อ PO (ออกแบบใหม่ step 28 — ฟังก์ชันเดิมทั้งหมดคงไว้) */
-export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData; scopeName: string; role: Role }) {
+export function DeliveriesView({
+  data,
+  scopeName,
+  role,
+  userId,
+  requests,
+}: {
+  data: DeliveriesData;
+  scopeName: string;
+  role: Role;
+  userId: string;
+  requests: DeleteRequestData;
+}) {
   const router = useRouter();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
@@ -45,10 +60,14 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
   const [notify, setNotify] = useState<{ state: "sending" | "sent" | "warn"; text: string } | null>(null);
   const closeLightbox = useCallback(() => setLightbox(null), []);
   const openedFromLink = useRef(false);
-  const isAdminLike = role === "owner" || role === "admin";
+  // step 43: PO = PM/staff/ฝ่ายบัญชี · แก้/ลบ = PM · staff ขอลบได้
+  const canPo = canUpdatePo(role);
+  const canAdd = canRecordMoney(role);
+  const [requestFor, setRequestFor] = useState<DeliveryItem | null>(null);
+  const pendingDeleteIds = useMemo(() => new Set(requests.pending.map((r) => r.deliveryId).filter((x): x is string => Boolean(x))), [requests.pending]);
   const patch = useCallback((p: Partial<DeliveryFilters>) => setFilters((f) => ({ ...f, ...p })), []);
   // step 28 (Phase 2): แท็บ — ผู้บริหาร/บัญชีเริ่มที่ภาพรวม, พนักงานเริ่มที่รายการ
-  const [tab, setTab] = useState<"overview" | "list" | "profit">(isAdminLike ? "overview" : "list");
+  const [tab, setTab] = useState<"overview" | "list" | "profit">(role === "owner" || role === "executive" ? "overview" : "list");
   const tableTop = useRef<HTMLDivElement>(null);
 
   /** กดกราฟ / การแจ้งเตือน → เปิดแท็บรายการพร้อมตัวกรอง */
@@ -168,13 +187,13 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
 
   // Email links point to /deliveries?po=<id>: open that delivery's PO form directly.
   useEffect(() => {
-    if (openedFromLink.current || !isAdminLike) return;
+    if (openedFromLink.current || !canPo) return;
     const poId = new URLSearchParams(window.location.search).get("po");
     const target = poId ? data.deliveries.find((d) => d.id === poId) : undefined;
     if (!target) return;
     openedFromLink.current = true;
     setDialog({ kind: "po", delivery: target });
-  }, [data.deliveries, isAdminLike]);
+  }, [data.deliveries, canPo]);
 
   async function notifyAdmin(id: string) {
     setNotify({ state: "sending", text: "กำลังส่งแจ้งเตือน..." });
@@ -291,6 +310,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         title="ส่งมอบลูกค้า & ใบสั่งซื้อ PO"
         subtitle={scopeName}
         actions={
+          canAdd && (
           <button
             type="button"
             onClick={openNew}
@@ -299,6 +319,7 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
           >
             <Plus className="size-5" aria-hidden /> บันทึกการส่งมอบ
           </button>
+          )
         }
       />
 
@@ -358,6 +379,8 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
           compact
         />
       </div>
+
+      <DeleteRequestPanel data={requests} role={role} userId={userId} />
 
       {/* แท็บ */}
       <div role="tablist" aria-label="มุมมอง" className="flex gap-1 overflow-x-auto rounded-2xl border border-[#E2E8F0] bg-white p-1.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] [scrollbar-width:none] print:hidden">
@@ -455,12 +478,16 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
             focusId={focusId}
             resetKey={JSON.stringify(filters)}
             handlers={{
-              isAdminLike,
-              isOwner: role === "owner",
+              canPo,
+              canEdit: isPM(role),
+              isOwner: isPM(role),
+              canRequestDelete: role === "staff" && requests.ready,
+              pendingDeleteIds,
               onFile: openFile,
               onPo: (d) => setDialog({ kind: "po", delivery: d }),
               onEdit: openEdit,
               onDelete: (d) => setDialog({ kind: "delete", delivery: d }),
+              onRequestDelete: (d) => setRequestFor(d),
             }}
           />
         )}
@@ -584,6 +611,8 @@ export function DeliveriesView({ data, scopeName, role }: { data: DeliveriesData
         onConfirm={() => deleteDelivery(dialog?.kind === "delete" ? dialog.delivery.id : "")}
         onDone={() => router.refresh()}
       />
+
+      <RequestDeleteDialog delivery={requestFor} onClose={() => setRequestFor(null)} />
 
       <Lightbox image={lightbox} onClose={closeLightbox} />
     </div>

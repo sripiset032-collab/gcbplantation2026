@@ -150,6 +150,7 @@ export default function MapWorkspace({
   plots: serverPlots,
   scopeName,
   canEdit,
+  canEditArea = false,
   ready,
   today,
   growthReady,
@@ -1027,6 +1028,7 @@ export default function MapWorkspace({
                   แตะบนแผนที่ตามมุมแปลงทีละจุด · ลากจุดเหลืองเพื่อขยับ · แตะ/ลากวงกลมเล็กระหว่างจุดเพื่อเพิ่มมุม ·
                   แตะจุดแล้วกด &ldquo;ลบจุด&rdquo; เพื่อลบ
                 </p>
+                {canEditArea && (
                 <label className="flex items-center gap-2 text-sm text-slate-700">
                   <input
                     type="checkbox"
@@ -1036,6 +1038,7 @@ export default function MapWorkspace({
                   />
                   ปรับพื้นที่ในระบบเป็นค่าตามแผนที่ (ตอนนี้ในระบบ {formatRai(selected.areaRai)} ไร่)
                 </label>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Button variant="secondary" onClick={removePoint} disabled={!draft.length}>
                     <Undo2 className="size-4" aria-hidden />
@@ -1307,7 +1310,7 @@ export default function MapWorkspace({
                     ? "ยังไม่ได้เชื่อมบัญชี Copernicus (ฟรี) ดูวิธีตั้งค่าในคู่มือ step 22"
                     : canEdit
                       ? "ยังไม่มีภาพ กด “ดึงภาพล่าสุด” ด้านบน"
-                      : "ยังไม่มีภาพ ให้ผู้บริหารหรือแอดมินกด “ดึงภาพล่าสุด”"}
+                      : "ยังไม่มีภาพ ให้ Project manager หรือ Plantation staff กด “ดึงภาพล่าสุด”"}
                 </p>
               ) : selected ? (
                 ndviByPlot.get(selected.id) ? (

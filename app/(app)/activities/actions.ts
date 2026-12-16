@@ -225,7 +225,7 @@ export async function saveActivity(input: ActivityInput): Promise<SaveActivityRe
 /** Deletes the whole activity (every plot in it) */
 export async function deleteActivity(target: { groupId: string | null; legacyId: string | null }): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ลบกิจกรรมได้" };
+  if (profile.role !== "owner") return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่ลบกิจกรรมได้" };
 
   const supabase = await createClient();
   if (await linkedToDelivery(supabase, target.groupId, target.legacyId)) return { ok: false, error: LINKED };
@@ -253,7 +253,7 @@ export interface TargetsInput {
 
 export async function saveOperationTargets(input: TargetsInput): Promise<ActionResult> {
   const { profile, userId } = await requireSession();
-  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ตั้งเป้าหมายได้" };
+  if (profile.role !== "owner") return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่ตั้งเป้าหมายได้" };
   if (!input.plant_id) return { ok: false, error: "กรุณาเลือก Plant" };
   const vals = [input.target_yield_ton_rai, input.cuts_per_year, input.irrigation_every_days, input.water_m3_per_rai, input.target_cost_per_rai, input.target_cost_per_ton];
   if (vals.some((v) => v !== null && (!Number.isFinite(v) || v <= 0))) return { ok: false, error: "ค่าเป้าหมายต้องมากกว่า 0 (เว้นว่างได้)" };

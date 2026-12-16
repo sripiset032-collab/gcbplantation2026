@@ -208,7 +208,7 @@ export function FuelMachineManager({
         {editable && (
           <p className="text-xs text-slate-500">ลบหรือซ่อนเครื่องจักรแล้ว รายการค่าน้ำมันเก่าที่แบ่งให้เครื่องนั้นยังอยู่ครบ</p>
         )}
-        {!canEdit && managed && <p className="text-xs text-slate-500">เฉพาะผู้บริหารและฝ่ายบัญชีที่แก้รายชื่อได้</p>}
+        {!canEdit && managed && <p className="text-xs text-slate-500">เฉพาะ Project managerที่แก้รายชื่อได้</p>}
       </div>
 
       <ConfirmDialog

@@ -77,7 +77,10 @@ export function FuelView({
   plants,
   plantCode,
   drawPanel,
+  canEdit = true,
 }: {
+  /** step 43: เปลี่ยน "ใช้ทำอะไร" ได้เฉพาะ PM */
+  canEdit?: boolean;
   data: FuelReportData;
   today: string;
   weeks: Period[];
@@ -375,7 +378,7 @@ export function FuelView({
                     {tons[u.date] ? ` · วันนั้นตัด ${n2.format(tons[u.date])} ตัน` : " · วันนั้นไม่มีตัด"}
                   </span>
                 </span>
-                <PurposeSelect source={u.source} id={u.expenseId} machine={u.machine} purpose={u.purpose} purposes={P} />
+                <PurposeSelect source={u.source} id={u.expenseId} machine={u.machine} purpose={u.purpose} purposes={P} readOnly={!canEdit} />
               </li>
             ))}
           </ul>
@@ -645,7 +648,7 @@ export function FuelView({
                       {u.machine === NO_MACHINE ? (
                         <PurposeTag list={P} purpose={u.purpose} />
                       ) : (
-                        <PurposeSelect source={u.source} id={u.expenseId} machine={u.machine} purpose={u.purpose} purposes={P} />
+                        <PurposeSelect source={u.source} id={u.expenseId} machine={u.machine} purpose={u.purpose} purposes={P} readOnly={!canEdit} />
                       )}
                       {(u.plotName || u.note) && (
                         <span className="ml-1 text-xs text-slate-500">{[u.plotName, u.note].filter(Boolean).join(" · ")}</span>

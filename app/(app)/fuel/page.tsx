@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
-import { requireSession } from "@/lib/auth";
+import { requireSeeAll } from "@/lib/auth";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { createClient } from "@/lib/supabase/server";
@@ -8,15 +7,15 @@ import { addDays, lastWeeks, loadFuelReport, mondayOf } from "@/lib/fuel-report"
 import { FuelView } from "@/components/fuel/fuel-view";
 import { FuelDrawPanel } from "@/components/fuel/fuel-draw-panel";
 import { loadDrawOptions } from "@/lib/fuel-draws";
+import { canRecordMoney, writablePlantIdsOf } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "น้ำมัน ÷ ตันที่ตัด" };
 
 type Search = Promise<{ plant?: string; weeks?: string; unit?: string; week?: string; scope?: string }>;
 
 export default async function FuelPage({ searchParams }: { searchParams: Search }) {
-  const [sp, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  const [sp, session, plants] = await Promise.all([searchParams, requireSeeAll(), getPlants()]);
   const role = session.profile.role;
-  if (role !== "owner" && role !== "admin") redirect("/dashboard");
 
   const today = todayInBangkok();
   const weeksN = [4, 8, 13].includes(Number(sp.weeks)) ? Number(sp.weeks) : 8;
@@ -31,10 +30,15 @@ export default async function FuelPage({ searchParams }: { searchParams: Search 
     sp.week && /^\d{4}-\d{2}-\d{2}$/.test(sp.week) && sp.week >= since && sp.week <= today ? mondayOf(sp.week) : mondayOf(today);
 
   const plant = resolvePlant(plants, sp.plant);
+  const drawIds = new Set(canRecordMoney(role) ? writablePlantIdsOf(session.profile, plants) : []);
   const supabase = await createClient();
   const [data, drawOptions] = await Promise.all([
     loadFuelReport(supabase, { since, plantId: plant?.id ?? null }),
-    loadDrawOptions(supabase, { plants: plants.map((p) => ({ id: p.id, name: p.name })), today }),
+    // step 43: เบิกน้ำมันได้เฉพาะ PM / Plantation staff
+    loadDrawOptions(supabase, {
+      plants: plants.filter((p) => drawIds.has(p.id)).map((p) => ({ id: p.id, name: p.name })),
+      today,
+    }),
   ]);
 
   return (
@@ -48,7 +52,8 @@ export default async function FuelPage({ searchParams }: { searchParams: Search 
       weeksN={weeksN}
       plants={plants.map((p) => ({ code: p.code, name: p.name }))}
       plantCode={plant?.code ?? null}
-      drawPanel={<FuelDrawPanel options={drawOptions} userId={session.userId} canManage />}
+      canEdit={role === "owner"}
+      drawPanel={<FuelDrawPanel options={drawOptions} userId={session.userId} canManage={role === "owner"} />}
     />
   );
 }

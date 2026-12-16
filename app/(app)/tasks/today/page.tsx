@@ -1,17 +1,18 @@
 import type { Metadata } from "next";
-import { requireSession } from "@/lib/auth";
+import { requireWorkPages } from "@/lib/auth";
 import { loadCropTasks } from "@/lib/crop-tasks";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants } from "@/lib/plants";
 import { createClient } from "@/lib/supabase/server";
 import { parseDayPlan } from "@/lib/day-plan";
 import { TodayView } from "@/components/tasks/today-view";
+import { writablePlantIdsOf } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "งานวันนี้" };
 
 /** Step 40: one-tap daily list — what to do today, with ✅ เสร็จ / 🟡 บางส่วน / ✖ ไม่ได้ทำ. */
 export default async function TodayPage({ searchParams }: { searchParams: Promise<{ all?: string }> }) {
-  const [{ all }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  const [{ all }, session, plants] = await Promise.all([searchParams, requireWorkPages(), getPlants()]);
   const supabase = await createClient();
   const today = todayInBangkok();
   const [data, planRes, extraRes] = await Promise.all([
@@ -23,8 +24,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   for (const r of (extraRes.error ? [] : extraRes.data ?? []) as { day_extra_id: string; result: string; actual_qty: number | null }[])
     extraResults[r.day_extra_id] = { result: r.result, actualQty: r.actual_qty === null ? null : Number(r.actual_qty) };
   const plan = planRes.error ? null : parseDayPlan(planRes.data as Record<string, unknown> | null);
-  const { role, assigned_plant_id } = session.profile;
-  const writablePlantIds = role === "staff" && assigned_plant_id ? [assigned_plant_id] : plants.map((p) => p.id);
+  const { role } = session.profile;
+  const writablePlantIds = writablePlantIdsOf(session.profile, plants);
   return (
     <TodayView
       data={data}

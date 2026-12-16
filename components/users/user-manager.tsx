@@ -8,7 +8,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
 import { Modal } from "@/components/ui/modal";
 import { RoleBadge } from "@/components/ui/role-badge";
-import { ROLE_LABELS } from "@/lib/constants";
+import { ROLE_HINTS, ROLE_LABELS } from "@/lib/constants";
 import { formatThaiShortDate } from "@/lib/format";
 import type { Role } from "@/lib/types";
 
@@ -32,7 +32,8 @@ type Dialog =
   | { kind: "credentials"; email: string; password: string; title: string }
   | null;
 
-const ROLE_ORDER: Role[] = ["staff", "admin", "owner"];
+const ROLE_ORDER: Role[] = ["owner", "executive", "staff", "admin", "accounting"];
+const HAS_PLANT = (r: Role) => r === "staff" || r === "admin";
 
 function generatePassword(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
@@ -61,11 +62,11 @@ function RoleAndPlantFields({
 }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      <Field label="บทบาท" htmlFor={`${idPrefix}-role`} required hint={lockRole ? "เปลี่ยนบทบาทของตัวเองไม่ได้" : undefined}>
+      <Field label="บทบาท" htmlFor={`${idPrefix}-role`} required hint={lockRole ? "เปลี่ยนบทบาทของตัวเองไม่ได้" : ROLE_HINTS[role]}>
         <select id={`${idPrefix}-role`} value={role} disabled={lockRole} onChange={(e) => onRole(e.target.value as Role)} className={inputClass}>
           {ROLE_ORDER.map((r) => (
             <option key={r} value={r}>
-              {ROLE_LABELS[r]} ({r})
+              {ROLE_LABELS[r]}
             </option>
           ))}
         </select>
@@ -73,12 +74,12 @@ function RoleAndPlantFields({
       <Field
         label="Plant ที่รับผิดชอบ"
         htmlFor={`${idPrefix}-plant`}
-        hint={role === "staff" ? "หัวหน้าแปลงจะบันทึกข้อมูลได้เฉพาะ Plant นี้" : "ผู้บริหารและฝ่ายบัญชีเข้าถึงได้ทุก Plant"}
+        hint={HAS_PLANT(role) ? "บันทึกข้อมูลได้เฉพาะ Plant นี้ (ว่าง = ทุก Plant)" : "บทบาทนี้ไม่ต้องเลือก Plant"}
       >
         <select
           id={`${idPrefix}-plant`}
-          value={role === "staff" ? (plantId ?? "") : ""}
-          disabled={role !== "staff"}
+          value={HAS_PLANT(role) ? (plantId ?? "") : ""}
+          disabled={!HAS_PLANT(role)}
           onChange={(e) => onPlant(e.target.value || null)}
           className={inputClass}
         >
@@ -253,7 +254,18 @@ function Credentials({ email, password, onClose }: { email: string; password: st
   );
 }
 
-export function UserManager({ users, plants, currentUserId }: { users: ManagedUser[]; plants: PlantOption[]; currentUserId: string }) {
+export function UserManager({
+  users,
+  plants,
+  currentUserId,
+  readOnly = false,
+}: {
+  users: ManagedUser[];
+  plants: PlantOption[];
+  currentUserId: string;
+  /** step 43: ผู้บริหารดูรายชื่อได้ แต่แก้ไม่ได้ */
+  readOnly?: boolean;
+}) {
   const router = useRouter();
   const [dialog, setDialog] = useState<Dialog>(null);
   const close = () => setDialog(null);
@@ -261,9 +273,12 @@ export function UserManager({ users, plants, currentUserId }: { users: ManagedUs
 
   return (
     <div className="space-y-5">
+      {!readOnly && (
       <Button type="button" onClick={() => setDialog({ kind: "create" })}>
         <UserPlus className="size-4" aria-hidden /> เพิ่มผู้ใช้
       </Button>
+      )}
+      <RoleGuide />
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <ul className="divide-y divide-slate-100">
@@ -286,9 +301,9 @@ export function UserManager({ users, plants, currentUserId }: { users: ManagedUs
                 </div>
                 <div className="flex flex-col items-start gap-1 sm:items-end">
                   <RoleBadge role={u.role} />
-                  <span className="text-xs text-slate-500">{u.role === "staff" ? plantName(u.assignedPlantId) : "ทุก Plant"}</span>
+                  <span className="text-xs text-slate-500">{HAS_PLANT(u.role) ? plantName(u.assignedPlantId) : "ทุก Plant"}</span>
                 </div>
-                <div className="flex gap-1">
+                {!readOnly && <div className="flex gap-1">
                   <button type="button" onClick={() => setDialog({ kind: "edit", user: u })} className="grid size-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800" aria-label={`แก้ไข ${u.email}`}>
                     <Pencil className="size-4" />
                   </button>
@@ -300,7 +315,7 @@ export function UserManager({ users, plants, currentUserId }: { users: ManagedUs
                       <Trash2 className="size-4" />
                     </button>
                   )}
-                </div>
+                </div>}
               </li>
             );
           })}
@@ -364,5 +379,22 @@ export function UserManager({ users, plants, currentUserId }: { users: ManagedUs
         onDone={() => router.refresh()}
       />
     </div>
+  );
+}
+
+/** Step 43: สรุปสิทธิ์แต่ละบทบาท */
+function RoleGuide() {
+  return (
+    <details className="rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm shadow-sm">
+      <summary className="cursor-pointer font-medium text-slate-800">สิทธิ์ของแต่ละบทบาท</summary>
+      <ul className="mt-3 space-y-2">
+        {ROLE_ORDER.map((r) => (
+          <li key={r} className="flex flex-wrap items-start gap-2">
+            <RoleBadge role={r} />
+            <span className="text-slate-600">{ROLE_HINTS[r]}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

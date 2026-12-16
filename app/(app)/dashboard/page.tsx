@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { ChevronDown, Sprout } from "lucide-react";
-import { canSeeProfit, requireSession } from "@/lib/auth";
+import { canSeeProfit, requireSeeAll } from "@/lib/auth";
 import { loadDashboard } from "@/lib/dashboard";
 import { loadTrends } from "@/lib/dashboard-trends";
 import { buildFollowUps } from "@/lib/follow-ups";
@@ -32,7 +32,7 @@ export default async function DashboardPage({
 }) {
   const [{ plant: plantParam }, session, plants] = await Promise.all([
     searchParams,
-    requireSession(),
+    requireSeeAll(),
     getPlants(),
   ]);
 
@@ -69,7 +69,7 @@ export default async function DashboardPage({
     month: compare,
     months: trends.months,
     pendingPo: trends.pendingPo,
-    canPlan: session.profile.role !== "staff",
+    canPlan: session.profile.role === "owner",
     q,
   });
   if (lateAssigned.length)

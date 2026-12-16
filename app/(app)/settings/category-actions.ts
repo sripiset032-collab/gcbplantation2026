@@ -4,12 +4,13 @@ import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/server";
+import { isPM } from "@/lib/roles";
 
 const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 12 (step12-expense-categories.sql) ใน Supabase";
 
 async function editor() {
   const { profile } = await requireSession();
-  if (profile.role === "staff") return null;
+  if (!isPM(profile.role)) return null;
   return createClient();
 }
 

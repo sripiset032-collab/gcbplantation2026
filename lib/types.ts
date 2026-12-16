@@ -1,4 +1,4 @@
-export type Role = "owner" | "staff" | "admin";
+export type Role = "owner" | "executive" | "staff" | "admin" | "accounting";
 
 export interface Profile {
   id: string;

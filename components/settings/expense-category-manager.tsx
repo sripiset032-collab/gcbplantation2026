@@ -201,7 +201,7 @@ export function ExpenseCategoryManager({
             แก้ชื่อแล้วรายการเดิมเปลี่ยนตามให้ · หมวดที่มีรายการแล้วลบไม่ได้ ให้กดรูปตา (ซ่อน) แทน รายการเก่ายังอยู่ครบ
           </p>
         )}
-        {!canEdit && managed && <p className="text-xs text-slate-500">เฉพาะผู้บริหารและฝ่ายบัญชีที่แก้หมวดได้</p>}
+        {!canEdit && managed && <p className="text-xs text-slate-500">เฉพาะ Project managerที่แก้หมวดได้</p>}
       </div>
 
       <ConfirmDialog

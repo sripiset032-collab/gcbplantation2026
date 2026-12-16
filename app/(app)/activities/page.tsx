@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { requireSession } from "@/lib/auth";
+import { requireWorkPages } from "@/lib/auth";
 import { loadActivities } from "@/lib/activities";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { ActivitiesView } from "@/components/activities/activities-view";
@@ -11,7 +11,7 @@ export default async function ActivitiesPage({
 }: {
   searchParams: Promise<{ plant?: string | string[] }>;
 }) {
-  const [{ plant: plantParam }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  const [{ plant: plantParam }, session, plants] = await Promise.all([searchParams, requireWorkPages(), getPlants()]);
   const selectedPlant = resolvePlant(plants, plantParam);
   const data = await loadActivities({ plants, selectedPlant, profile: session.profile });
 

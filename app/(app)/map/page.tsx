@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { requireSession } from "@/lib/auth";
+import { requireWorkPages } from "@/lib/auth";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants, resolvePlant } from "@/lib/plants";
 import { createClient } from "@/lib/supabase/server";
@@ -8,6 +8,7 @@ import type { MapPlot } from "@/components/map/types";
 import type { PolygonGeometry } from "@/lib/geo";
 import { ndviConfigured } from "@/lib/ndvi-server";
 import { cleanCircles } from "@/lib/work-areas";
+import { canDrawPlots, writablePlantIdsOf } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "แผนที่แปลง" };
 
@@ -29,7 +30,7 @@ export default async function MapPage({
 }: {
   searchParams: Promise<{ plant?: string | string[]; focus?: string | string[]; layer?: string | string[] }>;
 }) {
-  const [{ plant: plantParam, focus, layer }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
+  const [{ plant: plantParam, focus, layer }, session, plants] = await Promise.all([searchParams, requireWorkPages(), getPlants()]);
   const selectedPlant = resolvePlant(plants, plantParam);
   const supabase = await createClient();
 
@@ -115,15 +116,14 @@ export default async function MapPage({
     };
   }
   const drawnPlantIds = new Set(plots.filter((p) => p.boundary).map((p) => p.plantId));
-  const { assigned_plant_id } = session.profile;
-  const writablePlantIds =
-    role === "staff" && assigned_plant_id ? [assigned_plant_id] : plants.map((p) => p.id);
+  const writablePlantIds = writablePlantIdsOf(session.profile, plants);
 
   return (
     <MapLoader
       plots={plots}
       scopeName={selectedPlant ? selectedPlant.source || selectedPlant.name : "ทุก Source"}
-      canEdit={role === "owner" || role === "admin"}
+      canEdit={canDrawPlots(role)}
+      canEditArea={role === "owner"}
       ready={ready}
       today={todayInBangkok()}
       growthReady={growthReady}

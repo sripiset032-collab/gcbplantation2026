@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
 import { DocumentSettingsForm } from "@/components/settings/document-settings-form";
 import { ExpenseCategoryManager } from "@/components/settings/expense-category-manager";
 import { FuelMachineManager } from "@/components/settings/fuel-machine-manager";
@@ -13,7 +12,7 @@ import { lineConfig } from "@/lib/line";
 import { loadExpenseCategories } from "@/lib/expense-categories";
 import { SettingsView } from "@/components/settings/settings-view";
 import { loadDocumentSettings } from "@/lib/document-settings";
-import { requireSession } from "@/lib/auth";
+import { requireSeeAll } from "@/lib/auth";
 import { appBaseUrl, emailConfig } from "@/lib/email";
 import { serviceKeyStatus } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -21,8 +20,7 @@ import { createClient } from "@/lib/supabase/server";
 export const metadata: Metadata = { title: "ตั้งค่า & ทดสอบอีเมล" };
 
 export default async function SettingsPage() {
-  const { profile } = await requireSession();
-  if (profile.role === "staff") redirect("/dashboard");
+  const { profile } = await requireSeeAll();
 
   const supabase = await createClient();
   const { data } = await supabase
@@ -79,7 +77,7 @@ export default async function SettingsPage() {
     />
     <LineSettings
       canLink={profile.role === "owner"}
-      canTest={profile.role === "owner" || profile.role === "admin"}
+      canTest={profile.role === "owner"}
       hasToken={lineCfg.hasToken}
       hasSecret={lineCfg.hasSecret}
       ready={lineLink.ready}
@@ -94,16 +92,16 @@ export default async function SettingsPage() {
     <ExpenseCategoryManager
       categories={categoryList.categories.map((c) => ({ ...c, used: used.get(c.name) ?? 0 }))}
       managed={categoryList.managed}
-      canEdit={profile.role === "owner" || profile.role === "admin"}
+      canEdit={profile.role === "owner"}
     />
     <FuelMachineManager
       machines={machineList.machines}
       managed={machineList.managed}
-      canEdit={profile.role === "owner" || profile.role === "admin"}
+      canEdit={profile.role === "owner"}
     />
-    <FuelPurposeManager purposes={purposeList} canEdit={profile.role === "owner" || profile.role === "admin"} />
+    <FuelPurposeManager purposes={purposeList} canEdit={profile.role === "owner"} />
     <DocumentSettingsForm initial={docSettings} canEdit={profile.role === "owner"} />
-    <DnSignerManager signers={signerList.signers} managed={signerList.managed} canEdit={profile.role === "owner" || profile.role === "admin"} />
+    <DnSignerManager signers={signerList.signers} managed={signerList.managed} canEdit={profile.role === "owner"} />
     </div>
   );
 }

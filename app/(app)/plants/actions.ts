@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
+import { isPM, PM_ONLY_ERROR } from "@/lib/roles";
 
 export interface PlantInput {
   id?: string;
@@ -46,7 +47,7 @@ function validNumber(v: number) {
 
 export async function savePlant(input: PlantInput): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่เพิ่มหรือแก้ไข Plant ได้" };
+  if (!isPM(profile.role)) return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่เพิ่มหรือแก้ไข Plant ได้" };
 
   const code = input.code.trim().toUpperCase();
   const name = input.name.trim();
@@ -95,7 +96,7 @@ export async function savePlant(input: PlantInput): Promise<ActionResult> {
 
 export async function deletePlant(id: string): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ลบ Plant ได้" };
+  if (!isPM(profile.role)) return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่ลบ Plant ได้" };
 
   const supabase = await createClient();
   const { data, error } = await supabase.from("plants").delete().eq("id", id).select("id");
@@ -108,7 +109,7 @@ export async function deletePlant(id: string): Promise<ActionResult> {
 
 export async function saveSubPlot(input: SubPlotInput): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือฝ่ายบัญชีเท่านั้นที่จัดการแปลงย่อยได้" };
+  if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
 
   const name = input.name.trim();
   if (!input.plant_id || !name) return { ok: false, error: "กรุณาเลือก Plant และกรอกชื่อแปลงย่อย" };
@@ -146,7 +147,7 @@ export async function saveSubPlot(input: SubPlotInput): Promise<ActionResult> {
 
 export async function deleteSubPlot(id: string): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ลบแปลงย่อยได้" };
+  if (!isPM(profile.role)) return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่ลบแปลงย่อยได้" };
 
   const supabase = await createClient();
   const { data, error } = await supabase.from("sub_plots").delete().eq("id", id).select("id");

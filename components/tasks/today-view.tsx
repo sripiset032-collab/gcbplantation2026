@@ -131,7 +131,7 @@ export function TodayView({
         <Link href="/tasks?view=calendar" className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-4 py-1.5 text-sm font-medium text-slate-700">
           <CalendarDays className="size-4" aria-hidden /> ปฏิทิน
         </Link>
-        {(mineCount > 0 || role !== "staff") && (
+        {(mineCount > 0 || role === "owner" || role === "executive") && (
           <button
             type="button"
             onClick={() => setAll((v) => !v)}

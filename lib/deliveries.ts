@@ -4,6 +4,7 @@ import { loadDocumentSettings } from "@/lib/document-settings";
 import { todayInBangkok } from "@/lib/format";
 import { loadCutCosts, type CutCostMap } from "@/lib/cut-cost";
 import type { Plant, Profile } from "@/lib/types";
+import { canRecordMoney, writablePlantIdsOf } from "@/lib/roles";
 
 export interface DeliveryItem {
   id: string;
@@ -206,10 +207,9 @@ export async function loadDeliveries(options: {
     if (!customers.has(key)) customers.set(key, { name: d.customerName, product: d.product, lastPrice: d.pricePerTon });
   }
 
-  const writablePlants =
-    profile.role === "staff" && profile.assigned_plant_id
-      ? plants.filter((p) => p.id === profile.assigned_plant_id)
-      : plants;
+  // Step 43: ตรงกับสิทธิ์ในฐานข้อมูล (ผู้บริหาร/ฝ่ายบัญชี = บันทึกไม่ได้)
+  const writableIds = new Set(canRecordMoney(profile.role) ? writablePlantIdsOf(profile, plants) : []);
+  const writablePlants = plants.filter((p) => writableIds.has(p.id));
   const multiPlant = !selectedPlant && plants.length > 1;
 
   return {

@@ -9,6 +9,7 @@ import { thaiDbError, type ActionResult } from "@/lib/errors";
 import { appBaseUrl, emailButton, emailLayout, escapeHtml, sendEmail } from "@/lib/email";
 import { mondayOf, REPLY_LABEL, weekLabel, type ReplyStatus } from "@/lib/week-plan";
 import { emailWeekPlan } from "@/lib/week-plan-send";
+import { isPM, PM_ONLY_ERROR } from "@/lib/roles";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 36 (step36-planted-week-plan.sql) ใน Supabase";
@@ -21,7 +22,7 @@ export async function sendWeekPlan(input: {
   plant_id: string | null;
 }): Promise<ActionResult & { sent?: number; failed?: string[]; unassigned?: number }> {
   const { profile, userId } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: "เฉพาะผู้บริหารหรือผู้ดูแลระบบเท่านั้นที่ส่งแผนสัปดาห์ได้" };
+  if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
   if (!DATE_RE.test(input.week_start)) return { ok: false, error: "สัปดาห์ไม่ถูกต้อง" };
   const week = mondayOf(input.week_start);
   const supabase = await createClient();

@@ -5,6 +5,9 @@ import { requireSession } from "@/lib/auth";
 import { parseBranches, type Customer, type CustomerBranch } from "@/lib/customers";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/server";
+import { canRecordMoney, isPM } from "@/lib/roles";
+
+const NO_PERMISSION_CUSTOMER = "บทบาทนี้เพิ่มหรือแก้ไขลูกค้าไม่ได้";
 
 export interface CustomerInput {
   id?: string;
@@ -41,7 +44,8 @@ export async function saveCustomer(input: CustomerInput): Promise<SaveCustomerRe
   if (terms !== null && (!Number.isInteger(terms) || terms < 0 || terms > 365)) return { ok: false, error: "เครดิต (วัน) ต้องเป็นตัวเลข 0–365" };
 
   // Staff may add a new customer while recording a delivery, but only admin/owner edit existing ones.
-  if (input.id && profile.role === "staff") return { ok: false, error: "เฉพาะฝ่ายบัญชีหรือผู้บริหารเท่านั้นที่แก้ไขข้อมูลลูกค้าได้" };
+  if (!canRecordMoney(profile.role)) return { ok: false, error: NO_PERMISSION_CUSTOMER };
+  if (input.id && !isPM(profile.role)) return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่แก้ไขข้อมูลลูกค้าได้" };
 
   const branches = (input.branches ?? [])
     .map((b, i) => ({ no: i + 1, name: b.name.trim().replace(/\s+/g, " ") || `สาขา ${i + 1}`, address: b.address.trim() }))
@@ -95,7 +99,7 @@ export async function saveCustomer(input: CustomerInput): Promise<SaveCustomerRe
 
 export async function deleteCustomer(id: string): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ลบลูกค้าได้" };
+  if (profile.role !== "owner") return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่ลบลูกค้าได้" };
   const supabase = await createClient();
   const { data, error } = await supabase.from("customers").delete().eq("id", id).select("id");
   if (error) return { ok: false, error: customerError(error, "") };

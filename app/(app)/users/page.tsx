@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { KeyRound } from "lucide-react";
-import { requireSession } from "@/lib/auth";
+import { requireSeeAll } from "@/lib/auth";
 import { getPlants } from "@/lib/plants";
 import { createAdminClient, serviceKeyStatus } from "@/lib/supabase/admin";
 import { UserManager, type ManagedUser } from "@/components/users/user-manager";
 import type { Role } from "@/lib/types";
+import { ROLES as ROLE_SORT } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "จัดการผู้ใช้" };
 
@@ -30,8 +31,8 @@ function SetupNotice({ title, detail }: { title: string; detail: string }) {
 }
 
 export default async function UsersPage() {
-  const { profile, userId } = await requireSession();
-  if (profile.role !== "owner") redirect("/dashboard");
+  const { profile, userId } = await requireSeeAll();
+  if (profile.role !== "owner" && profile.role !== "executive") redirect("/dashboard");
 
   const header = (
     <div>
@@ -95,12 +96,12 @@ export default async function UsersPage() {
         createdAt: u.created_at,
       };
     })
-    .sort((a, b) => a.role.localeCompare(b.role) || a.fullName.localeCompare(b.fullName, "th"));
+    .sort((a, b) => ROLE_SORT.indexOf(a.role) - ROLE_SORT.indexOf(b.role) || a.fullName.localeCompare(b.fullName, "th"));
 
   return (
     <div className="space-y-6">
       {header}
-      <UserManager users={users} plants={plants.map((p) => ({ id: p.id, name: p.name }))} currentUserId={userId} />
+      <UserManager users={users} plants={plants.map((p) => ({ id: p.id, name: p.name }))} currentUserId={userId} readOnly={profile.role !== "owner"} />
     </div>
   );
 }

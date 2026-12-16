@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { requireSession } from "@/lib/auth";
+import { requireWorkPages } from "@/lib/auth";
 import { addDays, loadCropTasks } from "@/lib/crop-tasks";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants } from "@/lib/plants";
@@ -14,8 +14,8 @@ export const metadata: Metadata = { title: "แผนรายวัน" };
 
 /** Step 41: plan one day — calendar tasks of that day + tasks added by hand, one assignee each, one button emails the team. */
 export default async function DayPlanPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
-  const [{ date: dateParam }, session, plants] = await Promise.all([searchParams, requireSession(), getPlants()]);
-  if (session.profile.role === "staff") redirect("/tasks/today");
+  const [{ date: dateParam }, session, plants] = await Promise.all([searchParams, requireWorkPages(), getPlants()]);
+  if (session.profile.role !== "owner" && session.profile.role !== "executive") redirect("/tasks/today");
   const today = todayInBangkok();
   const date = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : addDays(today, 1);
   const supabase = await createClient();

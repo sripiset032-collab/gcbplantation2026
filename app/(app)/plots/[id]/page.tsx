@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { canSeeProfit, requireSession } from "@/lib/auth";
+import { canSeeProfit, requireSeeAll } from "@/lib/auth";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants } from "@/lib/plants";
 import { loadPlotDetail } from "@/lib/plot-detail";
@@ -19,7 +19,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 }
 
 export default async function PlotPage({ params }: { params: Promise<{ id: string }> }) {
-  const [{ id }, session, plants] = await Promise.all([params, requireSession(), getPlants()]);
+  const [{ id }, session, plants] = await Promise.all([params, requireSeeAll(), getPlants()]);
   if (!UUID.test(id)) notFound();
   const supabase = await createClient();
 

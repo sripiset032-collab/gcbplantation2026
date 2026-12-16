@@ -6,6 +6,7 @@ import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { validPurposeName } from "@/lib/fuel";
 import { loadStock } from "@/lib/fuel-draws";
 import { createClient } from "@/lib/supabase/server";
+import { canRecordMoney, isPM } from "@/lib/roles";
 
 export interface FuelDrawInput {
   date: string;
@@ -29,6 +30,7 @@ export async function saveFuelDraw(input: FuelDrawInput): Promise<ActionResult> 
   const { userId, profile } = await requireSession();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) return { ok: false, error: "กรุณาเลือกวันที่" };
   if (!input.plantId) return { ok: false, error: "กรุณาเลือก Plant" };
+  if (!canRecordMoney(profile.role)) return { ok: false, error: NO_PERMISSION };
   if (profile.role === "staff" && profile.assigned_plant_id && profile.assigned_plant_id !== input.plantId) return { ok: false, error: NO_PERMISSION };
   const machine = input.machine.trim();
   if (!machine) return { ok: false, error: "กรุณาเลือกรถ/เครื่องจักร" };
@@ -87,7 +89,7 @@ export async function deleteFuelDraw(id: string): Promise<ActionResult> {
  */
 export async function setFuelUsePurpose(input: { source: "bill" | "draw"; id: string; machine: string; purpose: string }): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: NO_PERMISSION };
+  if (!isPM(profile.role)) return { ok: false, error: NO_PERMISSION };
   if (!validPurposeName(input.purpose)) return { ok: false, error: "กรุณาเลือกงาน" };
   const supabase = await createClient();
 

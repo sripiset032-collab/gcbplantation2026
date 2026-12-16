@@ -10,6 +10,7 @@ import { windowLabel } from "@/components/tasks/task-ui";
 import { cycleWord, type ScheduledTask, workArea } from "@/lib/crop-tasks";
 import { formatThaiShortDate } from "@/lib/format";
 import type { Role } from "@/lib/types";
+import { ROLE_LABELS } from "@/lib/constants";
 
 export interface AssignablePerson {
   id: string;
@@ -19,7 +20,7 @@ export interface AssignablePerson {
   email: string;
 }
 
-const ROLE_LABEL: Record<Role, string> = { owner: "ผู้บริหาร", admin: "ผู้ดูแลระบบ", staff: "พนักงาน" };
+const ROLE_LABEL: Record<Role, string> = ROLE_LABELS;
 
 /** Assign one task (same template) on one or many sub-plots to a user, and email them. */
 export function TaskAssignForm({

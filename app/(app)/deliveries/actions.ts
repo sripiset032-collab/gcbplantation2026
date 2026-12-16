@@ -5,6 +5,9 @@ import { requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PO_STATUSES, PRODUCTS } from "@/lib/constants";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
+import { appBaseUrl, emailButton, emailConfig, emailLayout, escapeHtml, sendEmail } from "@/lib/email";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { canRecordMoney, isPM } from "@/lib/roles";
 
 export interface DeliveryInput {
   id?: string;
@@ -131,7 +134,7 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
   }
 
   if (input.id) {
-    if (profile.role === "staff") return { ok: false, error: "หัวหน้าแปลงแก้ไขรายการส่งมอบไม่ได้ กรุณาแจ้งฝ่ายบัญชี" };
+    if (!isPM(profile.role)) return { ok: false, error: "แก้ไขรายการขายที่บันทึกแล้วได้เฉพาะ Project manager" };
     let { data, error } = await supabase.from("deliveries").update(row).eq("id", input.id).select("id, dn_number");
     if (error && STEP24_COLS.test(error.message ?? "") && !branch && !address && cutRai === null) {
       // SQL ขั้นที่ 24 ยังไม่ได้รัน และไม่ได้ใช้ช่องใหม่: บันทึกแบบเดิม
@@ -197,7 +200,7 @@ async function savePlots(
 
 export async function updatePo(input: PoUpdateInput): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: "เฉพาะฝ่ายบัญชีหรือผู้บริหารเท่านั้นที่อัปเดต PO ได้" };
+  if (!canRecordMoney(profile.role)) return { ok: false, error: "บทบาทนี้อัปเดต PO ไม่ได้" };
   if (!(PO_STATUSES as readonly string[]).includes(input.po_status)) return { ok: false, error: "สถานะ PO ไม่ถูกต้อง" };
 
   const supabase = await createClient();
@@ -219,7 +222,7 @@ export async function updatePo(input: PoUpdateInput): Promise<ActionResult> {
 
 export async function deleteDelivery(id: string): Promise<ActionResult> {
   const { profile } = await requireSession();
-  if (profile.role !== "owner") return { ok: false, error: "เฉพาะผู้บริหารเท่านั้นที่ลบรายการส่งมอบได้" };
+  if (profile.role !== "owner") return { ok: false, error: "ลบรายการขายได้เฉพาะ Project manager (Plantation staff ให้กด “ขอลบ”)" };
 
   const supabase = await createClient();
   const { data, error } = await supabase.from("deliveries").delete().eq("id", id).select("id");
@@ -233,7 +236,7 @@ export async function deleteDelivery(id: string): Promise<ActionResult> {
 /** Step 24: เลือกผู้ลงนามอิเล็กทรอนิกส์ (ผู้ส่งสินค้า) ในใบส่งสินค้า · null = ไม่ลงนาม */
 export async function setDnSigner(deliveryId: string, signerId: string | null): Promise<ActionResult> {
   const { userId, profile } = await requireSession();
-  if (profile.role === "staff") return { ok: false, error: "เฉพาะฝ่ายบัญชีหรือผู้บริหารเท่านั้นที่ลงนามใบส่งสินค้าได้" };
+  if (!canRecordMoney(profile.role)) return { ok: false, error: "บทบาทนี้ลงนามใบส่งสินค้าไม่ได้" };
   const supabase = await createClient();
   if (signerId) {
     const { data: signer } = await supabase.from("dn_signers").select("id, active").eq("id", signerId).maybeSingle<{ id: string; active: boolean }>();
@@ -248,5 +251,134 @@ export async function setDnSigner(deliveryId: string, signerId: string | null): 
   if (error) return { ok: false, error: thaiDbError(error) };
   if (!data?.length) return { ok: false, error: NO_PERMISSION };
   revalidatePath(`/dn/${deliveryId}`);
+  return { ok: true };
+}
+
+// -----------------------------------------------------------------------------
+// Step 43: คำขอลบรายการขาย — Plantation staff ขอ → Project manager อนุมัติ/ไม่อนุมัติ
+// -----------------------------------------------------------------------------
+const NEEDS_SQL_43 = "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 43 (step43-roles.sql) ใน Supabase ก่อน";
+const UUID_RE = /^[0-9a-f-]{36}$/i;
+
+function requestDbError(error: { code?: string; message: string }): string {
+  if (error.code === "42P01" || /delivery_delete_requests/.test(error.message ?? "")) return NEEDS_SQL_43;
+  if (error.code === "23505") return "รายการนี้มีคำขอลบที่รออนุมัติอยู่แล้ว";
+  return thaiDbError(error);
+}
+
+/** ส่งอีเมลแจ้ง Project manager ทุกคน (ไม่สำเร็จก็ไม่เป็นไร คำขอยังอยู่ในหน้าส่งมอบ) */
+async function emailPMs(subject: string, bodyHtml: string, excludeId: string) {
+  try {
+    if (!emailConfig().hasKey) return;
+    const admin = createAdminClient();
+    const { data: pms } = await admin.from("profiles").select("id").eq("role", "owner");
+    const to: string[] = [];
+    for (const p of (pms ?? []) as { id: string }[]) {
+      if (p.id === excludeId) continue;
+      const { data } = await admin.auth.admin.getUserById(p.id);
+      if (data.user?.email) to.push(data.user.email);
+    }
+    if (!to.length) return;
+    const base = await appBaseUrl();
+    await sendEmail({
+      to,
+      subject,
+      html: emailLayout(subject, `${bodyHtml}<p style="margin-top:18px">${emailButton(`${base}/deliveries`, "เปิดหน้าส่งมอบเพื่ออนุมัติ")}</p>`),
+    });
+  } catch {
+    // ไม่ต้องทำอะไร
+  }
+}
+
+export async function requestDeleteDelivery(deliveryId: string, reason: string): Promise<ActionResult> {
+  const { userId, profile } = await requireSession();
+  if (!canRecordMoney(profile.role)) return { ok: false, error: "บทบาทนี้ส่งคำขอลบไม่ได้" };
+  if (!UUID_RE.test(deliveryId)) return { ok: false, error: "ไม่พบรายการ" };
+  const why = reason.trim().replace(/\s+/g, " ");
+  if (why.length < 3) return { ok: false, error: "กรุณาระบุเหตุผลที่ต้องการลบ (อย่างน้อย 3 ตัวอักษร)" };
+  if (why.length > 500) return { ok: false, error: "เหตุผลยาวเกิน 500 ตัวอักษร" };
+
+  const supabase = await createClient();
+  const { data: d } = await supabase
+    .from("deliveries")
+    .select("id, dn_number, delivery_date, customer_name, net_weight_tons, price_per_ton, plant_id")
+    .eq("id", deliveryId)
+    .maybeSingle<{ id: string; dn_number: string; delivery_date: string; customer_name: string; net_weight_tons: number; price_per_ton: number; plant_id: string }>();
+  if (!d) return { ok: false, error: "ไม่พบรายการขายนี้" };
+  const { data: plant } = await supabase.from("plants").select("name").eq("id", d.plant_id).maybeSingle<{ name: string }>();
+  const tons = Number(d.net_weight_tons);
+  const amount = Math.round(tons * Number(d.price_per_ton) * 100) / 100;
+  const snapshot = { date: String(d.delivery_date).slice(0, 10), customer: d.customer_name, tons, amount, plant: plant?.name ?? "" };
+
+  const { error } = await supabase.from("delivery_delete_requests").insert({
+    delivery_id: d.id,
+    dn_number: d.dn_number,
+    snapshot,
+    reason: why,
+    requested_by: userId,
+  });
+  if (error) return { ok: false, error: requestDbError(error) };
+
+  await emailPMs(
+    `ขออนุมัติลบรายการขาย ${d.dn_number}`,
+    `<p style="margin:0 0 10px">${escapeHtml(profile.full_name || "ผู้ใช้")} ขอลบรายการขาย <b>${escapeHtml(d.dn_number)}</b></p>
+     <p style="margin:0 0 6px;color:#475569">${escapeHtml(snapshot.date)} · ${escapeHtml(d.customer_name)} · ${tons.toLocaleString("th-TH")} ตัน · ${amount.toLocaleString("th-TH")} บาท</p>
+     <p style="margin:0;color:#0f172a">เหตุผล: ${escapeHtml(why)}</p>`,
+    userId,
+  );
+  revalidatePath("/deliveries");
+  return { ok: true };
+}
+
+/** PM: อนุมัติ (= ลบรายการขายจริง) หรือไม่อนุมัติ */
+export async function decideDeleteRequest(requestId: string, approve: boolean, note: string): Promise<ActionResult> {
+  const { userId, profile } = await requireSession();
+  if (profile.role !== "owner") return { ok: false, error: "อนุมัติคำขอลบได้เฉพาะ Project manager" };
+  if (!UUID_RE.test(requestId)) return { ok: false, error: "ไม่พบคำขอ" };
+
+  const supabase = await createClient();
+  const { data: req, error: readError } = await supabase
+    .from("delivery_delete_requests")
+    .select("id, delivery_id, status")
+    .eq("id", requestId)
+    .maybeSingle<{ id: string; delivery_id: string | null; status: string }>();
+  if (readError) return { ok: false, error: requestDbError(readError) };
+  if (!req || req.status !== "pending") return { ok: false, error: "คำขอนี้ถูกตัดสินไปแล้ว" };
+
+  const decision = {
+    status: approve ? "approved" : "rejected",
+    decided_by: userId,
+    decided_at: new Date().toISOString(),
+    decision_note: note.trim().slice(0, 500) || null,
+  };
+  const { error } = await supabase.from("delivery_delete_requests").update(decision).eq("id", requestId).eq("status", "pending");
+  if (error) return { ok: false, error: requestDbError(error) };
+
+  if (approve && req.delivery_id) {
+    const { data, error: delError } = await supabase.from("deliveries").delete().eq("id", req.delivery_id).select("id");
+    if (delError || !data?.length) {
+      // ลบไม่สำเร็จ: คืนคำขอเป็นรออนุมัติ
+      await supabase.from("delivery_delete_requests").update({ status: "pending", decided_by: null, decided_at: null }).eq("id", requestId);
+      return { ok: false, error: delError ? thaiDbError(delError) : NO_PERMISSION };
+    }
+  }
+  refresh();
+  return { ok: true };
+}
+
+/** ผู้ขอยกเลิกคำขอของตัวเอง (ยังไม่ถูกตัดสิน) */
+export async function cancelDeleteRequest(requestId: string): Promise<ActionResult> {
+  await requireSession();
+  if (!UUID_RE.test(requestId)) return { ok: false, error: "ไม่พบคำขอ" };
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("delivery_delete_requests")
+    .update({ status: "cancelled" })
+    .eq("id", requestId)
+    .eq("status", "pending")
+    .select("id");
+  if (error) return { ok: false, error: requestDbError(error) };
+  if (!data?.length) return { ok: false, error: NO_PERMISSION };
+  revalidatePath("/deliveries");
   return { ok: true };
 }

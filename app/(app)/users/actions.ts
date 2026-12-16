@@ -6,8 +6,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { thaiDbError, type ActionResult } from "@/lib/errors";
 import type { Role } from "@/lib/types";
+import { ROLES } from "@/lib/roles";
 
-const ROLES: Role[] = ["owner", "admin", "staff"];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
 
@@ -28,7 +28,7 @@ export interface UserProfileInput {
 
 async function requireOwner() {
   const session = await requireSession();
-  if (session.profile.role !== "owner") throw new Error("เฉพาะผู้บริหารเท่านั้นที่จัดการผู้ใช้ได้");
+  if (session.profile.role !== "owner") throw new Error("เฉพาะ Project manager เท่านั้นที่จัดการผู้ใช้และกำหนดบทบาทได้");
   return session;
 }
 
@@ -42,7 +42,7 @@ function authError(message: string): string {
 }
 
 function cleanPlant(role: Role, plantId: string | null) {
-  return role === "staff" && plantId ? plantId : null;
+  return (role === "staff" || role === "admin") && plantId ? plantId : null;
 }
 
 export async function createUser(input: NewUserInput): Promise<ActionResult> {
@@ -96,7 +96,7 @@ export async function updateUserProfile(input: UserProfileInput): Promise<Action
   }
   if (!ROLES.includes(input.role)) return { ok: false, error: "กรุณาเลือกบทบาท" };
   if (input.id === session.userId && input.role !== "owner") {
-    return { ok: false, error: "เปลี่ยนบทบาทของตัวเองไม่ได้ เพื่อป้องกันไม่ให้ระบบไม่มีผู้บริหาร" };
+    return { ok: false, error: "เปลี่ยนบทบาทของตัวเองไม่ได้ เพื่อป้องกันไม่ให้ระบบไม่มี Project manager" };
   }
 
   const supabase = await createClient();

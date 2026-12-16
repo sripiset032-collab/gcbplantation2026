@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { canSeeProfit, requireSession } from "@/lib/auth";
+import { canSeeProfit, requireSeeAll } from "@/lib/auth";
 import { todayInBangkok } from "@/lib/format";
 import { getPlants } from "@/lib/plants";
 import { loadPlotDetail } from "@/lib/plot-detail";
@@ -17,7 +17,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
 
 /** Main plot page, e.g. "A1" = every sub-plot A1-1, A1-2, … of that plant together. */
 export default async function PlotGroupPage({ params }: { params: Params }) {
-  const [{ plantId, group: rawGroup }, session, plants] = await Promise.all([params, requireSession(), getPlants()]);
+  const [{ plantId, group: rawGroup }, session, plants] = await Promise.all([params, requireSeeAll(), getPlants()]);
   const group = decodeURIComponent(rawGroup).toUpperCase();
   const plant = plants.find((p) => p.id === plantId);
   if (!plant) notFound();

@@ -1,14 +1,12 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
-import { requireSession } from "@/lib/auth";
+import { requireSeeAll } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PlantManager, type ManagedPlant } from "@/components/plants/plant-manager";
 
 export const metadata: Metadata = { title: "จัดการ Plant & แปลงย่อย" };
 
 export default async function PlantsPage() {
-  const { profile } = await requireSession();
-  if (profile.role === "staff") redirect("/dashboard");
+  const { profile } = await requireSeeAll();
 
   const supabase = await createClient();
   const { data, error } = await supabase
