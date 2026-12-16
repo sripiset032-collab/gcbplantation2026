@@ -30,6 +30,8 @@ interface Tab {
   roles: Role[];
   /** Tabs delivered in later build steps are shown but not yet navigable */
   available: boolean;
+  /** step 42: หัวข้อหลักที่แสดงในแถบบนของมือถือ (ที่เหลืออยู่ในเมนูซ้าย ☰) */
+  main?: boolean;
 }
 
 const TABS: Tab[] = [
@@ -40,6 +42,7 @@ const TABS: Tab[] = [
     icon: LayoutDashboard,
     roles: ["owner", "admin", "staff"],
     available: true,
+    main: true,
   },
   {
     href: "/activities",
@@ -48,6 +51,7 @@ const TABS: Tab[] = [
     icon: ClipboardList,
     roles: ["owner", "admin", "staff"],
     available: true,
+    main: true,
   },
   {
     href: "/tasks/today",
@@ -72,6 +76,7 @@ const TABS: Tab[] = [
     icon: CalendarCheck,
     roles: ["owner", "admin", "staff"],
     available: true,
+    main: true,
   },
   {
     href: "/map",
@@ -88,6 +93,7 @@ const TABS: Tab[] = [
     icon: Receipt,
     roles: ["owner", "admin", "staff"],
     available: true,
+    main: true,
   },
   {
     href: "/fuel",
@@ -104,6 +110,7 @@ const TABS: Tab[] = [
     icon: Truck,
     roles: ["owner", "admin", "staff"],
     available: true,
+    main: true,
   },
   {
     href: "/targets",
@@ -160,32 +167,35 @@ function isActive(pathname: string, href: string) {
   return href === "/activities" && pathname.startsWith("/plots");
 }
 
-/** แถบเมนูแนวนอน: ใช้บนมือถือและแท็บเล็ต (จอเล็กกว่า lg) */
+/**
+ * แถบหัวข้อหลักบนมือถือ/แท็บเล็ต (จอเล็กกว่า lg) — step 42
+ * แสดงเฉพาะหัวข้อหลักแบบเต็มความกว้าง ไม่ต้องเลื่อน ส่วนเมนูทั้งหมดอยู่ในเมนูซ้าย (ปุ่ม ☰)
+ */
 export function TabNav({ role }: { role: Role }) {
   const pathname = usePathname();
   const query = useNavQuery();
+  const tabs = TABS.filter((tab) => tab.main && tab.roles.includes(role) && tab.available);
 
   return (
-    <nav aria-label="เมนูหลัก" className="mx-auto w-full max-w-7xl px-2 sm:px-4 lg:hidden">
-      <ul className="-mb-px flex gap-1 overflow-x-auto [scrollbar-width:none]">
-        {TABS.filter((tab) => tab.roles.includes(role) && tab.available).map((tab) => {
+    <nav aria-label="หัวข้อหลัก" className="mx-auto w-full max-w-7xl px-1 sm:px-4 lg:hidden">
+      <ul className="-mb-px grid" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+        {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = isActive(pathname, tab.href);
           return (
-            <li key={tab.href} className="shrink-0">
+            <li key={tab.href} className="min-w-0">
               <Link
                 href={`${tab.href}${query}`}
                 aria-current={active ? "page" : undefined}
                 className={clsx(
-                  "flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium whitespace-nowrap transition",
+                  "flex flex-col items-center gap-1 border-b-2 px-1 pt-2 pb-2 text-[11px] leading-tight font-medium transition sm:flex-row sm:justify-center sm:gap-2 sm:py-3 sm:text-sm",
                   active
                     ? "border-emerald-600 text-emerald-800"
                     : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800",
                 )}
               >
-                <Icon className="size-4 shrink-0" aria-hidden />
-                <span className="hidden sm:inline">{tab.label}</span>
-                <span className="sm:hidden">{tab.shortLabel}</span>
+                <Icon className="size-5 shrink-0 sm:size-4" aria-hidden />
+                <span className="max-w-full truncate">{tab.shortLabel}</span>
               </Link>
             </li>
           );
@@ -196,7 +206,7 @@ export function TabNav({ role }: { role: Role }) {
 }
 
 /** เมนูด้านซ้าย: ใช้บนคอม (จอ lg ขึ้นไป) — step 24 */
-export function SideNav({ role }: { role: Role }) {
+export function SideNav({ role, inDrawer = false, onNavigate }: { role: Role; /** step 42: ใช้ในเมนูซ้ายของมือถือ (ไม่ย่อเป็นไอคอน) */ inDrawer?: boolean; onNavigate?: () => void }) {
   const pathname = usePathname();
   const query = useNavQuery();
 
@@ -212,15 +222,17 @@ export function SideNav({ role }: { role: Role }) {
                 href={`${tab.href}${query}`}
                 aria-current={active ? "page" : undefined}
                 title={tab.label}
+                onClick={onNavigate}
                 className={clsx(
-                  "relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition sb-collapsed:justify-center sb-collapsed:px-0",
+                  "relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition",
+                  !inDrawer && "sb-collapsed:justify-center sb-collapsed:px-0",
                   active
                     ? "bg-gradient-to-r from-[#D9F99D] to-[#A3E635] font-bold text-[#064E3B] shadow-[0_6px_16px_-8px_rgba(163,230,53,0.9)]"
                     : "text-white/90 hover:bg-white/10 hover:text-white",
                 )}
               >
                 <Icon className={clsx("size-[18px] shrink-0", active ? "text-[#064E3B]" : "text-white/85")} aria-hidden />
-                <span className="leading-snug sb-collapsed:sr-only">{tab.label}</span>
+                <span className={clsx("leading-snug", !inDrawer && "sb-collapsed:sr-only")}>{tab.label}</span>
               </Link>
             </li>
           );

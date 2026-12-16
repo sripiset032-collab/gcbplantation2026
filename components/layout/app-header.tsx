@@ -3,6 +3,7 @@ import { Brand } from "@/components/ui/brand";
 import { RoleBadge } from "@/components/ui/role-badge";
 import { PlantSwitcher } from "@/components/layout/plant-switcher";
 import { UserMenu } from "@/components/layout/user-menu";
+import { MobileMenu } from "@/components/layout/mobile-menu";
 import type { Session } from "@/lib/auth";
 import type { Plant } from "@/lib/types";
 
@@ -11,7 +12,9 @@ export function AppHeader({ session, plants }: { session: Session; plants: Plant
 
   return (
     <header className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:px-6 lg:px-8">
-      <div className="mr-auto lg:hidden">
+      {/* step 42: ปุ่ม ☰ เปิดเมนูซ้ายบนมือถือ */}
+      <div className="mr-auto flex items-center gap-2.5 lg:hidden">
+        <MobileMenu role={profile.role} />
         <Brand />
       </div>
       <div className="mr-auto hidden lg:block" />
