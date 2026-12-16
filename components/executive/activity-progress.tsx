@@ -41,7 +41,7 @@ export function ActivityProgress({ data, report = false }: { data: ExecData; rep
               </p>
             </div>
           </div>
-          <div className={report ? "space-y-0 text-[9.5px] leading-tight" : "space-y-1 text-sm"}>
+          <div className={report ? "space-y-0 whitespace-nowrap text-[9.5px] leading-tight" : "space-y-1 text-sm"}>
             <p className="flex items-center gap-1.5" style={{ color: C.text }}>
               <LandPlot className={report ? "size-3.5" : "size-4"} style={{ color: C.emerald }} aria-hidden />
               <span style={{ color: C.sub }}>พื้นที่รวม</span> <b className="tabular-nums">{formatNumber(data.totalRai)} ไร่</b>

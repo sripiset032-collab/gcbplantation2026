@@ -102,11 +102,11 @@ export function Section({
         >
           <Icon className={report ? "size-3.5" : "size-4"} style={{ color: C.headLight ? "white" : "#FFF3C4" }} aria-hidden />
         </span>
-        <h2 className={`min-w-0 font-bold ${report ? "truncate" : ""} tracking-tight ${report ? "text-[12.5px]" : "text-[15px]"}`}>
+        <h2 className={`min-w-0 font-bold ${report ? "flex-1 truncate" : ""} tracking-tight ${report ? "text-[12.5px]" : "text-[15px]"}`}>
           {title}
           {hint && <span className={`ml-1.5 font-normal opacity-75 ${report ? "text-[10px]" : "text-xs"}`}>{hint}</span>}
         </h2>
-        {right && <div className="ml-auto shrink-0 max-sm:w-full max-sm:[&>*]:justify-end">{right}</div>}
+        {right && <div className={`ml-auto shrink-0 ${report ? "" : "max-sm:w-full max-sm:[&>*]:justify-end"}`}>{right}</div>}
       </header>
       <div className={`flex-1 ${report ? "p-2.5" : "p-4"}`}>{children}</div>
     </section>

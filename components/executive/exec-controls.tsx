@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { FileDown, ImageDown, Loader2, Printer } from "lucide-react";
+import { Loader2, Printer } from "lucide-react";
+import { ExportButtons } from "@/components/executive/export-buttons";
 import type { PeriodMode } from "@/lib/executive";
 
 export interface ControlsProps {
@@ -95,12 +96,7 @@ export function ExecControls(p: ControlsProps) {
         <a href={reportPath} className={`${pill} bg-white/12 text-white ring-1 ring-white/25 hover:bg-white/20`}>
           <Printer className="size-3.5" aria-hidden /> Print Preview
         </a>
-        <a href={pdfHref} download={`${fileBase}.pdf`} className={`${pill} bg-[#D4AF37] text-[#123D32] shadow hover:bg-[#E2C25A]`}>
-          <FileDown className="size-3.5" aria-hidden /> Export PDF
-        </a>
-        <a href={pngHref} download={`${fileBase}.png`} className={`${pill} bg-white text-[#064E3B] shadow hover:bg-emerald-50`}>
-          <ImageDown className="size-3.5" aria-hidden /> Export PNG
-        </a>
+        <ExportButtons pdfHref={pdfHref} pngHref={pngHref} fileBase={fileBase} tone="dark" />
       </div>
     </div>
   );
