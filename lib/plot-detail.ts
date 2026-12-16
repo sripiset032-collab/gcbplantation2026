@@ -4,6 +4,7 @@ import { loadCropTasks, type ScheduledTask } from "@/lib/crop-tasks";
 import { emptyBreakdown, heightClass, type ClassBreakdown } from "@/lib/growth";
 import { plotGroupOf } from "@/lib/plot-links";
 import type { PolygonGeometry } from "@/lib/geo";
+import { cleanCircles, workTypeOf, type WorkCircle } from "@/lib/work-areas";
 import type { Plant } from "@/lib/types";
 
 /**
@@ -132,6 +133,17 @@ export interface PlotHeightSurvey {
   classes: ClassBreakdown;
 }
 
+/** Step 48d: an area drawn with an activity on this plot */
+export interface PlotWorkArea {
+  id: string;
+  subPlotId: string;
+  date: string | null;
+  task: string;
+  type: string;
+  fromDelivery: boolean;
+  circles: WorkCircle[];
+}
+
 export interface PlotDetail {
   plant: Plant;
   plots: PlotInfo[];
@@ -140,6 +152,8 @@ export interface PlotDetail {
   /** every sub-plot of the plant, drawn or not (id + name) */
   allPlots: { id: string; name: string }[];
   activities: PlotActivity[];
+  /** every drawn work area of these plots, newest first */
+  workAreas: PlotWorkArea[];
   expenses: PlotExpense[];
   deliveries: PlotDelivery[];
   tasks: ScheduledTask[];
@@ -168,6 +182,16 @@ export async function loadPlotDetail(
   const { plant, subPlotIds: ids, today } = opts;
   const idSet = new Set(ids);
 
+  // Step 48d: drawn work areas of every activity on these plots (column missing before step-27 SQL → none)
+  const workPromise = Promise.resolve(
+    supabase
+      .from("activities")
+      .select("id, sub_plot_id, task_name, stage_index, actual_date, plan_date, delivery_id, work_areas")
+      .in("sub_plot_id", ids)
+      .not("work_areas", "is", null)
+      .order("actual_date", { ascending: false, nullsFirst: false })
+      .limit(500),
+  );
   const [spRes, sumRes, actRes, expRes, delRes, splitRes, profRes, ndviRes, surveyRes, taskData] = await Promise.all([
     supabase.from("sub_plots").select("*").eq("plant_id", plant.id).order("name"),
     supabase.from("v_sub_plot_summary").select("*").in("sub_plot_id", ids),
@@ -447,10 +471,24 @@ export async function loadPlotDetail(
     };
   });
 
+  const workRes = await workPromise;
+  const workAreas: PlotWorkArea[] = (workRes.error ? [] : ((workRes.data ?? []) as Row[]))
+    .map((r) => ({
+      id: String(r.id),
+      subPlotId: String(r.sub_plot_id),
+      date: day(r.actual_date) ?? day(r.plan_date),
+      task: String(r.task_name ?? ""),
+      type: workTypeOf(String(r.task_name ?? ""), r.stage_index === null || r.stage_index === undefined ? null : Number(r.stage_index)),
+      fromDelivery: Boolean(r.delivery_id),
+      circles: cleanCircles(r.work_areas),
+    }))
+    .filter((w) => w.circles.length);
+
   return {
     plant,
     plots,
     neighbours,
+    workAreas,
     allPlots: spRows
       .map((r) => ({ id: String(r.id), name: String(r.name) }))
       .sort((a, b) => a.name.localeCompare(b.name, "th", { numeric: true })),

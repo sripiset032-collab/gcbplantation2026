@@ -215,7 +215,7 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
       <div className="grid gap-5 lg:grid-cols-5">
         <section className="relative isolate h-[340px] overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-sm lg:col-span-3 lg:h-auto lg:min-h-[360px]">
           {detail.neighbours.length ? (
-            <PlotMiniMapLoader plots={detail.neighbours} focusIds={plots.map((p) => p.id)} today={today} />
+            <PlotMiniMapLoader plots={detail.neighbours} focusIds={plots.map((p) => p.id)} today={today} workAreas={detail.workAreas} />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-slate-500">
               <MapIcon className="size-8 text-slate-400" aria-hidden />

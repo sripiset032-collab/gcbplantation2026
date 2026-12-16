@@ -117,3 +117,29 @@ export function circlesAreaRai(circles: WorkCircle[], boundary: PolygonGeometry 
   }
   return (hits * step * step) / 1600;
 }
+
+/** Step 48d: activity types for colouring drawn areas (same colours as the daily report). */
+export const WORK_TYPES: Record<string, { label: string; color: string }> = {
+  cut: { label: "ตัด/เก็บเกี่ยว", color: "#EA580C" },
+  water: { label: "ให้น้ำ", color: "#2563EB" },
+  stump: { label: "เจียนตอ", color: "#CA8A04" },
+  fertilizer: { label: "ให้ปุ๋ย", color: "#9333EA" },
+  replant: { label: "ปลูกซ่อม", color: "#0D9488" },
+  planting: { label: "ปลูกใหม่", color: "#16A34A" },
+  soil: { label: "เตรียมดิน", color: "#a16207" },
+  other: { label: "งานอื่นๆ", color: "#64748B" },
+};
+export const WORK_TYPE_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "soil", "other"];
+
+/** Activity type from its task name (and stage: 0 เตรียมดิน, 3 เก็บเกี่ยว). */
+export function workTypeOf(taskName: string, stageIndex?: number | null): string {
+  if (/ตัด|เก็บเกี่ยว/.test(taskName) && !/ตอ/.test(taskName)) return "cut";
+  if (/น้ำ/.test(taskName)) return "water";
+  if (/ตอ/.test(taskName)) return "stump";
+  if (/ปุ๋ย/.test(taskName)) return "fertilizer";
+  if (/ซ่อม/.test(taskName)) return "replant";
+  if (/ปลูก/.test(taskName)) return "planting";
+  if (stageIndex === 3) return "cut";
+  if (stageIndex === 0 || /ไถ|ดิน/.test(taskName)) return "soil";
+  return "other";
+}
