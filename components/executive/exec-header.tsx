@@ -8,9 +8,10 @@ import { C } from "@/components/executive/ui";
 export function ExecHeader({ data, report = false, subtitle, children }: { data: ExecData; report?: boolean; subtitle: string; children?: ReactNode }) {
   return (
     <section
-      className={`relative overflow-hidden text-white ${report ? "rounded-[12px]" : "rounded-[16px] shadow-[0_10px_30px_-14px_rgba(6,78,59,0.55)]"}`}
+      className={`relative text-white ${report ? "overflow-hidden rounded-[12px]" : "z-20 rounded-[16px] shadow-[0_10px_30px_-14px_rgba(6,78,59,0.55)]"}`}
       style={{ background: `linear-gradient(105deg, ${C.bannerFrom} 0%, ${C.bannerMid} 45%, ${C.bannerTo} 100%)` }}
     >
+      <div className={`pointer-events-none absolute inset-0 overflow-hidden ${report ? "rounded-[12px]" : "rounded-[16px]"}`} aria-hidden>
       <div
         className="absolute inset-y-0 right-0 w-[62%] bg-cover bg-center"
         style={{
@@ -22,6 +23,7 @@ export function ExecHeader({ data, report = false, subtitle, children }: { data:
       />
       <div className="absolute inset-0 bg-[radial-gradient(120%_140%_at_0%_0%,rgba(255,255,255,0.10),transparent_55%)]" aria-hidden />
       <span className="absolute inset-x-0 bottom-0 h-[3px]" style={{ background: `linear-gradient(90deg, ${C.gold}, #F3D77A 40%, transparent)` }} aria-hidden />
+      </div>
       <div className={`relative ${report ? "px-4 py-1.5" : "px-4 py-3.5 sm:px-6"}`}>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <div className="flex items-center gap-2.5">

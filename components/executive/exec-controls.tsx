@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { Loader2, Printer } from "lucide-react";
+import { ChevronDown, ListChecks, Loader2, Printer } from "lucide-react";
+import { REPORT_SECTIONS } from "@/components/executive/sections";
 import { ExportButtons } from "@/components/executive/export-buttons";
 import type { PeriodMode } from "@/lib/executive";
 
@@ -48,7 +49,9 @@ export function ExecControls(p: ControlsProps) {
     start(() => router.push(`${p.basePath}?${q.toString()}`, { scroll: false }));
   }
 
-  const reportPath = `/reports/daily-executive?${p.query}`;
+  const [picked, setPicked] = useState<Set<string>>(new Set(REPORT_SECTIONS.map((s) => s.key)));
+  const hide = REPORT_SECTIONS.map((s) => s.key).filter((k) => !picked.has(k));
+  const reportPath = `/reports/daily-executive?${p.query}${hide.length ? `&hide=${hide.join("-")}` : ""}`;
   const fileBase = `GCB_Plantation_Daily_Report_${p.date}`;
   const pdfHref = `/api/pdf?path=${encodeURIComponent(reportPath)}&name=${fileBase}`;
   const pngHref = `/api/pdf?format=png&path=${encodeURIComponent(reportPath)}&name=${fileBase}`;
@@ -93,6 +96,33 @@ export function ExecControls(p: ControlsProps) {
       )}
       {pending && <Loader2 className="size-4 animate-spin text-white/80" aria-label="กำลังโหลด" />}
       <div className="ml-auto flex flex-wrap items-center gap-1.5">
+        <details className="group relative">
+          <summary className={`${pill} cursor-pointer list-none bg-white/12 text-white ring-1 ring-white/25 hover:bg-white/20`}>
+            <ListChecks className="size-3.5" aria-hidden /> เลือกส่วนในรายงาน
+            {hide.length > 0 && <span className="rounded-full bg-[#D4AF37] px-1.5 text-[10px] text-[#123D32]">ซ่อน {hide.length}</span>}
+            <ChevronDown className="size-3.5 transition group-open:rotate-180" aria-hidden />
+          </summary>
+          <div className="absolute right-0 z-30 mt-2 w-72 rounded-xl border border-[#DCE5E1] bg-white p-3 text-[#172B36] shadow-xl">
+            <p className="mb-1.5 text-sm font-semibold">ติ๊กส่วนที่จะใส่ใน PDF / PNG / Print</p>
+            {REPORT_SECTIONS.map((s) => (
+              <label key={s.key} className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-sm hover:bg-emerald-50">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-[#0C7A55]"
+                  checked={picked.has(s.key)}
+                  onChange={(e) => {
+                    const next = new Set(picked);
+                    if (e.target.checked) next.add(s.key);
+                    else if (next.size > 1) next.delete(s.key);
+                    setPicked(next);
+                  }}
+                />
+                {s.label}
+              </label>
+            ))}
+            <p className="mt-1.5 text-[11px] text-slate-500">มีผลกับปุ่ม Print Preview, PDF และ PNG ข้าง ๆ นี้ (หน้าภาพรวมยังแสดงครบ)</p>
+          </div>
+        </details>
         <a href={reportPath} className={`${pill} bg-white/12 text-white ring-1 ring-white/25 hover:bg-white/20`}>
           <Printer className="size-3.5" aria-hidden /> Print Preview
         </a>
