@@ -108,6 +108,23 @@ export function dailyOpsBody(d: DailyOps, o: OpsRenderOptions): string {
 <div style="font-size:12px;color:#475569;margin-top:6px">${monthLine}</div>`,
   );
 
+  // step 49c: year to date, total and per Plant
+  {
+    const year = Number(d.date.slice(0, 4)) + 543;
+    const cpt = (exp: number, t2: number) => (t2 > 0 ? num0(exp / t2) : "—");
+    const thy = (v: string, right = true) => `<th style="background:#ecfdf5;padding:6px 8px;font-size:12px;color:#065f46;text-align:${right ? "right" : "left"}">${v}</th>`;
+    const tdy = (v: string, right = true, extra = "") => `<td style="padding:6px 8px;border-bottom:1px solid #eef2f7;font-size:13px;text-align:${right ? "right" : "left"};${extra}">${v}</td>`;
+    const row = (name: string, rev: number, exp: number, t2: number, bold = false) =>
+      `<tr${bold ? ' style="font-weight:700;background:#f0fdf4"' : ""}>${tdy(name, false)}${money ? tdy(num0(rev)) + tdy(num0(exp)) : ""}${tdy(tons(t2))}${money ? tdy(cpt(exp, t2)) : ""}</tr>`;
+    const head = `<tr>${thy("", false)}${money ? thy("รายได้") + thy("ค่าใช้จ่าย") : ""}${thy("ส่ง (ตัน)")}${money ? thy("ต้นทุน ฿/ตัน") : ""}</tr>`;
+    body += sec(
+      `📈 สะสมทั้งปี YTD (1 ม.ค.–${dm(d.date)} ${year})`,
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${head}${d.plants
+        .map((p) => row(`<b>${e(p.name)}</b>`, p.yearRevenue, p.yearExpense, p.yearTons))
+        .join("")}${row("รวมทุก Plant", t.yearRevenue, t.yearExpense, t.yearTons, true)}</table>`,
+    );
+  }
+
   // ② per plant
   const th = (s: string, right = true) => `<th style="background:#f1f5f9;padding:7px 8px;font-size:12px;color:#475569;text-align:${right ? "right" : "left"}">${s}</th>`;
   const td = (s: string, right = true, extra = "") => `<td style="padding:7px 8px;border-bottom:1px solid #eef2f7;font-size:13px;text-align:${right ? "right" : "left"};${extra}">${s}</td>`;

@@ -46,6 +46,10 @@ export interface PlantMoney {
   monthRevenue: number;
   monthTons: number;
   monthExpense: number;
+  /** step 49c: year to date (1 Jan → date) */
+  yearRevenue: number;
+  yearTons: number;
+  yearExpense: number;
   tasksDone: number;
   tasksTotal: number;
 }
@@ -100,6 +104,7 @@ export interface OpsMapPlant {
 export interface DailyOps {
   date: string;
   monthStart: string;
+  yearStart: string;
   plants: PlantMoney[];
   total: Omit<PlantMoney, "plantId" | "name" | "label" | "customers" | "byCategory"> & { byCategory: { category: string; amount: number }[] };
   workRai: number;
@@ -123,11 +128,12 @@ const RESULT_ORDER: OpsActivity["status"][] = ["partial", "done", "moved", "skip
 
 export async function loadDailyOps(db: SupabaseClient, date: string): Promise<DailyOps> {
   const monthStart = `${date.slice(0, 7)}-01`;
+  const yearStart = `${date.slice(0, 4)}-01-01`;
   const [plantsRes, report, delRes, expRes, tplRes, dayRes, checkRes] = await Promise.all([
     db.from("plants").select("id, code, name, source, dn_label").order("code"),
     loadDailyReport(db, { date }),
-    db.from("deliveries").select("delivery_date, plant_id, net_weight_tons, total_amount, customer_name").gte("delivery_date", monthStart).lte("delivery_date", date).range(0, 19999),
-    db.from("expenses").select("expense_date, plant_id, category, amount").gte("expense_date", monthStart).lte("expense_date", date).range(0, 19999),
+    db.from("deliveries").select("delivery_date, plant_id, net_weight_tons, total_amount, customer_name").gte("delivery_date", yearStart).lte("delivery_date", date).range(0, 49999),
+    db.from("expenses").select("expense_date, plant_id, category, amount").gte("expense_date", yearStart).lte("expense_date", date).range(0, 49999),
     db.from("crop_task_templates").select("code, kind"),
     db.from("crop_day_plans").select("extras").eq("plan_date", date).maybeSingle(),
     db.from("plot_checks").select("plant_id, check_month, counts").order("check_month", { ascending: false }).limit(10),
@@ -164,6 +170,9 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
       monthRevenue: 0,
       monthTons: 0,
       monthExpense: 0,
+      yearRevenue: 0,
+      yearTons: 0,
+      yearExpense: 0,
       tasksDone: 0,
       tasksTotal: 0,
     };
@@ -175,8 +184,12 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
   };
   for (const d of (delRes.data ?? []) as { delivery_date: string; plant_id: string; net_weight_tons: number; total_amount: number; customer_name: string }[]) {
     const p = get(d.plant_id);
-    p.monthRevenue += n(d.total_amount);
-    p.monthTons += n(d.net_weight_tons);
+    p.yearRevenue += n(d.total_amount);
+    p.yearTons += n(d.net_weight_tons);
+    if (String(d.delivery_date).slice(0, 10) >= monthStart) {
+      p.monthRevenue += n(d.total_amount);
+      p.monthTons += n(d.net_weight_tons);
+    }
     if (String(d.delivery_date).slice(0, 10) === date) {
       p.revenue += n(d.total_amount);
       p.tons += n(d.net_weight_tons);
@@ -187,7 +200,8 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
   const cats = new Map<string, Map<string, number>>();
   for (const e of (expRes.data ?? []) as { expense_date: string; plant_id: string; category: string; amount: number }[]) {
     const p = get(e.plant_id);
-    p.monthExpense += n(e.amount);
+    p.yearExpense += n(e.amount);
+    if (String(e.expense_date).slice(0, 10) >= monthStart) p.monthExpense += n(e.amount);
     if (String(e.expense_date).slice(0, 10) === date) {
       p.expense += n(e.amount);
       const m = cats.get(e.plant_id) ?? new Map<string, number>();
@@ -397,6 +411,9 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
     monthRevenue: sum((p) => p.monthRevenue),
     monthTons: sum((p) => p.monthTons),
     monthExpense: sum((p) => p.monthExpense),
+    yearRevenue: sum((p) => p.yearRevenue),
+    yearTons: sum((p) => p.yearTons),
+    yearExpense: sum((p) => p.yearExpense),
     tasksDone: sum((p) => p.tasksDone),
     tasksTotal: sum((p) => p.tasksTotal) + report.unreported.length,
     byCategory: [...allCats].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
@@ -406,6 +423,7 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
   return {
     date,
     monthStart,
+    yearStart,
     plants,
     total,
     workRai,

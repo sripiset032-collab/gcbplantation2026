@@ -51,6 +51,15 @@ export default async function SettingsPage() {
     loadFuelPurposes(supabase),
     loadDailyReportSettings(supabase),
   ]);
+  const { data: lastRow } = await supabase
+    .from("daily_report_sends")
+    .select("report_date, sent_at, sent, failed, note")
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle<{ report_date: string; sent_at: string | null; sent: number; failed: unknown; note: string }>();
+  const lastSend = lastRow
+    ? { date: String(lastRow.report_date).slice(0, 10), sentAt: lastRow.sent_at, sent: lastRow.sent, failed: Array.isArray(lastRow.failed) ? (lastRow.failed as string[]) : [], note: lastRow.note ?? "" }
+    : null;
   const lineCfg = lineConfig();
   const emptyLink: LineLink = { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false, taskReminders: null };
   const lineLink = serviceKeyStatus() === "ok" ? await loadLineLink().catch(() => emptyLink) : emptyLink;
@@ -81,7 +90,7 @@ export default async function SettingsPage() {
       }}
     />
     {(profile.role === "owner" || profile.role === "executive") && (
-      <DailyReportEmailSettings ready={daily.ready} initial={daily.settings} canEdit={profile.role === "owner"} yesterday={addDays(todayInBangkok(), -1)} />
+      <DailyReportEmailSettings ready={daily.ready} initial={daily.settings} canEdit={profile.role === "owner"} yesterday={addDays(todayInBangkok(), -1)} today={todayInBangkok()} lastSend={lastSend} />
     )}
     <LineSettings
       canLink={profile.role === "owner"}

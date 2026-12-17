@@ -67,3 +67,12 @@ export async function sendDailyReportNow(date: string): Promise<Result> {
   if (!r.sent) return { ok: false, error: r.failed.join(" · ") || "ส่งไม่สำเร็จ" };
   return { ok: true, message: `ส่งแล้ว ${r.sent} คน${r.attached ? ` · ${r.attached}` : ""}${r.failed.length ? ` · ไม่สำเร็จ ${r.failed.length}: ${r.failed.join(" · ")}` : ""}` };
 }
+
+/** Step 49d: settings card — save, then send the report of `date` to everyone right away. */
+export async function saveDailyReportNow(s: DailyReportSettings, date: string): Promise<Result> {
+  const saved = await saveDailyReportSettings(s);
+  if (!saved.ok) return saved;
+  const r = await sendDailyReportNow(date);
+  revalidatePath("/settings");
+  return r;
+}
