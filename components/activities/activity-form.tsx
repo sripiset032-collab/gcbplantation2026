@@ -684,7 +684,7 @@ export function ActivityForm({
               <div className="flex flex-wrap gap-2">
                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
                   <Camera className="size-4" aria-hidden /> เปลี่ยนรูป
-                  <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => onPhotoSelected(e.target.files?.[0])} />
+                  <input type="file" accept="image/*" className="sr-only" onChange={(e) => onPhotoSelected(e.target.files?.[0])} />
                 </label>
                 <button
                   type="button"
@@ -708,7 +708,7 @@ export function ActivityForm({
             )}
             <span className="font-medium">{compressing ? "กำลังย่อขนาดรูป…" : "ถ่ายรูปหรือเลือกรูป"}</span>
             <span className="text-xs text-slate-400">ระบบย่อขนาดอัตโนมัติก่อนอัปโหลด เหมาะกับเน็ตมือถือ</span>
-            <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => onPhotoSelected(e.target.files?.[0])} />
+            <input type="file" accept="image/*" className="sr-only" onChange={(e) => onPhotoSelected(e.target.files?.[0])} />
           </label>
         )}
       </div>

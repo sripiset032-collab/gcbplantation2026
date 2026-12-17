@@ -335,7 +335,6 @@ export function ActivityExtraFields({
                     type="file"
                     multiple
                     accept={st === "doc" ? "image/*,application/pdf" : "image/*"}
-                    {...(st === "doc" ? {} : { capture: "environment" as const })}
                     className="sr-only"
                     onChange={(e) => {
                       onAddEvidence(st, e.target.files);
