@@ -76,7 +76,7 @@ export function SettingsView({ canEdit, settings, status }: Props) {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="ผู้รับอีเมลแจ้งเตือน" description={canEdit ? "ใส่ได้หลายอีเมล คั่นด้วยเครื่องหมาย ," : "เฉพาะผู้บริหารเท่านั้นที่แก้ไขได้"}>
+        <Card title="ผู้รับอีเมลแจ้งยอดขาย (ใบส่งมอบ / PO)" description={canEdit ? "ใส่ได้หลายอีเมล คั่นด้วยเครื่องหมาย ," : "เฉพาะผู้บริหารเท่านั้นที่แก้ไขได้"}>
           <form onSubmit={onSave} className="space-y-4">
             <Field label="อีเมลฝ่ายบัญชี (ผู้รับหลัก)" htmlFor="set-admin" required>
               <input

@@ -16,6 +16,10 @@ import { requireSeeAll } from "@/lib/auth";
 import { appBaseUrl, emailConfig } from "@/lib/email";
 import { serviceKeyStatus } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { DailyReportEmailSettings } from "@/components/settings/daily-report-email-settings";
+import { loadDailyReportSettings } from "@/lib/daily-ops-send";
+import { addDays } from "@/lib/crop-tasks";
+import { todayInBangkok } from "@/lib/format";
 
 export const metadata: Metadata = { title: "ตั้งค่า & ทดสอบอีเมล" };
 
@@ -38,13 +42,14 @@ export default async function SettingsPage() {
   const cfg = emailConfig();
   const appUrlEnv = process.env.NEXT_PUBLIC_APP_URL?.trim() || null;
 
-  const [docSettings, categoryList, usageRes, machineList, signerList, purposeList] = await Promise.all([
+  const [docSettings, categoryList, usageRes, machineList, signerList, purposeList, daily] = await Promise.all([
     loadDocumentSettings(supabase),
     loadExpenseCategories(supabase),
     supabase.from("v_expense_by_category").select("category, expense_count"),
     loadFuelMachines(supabase),
     loadDnSigners(supabase),
     loadFuelPurposes(supabase),
+    loadDailyReportSettings(supabase),
   ]);
   const lineCfg = lineConfig();
   const emptyLink: LineLink = { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false, taskReminders: null };
@@ -75,6 +80,9 @@ export default async function SettingsPage() {
         serviceKey: serviceKeyStatus() === "ok",
       }}
     />
+    {(profile.role === "owner" || profile.role === "executive") && (
+      <DailyReportEmailSettings ready={daily.ready} initial={daily.settings} canEdit={profile.role === "owner"} yesterday={addDays(todayInBangkok(), -1)} />
+    )}
     <LineSettings
       canLink={profile.role === "owner"}
       canTest={profile.role === "owner"}
