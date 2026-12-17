@@ -9,6 +9,7 @@ import { planTypeOf, type TaskKind } from "@/lib/crop-tasks";
 import type { DayExtra } from "@/lib/day-plan";
 import type { PolygonGeometry } from "@/lib/geo";
 import { loadDailyReport, type DailyReport, type ReportPhoto, type TaskReportRow } from "@/lib/task-reports";
+import { loadGroupCosts } from "@/lib/task-costs";
 import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
 
 export const PLAN_STYLE: Record<string, { label: string; icon: string; bar: string; soft: string; text: string }> = {
@@ -80,6 +81,12 @@ export interface OpsActivity {
   extra: boolean;
   /** step 46b: cut recorded through a delivery note (ใบส่งมอบ), not a planned task: not counted in "งานตามแผน" */
   fromDelivery?: boolean;
+  /** step 52: recorded straight in บันทึกกิจกรรม (no task report) */
+  fromActivity?: boolean;
+  /** step 52: rows behind the card, for the "จัดการรายการ" panel (delete report / edit activity) */
+  reportIds?: string[];
+  activityGroupIds?: string[];
+  reporterIds?: string[];
 }
 
 export interface OpsProgress {
@@ -232,6 +239,15 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
       }
     return any ? sum : null;
   };
+  // step 52: photos added later on the activity a report made (edit in บันทึกกิจกรรม) show on the report card too
+  const reportGroups = [...new Set(report.reports.map((r) => r.activityGroupId).filter(Boolean) as string[])];
+  const groupPhotos = new Map<string, ReportPhoto[]>();
+  if (reportGroups.length) {
+    const { data, error } = await db.from("activities").select("*").in("group_id", reportGroups).limit(2000);
+    if (!error)
+      for (const r of (data ?? []) as { group_id: string; evidence?: unknown; photo_url?: unknown }[])
+        groupPhotos.set(r.group_id, [...(groupPhotos.get(r.group_id) ?? []), ...activityPhotos(r)]);
+  }
   const activities: OpsActivity[] = [];
   for (const [key, list] of groups) {
     const a = list[0];
@@ -251,7 +267,10 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
       : "";
     // Photos: "after" first, then "during", the rest last
     const rank = { after: 0, during: 1, other: 2, before: 3 } as const;
-    const photos = list.flatMap((x) => x.photos).sort((p, q) => rank[p.stage] - rank[q.stage]);
+    const photos = uniquePhotos([
+      ...list.flatMap((x) => x.photos),
+      ...[...new Set(list.map((x) => x.activityGroupId).filter(Boolean) as string[])].flatMap((g) => groupPhotos.get(g) ?? []),
+    ]).sort((p, q) => rank[p.stage] - rank[q.stage]);
     const pt = typeOf(a);
     activities.push({
       key,
@@ -270,12 +289,15 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
       who: [a.reporterName, a.assigneeName && a.assigneeName !== a.reporterName ? `มอบหมาย: ${a.assigneeName}` : ""].filter(Boolean).join(" · "),
       notes: [...new Set(list.map((x) => x.note.trim()).filter(Boolean))],
       causes: [...new Set(list.map((x) => x.delayCause).filter(Boolean))],
-      photos: photos.slice(0, 3),
+      photos: photos.slice(0, 30),
       photoCount: photos.length,
       circles: worked.flatMap((x) => x.workAreas),
       cost: costOf(list),
       movedTo: list.find((x) => x.movedTo)?.movedTo ?? null,
       extra: a.kind === "extra" && !a.dayExtraId,
+      reportIds: list.map((x) => x.id),
+      activityGroupIds: [...new Set(list.map((x) => x.activityGroupId).filter(Boolean) as string[])],
+      reporterIds: [...new Set(list.map((x) => x.reporterId).filter(Boolean) as string[])],
     });
   }
   // ---- Step 48: harvests recorded on delivery notes (auto rows) — cut area + photos drawn on them
@@ -326,13 +348,89 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
         who: (a.created_by && userName.get(a.created_by)) || "",
         notes: [],
         causes: [],
-        photos: photos.slice(0, 3),
+        photos: photos.slice(0, 30),
         photoCount: photos.length,
         circles: list.flatMap((r) => cleanCircles(r.work_areas)),
         cost: null,
         movedTo: null,
         extra: false,
         fromDelivery: true,
+      });
+    }
+  }
+
+  // ---- Step 52: work recorded straight in บันทึกกิจกรรม (not through งานวันนี้ / รายงานผล),
+  //      e.g. watering entered on the activities page. Same day = actual date (or plan date when no actual date).
+  //      Skipped when a task report of today already made that activity (no double card).
+  const fromReports = new Set(report.reports.map((r) => r.activityGroupId).filter(Boolean) as string[]);
+  const actRes = await db
+    .from("activities")
+    .select("*")
+    .is("delivery_id", null)
+    .or(`actual_date.eq.${date},and(actual_date.is.null,plan_date.eq.${date})`)
+    .limit(1000);
+  type ActRow = {
+    id: string; group_id: string | null; plant_id: string; sub_plot_id: string | null; stage_index: number | null; task_name: string | null;
+    status: string | null; status_hold?: string | null; plan_rai?: unknown; actual_rai?: unknown; work_areas?: unknown; evidence?: unknown;
+    labor_count?: unknown; responsible_name?: string | null; result_note?: string | null; issue_note?: string | null; water_m3?: unknown; pump_hours?: unknown;
+    created_by: string | null;
+  };
+  const actRows = ((actRes.error ? [] : actRes.data ?? []) as unknown as ActRow[]).filter((r) => !(r.group_id && fromReports.has(r.group_id)));
+  if (actRows.length) {
+    const plotIds = [...new Set(actRows.map((r) => r.sub_plot_id).filter(Boolean) as string[])];
+    const userIds = [...new Set(actRows.map((r) => r.created_by).filter(Boolean) as string[])];
+    const [spRes, prRes] = await Promise.all([
+      plotIds.length ? db.from("sub_plots").select("id, name").in("id", plotIds) : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+      userIds.length ? db.from("profiles").select("id, full_name").in("id", userIds) : Promise.resolve({ data: [] as { id: string; full_name: string }[] }),
+    ]);
+    const plotName = new Map(((spRes.data ?? []) as { id: string; name: string }[]).map((r) => [r.id, r.name]));
+    const userName = new Map(((prRes.data ?? []) as { id: string; full_name: string }[]).map((r) => [r.id, r.full_name]));
+    const byGroup = new Map<string, ActRow[]>();
+    for (const r of actRows) byGroup.set(r.group_id ?? r.id, [...(byGroup.get(r.group_id ?? r.id) ?? []), r]);
+    const actCosts = await loadGroupCosts(db, [...byGroup.keys()]);
+    const rank = { after: 0, during: 1, other: 2, before: 3 } as const;
+    const numOrNull = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v) || 0);
+    for (const [gid, list] of byGroup) {
+      const a = list[0];
+      const task = String(a.task_name ?? "").trim() || "กิจกรรม";
+      let pt = guessPlanType(task);
+      if (pt === "other" && a.stage_index === 3) pt = "cut";
+      const status: OpsActivity["status"] =
+        a.status_hold === "ยกเลิก" ? "skipped" : a.status === "เสร็จสิ้น" ? "done" : "partial";
+      const plans = list.map((r) => numOrNull(r.plan_rai));
+      const actuals = list.map((r) => numOrNull(r.actual_rai));
+      const planRai = plans.some((v) => v !== null) ? plans.reduce<number>((s2, v) => s2 + (v ?? 0), 0) : null;
+      const actualRai = status === "skipped" ? null : actuals.some((v) => v !== null) ? actuals.reduce<number>((s2, v) => s2 + (v ?? 0), 0) : null;
+      const photos = uniquePhotos(list.flatMap(activityPhotos)).sort((p, q) => rank[p.stage] - rank[q.stage]);
+      const water = n(a.water_m3) ? `น้ำ ${fmt(n(a.water_m3))} ลบ.ม.` : "";
+      const pump = n(a.pump_hours) ? `ปั๊ม ${fmt(n(a.pump_hours))} ชม.` : "";
+      const ids = [...new Set(list.map((r) => r.sub_plot_id).filter(Boolean) as string[])];
+      activities.push({
+        key: `act|${gid}`,
+        plantId: a.plant_id,
+        plantName: plantName(a.plant_id),
+        planType: pt,
+        task,
+        plots: ids.map((id) => plotName.get(id) ?? "").filter(Boolean),
+        subPlotIds: ids,
+        status,
+        planRai,
+        actualRai,
+        qty: [water, pump].filter(Boolean).join(" · "),
+        time: "",
+        workers: numOrNull(a.labor_count),
+        who: [(a.created_by && userName.get(a.created_by)) || "", a.responsible_name ? `ผู้รับผิดชอบ: ${a.responsible_name}` : ""].filter(Boolean).join(" · "),
+        notes: [a.result_note, a.issue_note].map((x) => String(x ?? "").trim()).filter(Boolean),
+        causes: [],
+        photos: photos.slice(0, 30),
+        photoCount: photos.length,
+        circles: status === "skipped" ? [] : list.flatMap((r) => cleanCircles(r.work_areas)),
+        cost: actCosts.get(gid)?.amount ?? null,
+        movedTo: null,
+        extra: false,
+        fromActivity: true,
+        activityGroupIds: a.group_id ? [a.group_id] : [],
+        reporterIds: a.created_by ? [a.created_by] : [],
       });
     }
   }
@@ -444,8 +542,22 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
       }
       return [...m].map(([cause, items]) => ({ cause, items })).sort((x, y) => y.items.length - x.items.length);
     })(),
-    empty: !report.reports.length && !total.trips && !total.expense,
+    empty: !activities.length && !total.trips && !total.expense,
   };
+}
+
+/** step 52: photos saved on an activity (evidence list + the older single photo_url), PDFs left out */
+function activityPhotos(r: { evidence?: unknown; photo_url?: unknown }): ReportPhoto[] {
+  const list = (Array.isArray(r.evidence) ? (r.evidence as { stage?: string; url?: string }[]) : []).map((e) => ({ url: e?.url, stage: e?.stage }));
+  if (typeof r.photo_url === "string") list.push({ url: r.photo_url, stage: "other" });
+  return list
+    .filter((e): e is { url: string; stage: string | undefined } => typeof e.url === "string" && /^https:\/\//.test(e.url) && !/\.pdf($|\?)/i.test(e.url))
+    .map((e) => ({ url: e.url, stage: (e.stage === "before" || e.stage === "during" || e.stage === "after" ? e.stage : "other") as ReportPhoto["stage"] }));
+}
+
+function uniquePhotos(list: ReportPhoto[]): ReportPhoto[] {
+  const seen = new Set<string>();
+  return list.filter((p) => (seen.has(p.url) ? false : (seen.add(p.url), true)));
 }
 
 function fmt(v: number): string {

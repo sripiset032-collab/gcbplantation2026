@@ -122,7 +122,22 @@ export async function loadDailyReport(
   for (const d of (dpRes.error ? [] : dpRes.data ?? []) as { plan_date: string; extras: DayExtra[] }[])
     dayPlans.set(String(d.plan_date).slice(0, 10), (Array.isArray(d.extras) ? d.extras : []).filter((e) => !opts.plantId || e.plant_id === opts.plantId));
   const ready = !rRes.error;
-  const raw = ready ? ((rRes.data ?? []) as Record<string, unknown>[]) : [];
+  let raw = ready ? ((rRes.data ?? []) as Record<string, unknown>[]) : [];
+  // step 52: a report whose activity was deleted (or moved to another day) in บันทึกกิจกรรม
+  //          no longer counts — the activity list is the record of what was done.
+  const linked = [...new Set(raw.map((r) => r.activity_group_id).filter(Boolean))] as string[];
+  if (linked.length) {
+    const { data, error } = await supabase.from("activities").select("group_id, actual_date, plan_date").in("group_id", linked).limit(5000);
+    if (!error) {
+      const dayOf = new Map<string, Set<string>>();
+      for (const a of (data ?? []) as { group_id: string; actual_date: string | null; plan_date: string | null }[]) {
+        const s = dayOf.get(a.group_id) ?? new Set<string>();
+        s.add(String(a.actual_date ?? a.plan_date ?? "").slice(0, 10));
+        dayOf.set(a.group_id, s);
+      }
+      raw = raw.filter((r) => !r.activity_group_id || dayOf.get(String(r.activity_group_id))?.has(opts.date));
+    }
+  }
   const moved = mRes.error ? [] : ((mRes.data ?? []) as Record<string, unknown>[]);
 
   const plots = new Map(today.subPlots.map((s) => [s.id, s]));

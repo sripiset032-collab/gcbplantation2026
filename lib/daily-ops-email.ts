@@ -207,16 +207,22 @@ export function dailyOpsBody(d: DailyOps, o: OpsRenderOptions): string {
         a.who,
         money && a.cost !== null ? `ค่าใช้จ่าย ${baht(a.cost)}` : "",
       ].filter(Boolean);
-      const photos = a.photos.length
-        ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:8px"><tr>${a.photos
-            .map(
-              (p) =>
-                `<td style="padding-right:6px"><a href="${e(p.url)}"><img src="${e(p.url)}" width="172" height="112" alt="ภาพหน้างาน" style="display:block;width:172px;height:112px;object-fit:cover;border-radius:8px;border:0"></a></td>`,
-            )
-            .join("")}</tr></table>${a.photoCount > a.photos.length ? `<div style="font-size:11px;color:#64748b;margin-top:2px">+ อีก ${a.photoCount - a.photos.length} ภาพในรายงานเต็ม</div>` : ""}`
+      // step 52: email shows 3 photos per activity; the full report / PDF (print) shows every photo
+      const shown = o.print ? a.photos : a.photos.slice(0, 3);
+      const photos = shown.length
+        ? o.print
+          ? `<div style="margin-top:8px;font-size:0">${shown
+              .map((p) => `<a href="${e(p.url)}" style="display:inline-block;margin:0 6px 6px 0"><img src="${e(p.url)}" width="160" height="110" alt="ภาพหน้างาน" style="display:block;width:160px;height:110px;object-fit:cover;border-radius:8px;border:0"></a>`)
+              .join("")}</div>`
+          : `<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:8px"><tr>${shown
+              .map(
+                (p) =>
+                  `<td style="padding-right:6px"><a href="${e(p.url)}"><img src="${e(p.url)}" width="172" height="112" alt="ภาพหน้างาน" style="display:block;width:172px;height:112px;object-fit:cover;border-radius:8px;border:0"></a></td>`,
+              )
+              .join("")}</tr></table>${a.photoCount > shown.length ? `<div style="font-size:11px;color:#64748b;margin-top:2px">+ อีก ${a.photoCount - shown.length} ภาพในรายงานเต็ม</div>` : ""}`
         : "";
       return `<div style="border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-bottom:10px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-size:14px"><span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${st.soft};color:${st.text}">${st.icon} ${e(a.task)}</span> <b>${e(a.plantName)}${a.plots.length ? ` · ${e(a.plots.join(", "))}` : ""}</b>${a.extra ? ` <span style="font-size:11px;color:#7c3aed">(นอกแผน)</span>` : ""}</td>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-size:14px"><span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${st.soft};color:${st.text}">${st.icon} ${e(a.task)}</span> <b>${e(a.plantName)}${a.plots.length ? ` · ${e(a.plots.join(", "))}` : ""}</b>${a.extra ? ` <span style="font-size:11px;color:#7c3aed">(นอกแผน)</span>` : ""}${a.fromActivity ? ` <span style="font-size:11px;color:#0369a1">(จากบันทึกกิจกรรม)</span>` : ""}</td>
 <td align="right" style="font-size:13px;font-weight:700;color:${s.color};white-space:nowrap">${s.label}</td></tr></table>
 ${facts.length ? `<div style="font-size:12px;color:#475569;margin-top:4px">${e(facts.join(" · "))}</div>` : ""}
 ${photos}
@@ -282,7 +288,7 @@ function planTable(d: DailyOps): string {
     const actual = a.status === "moved" || a.status === "skipped" ? "ยังไม่ได้ทำ" : [a.actualRai !== null ? `${rai(a.actualRai)} ไร่` : "", a.qty.includes("ได้ ") ? e(`ได้ ${a.qty.split(" ได้ ")[1]}`) : ""].filter(Boolean).join(" · ") || "ทำแล้ว";
     const next = a.status === "done" ? "ปิดงาน" : a.movedTo ? `${dm(a.movedTo)} ${a.status === "partial" ? "เก็บตก" : "ทำต่อ"}` : e(a.notes[0] ?? "ติดตาม");
     const why = a.status !== "done" && (a.causes.length || a.notes.length) ? `<div style="font-size:11px;color:#b91c1c">⚠️ ${e([a.causes.join(", "), a.notes[0] ?? ""].filter(Boolean).join(" · "))}</div>` : "";
-    rows.push(`<tr>${cell(`${e(a.task)} <b>${e(a.plantName)}${a.plots.length ? ` · ${e(a.plots.join(", "))}` : ""}</b>${a.extra ? ' <span style="color:#7c3aed">(นอกแผน)</span>' : ""}${a.who ? `<div style="font-size:11px;color:#64748b">${e(a.who)}</div>` : ""}`)}${cell(plan)}${cell(actual)}${cell(s.label, `font-weight:700;color:${s.color};white-space:nowrap`)}${cell(next + why)}</tr>`);
+    rows.push(`<tr>${cell(`${e(a.task)} <b>${e(a.plantName)}${a.plots.length ? ` · ${e(a.plots.join(", "))}` : ""}</b>${a.extra ? ' <span style="color:#7c3aed">(นอกแผน)</span>' : ""}${a.fromActivity ? ' <span style="color:#0369a1">(จากบันทึกกิจกรรม)</span>' : ""}${a.who ? `<div style="font-size:11px;color:#64748b">${e(a.who)}</div>` : ""}`)}${cell(plan)}${cell(actual)}${cell(s.label, `font-weight:700;color:${s.color};white-space:nowrap`)}${cell(next + why)}</tr>`);
   }
   for (const u of d.unreported)
     rows.push(`<tr>${cell(`${e(u.taskName)}${u.plots.length ? ` <b>${e(u.plots.join(", "))}</b>` : ""}${u.assignee ? `<div style="font-size:11px;color:#64748b">ผู้รับผิดชอบ ${e(u.assignee)}</div>` : ""}`)}${cell("—")}${cell('<span style="color:#94a3b8">ไม่ได้รายงาน</span>')}${cell("ไม่มีรายงาน", "font-weight:700;color:#be123c;white-space:nowrap")}${cell("ติดตาม")}</tr>`);

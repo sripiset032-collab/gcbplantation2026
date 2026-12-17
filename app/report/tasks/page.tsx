@@ -11,6 +11,7 @@ import { loadDailyOps } from "@/lib/daily-ops";
 import { dailyOpsBody, opsPrintHeader } from "@/lib/daily-ops-email";
 import { ReportToolbar } from "@/components/tasks/report-toolbar";
 import { ReportMap, type ReportMapPlot } from "@/components/tasks/report-map";
+import { ReportManage, type ManageItem } from "@/components/tasks/report-manage";
 import {
   loadDailyReport,
   PHOTO_STAGE_LABEL,
@@ -52,6 +53,18 @@ export default async function DailyReportPage({
   const d = await loadDailyOps(await createClient(), date);
   const mapUrls = Object.fromEntries(d.maps.map((m) => [m.plantId, `/api/daily-report/map?date=${date}&plant=${m.plantId}`]));
   const body = dailyOpsBody(d, { withMoney: canSeeAll(session.profile.role), baseUrl: "", mapUrls, print: true });
+  const STATUS_TH = { done: "เสร็จ", partial: "บางส่วน", moved: "เลื่อน", skipped: "ไม่ทำ" } as const;
+  const isManager = session.profile.role === "owner" || session.profile.role === "admin";
+  const manage: ManageItem[] = d.activities.map((a) => ({
+    key: a.key,
+    task: a.task,
+    plots: a.plots.join(", "),
+    status: STATUS_TH[a.status],
+    source: a.fromDelivery ? "delivery" : a.fromActivity ? "activity" : "report",
+    reportIds: a.reportIds ?? [],
+    activityGroupId: a.activityGroupIds?.[0] ?? null,
+    canDelete: isManager || (a.reporterIds ?? []).includes(session.userId),
+  }));
   return (
     <div className="min-h-screen bg-slate-100 py-6 print:bg-white print:py-0">
       <style>{`
@@ -74,6 +87,7 @@ export default async function DailyReportPage({
       <article className="rp-sheet ops-sheet mx-auto w-full max-w-[210mm] bg-white p-5 text-slate-800 shadow-sm sm:p-[12mm]">
         <div dangerouslySetInnerHTML={{ __html: opsPrintHeader() + body }} />
       </article>
+      <ReportManage items={manage} date={date} />
     </div>
   );
 }

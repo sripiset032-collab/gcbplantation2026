@@ -308,5 +308,8 @@ export async function deleteTaskReport(id: string): Promise<ActionResult> {
   if (error) return { ok: false, error: thaiDbError(error) };
   if (!data?.length) return { ok: false, error: "ไม่มีสิทธิ์ลบรายการนี้" };
   revalidatePath("/report/tasks");
+  revalidatePath("/tasks/today");
+  revalidatePath("/tasks/day");
+  revalidatePath("/tasks");
   return { ok: true };
 }
