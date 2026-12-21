@@ -7,6 +7,7 @@ import {
   BellRing,
   Building2,
   CalendarCheck,
+  CalendarRange,
   ClipboardList,
   ListChecks,
   Mail,
@@ -102,6 +103,14 @@ const TABS: Tab[] = [
     shortLabel: "รายงานรายวัน",
     icon: Mail,
     roles: ["owner", "executive"],
+    available: true,
+  },
+  {
+    href: "/monthly-report",
+    label: "สรุปรายได้–ค่าใช้จ่ายรายเดือน",
+    shortLabel: "สรุปรายเดือน",
+    icon: CalendarRange,
+    roles: ["owner", "executive", "accounting"],
     available: true,
   },
   {
