@@ -6,6 +6,7 @@ import clsx from "clsx";
 import { Search } from "lucide-react";
 import { setPlantedRai } from "@/app/(app)/tasks/actions";
 import { Button, FormActions, FormError, inputClass } from "@/components/ui/form";
+import { RaiInput } from "@/components/ui/rai-input";
 import type { ScheduleSubPlot } from "@/lib/crop-tasks";
 
 const rai = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 2 });
@@ -95,16 +96,13 @@ export function PlantedAreaForm({ subPlots, onDone }: { subPlots: ScheduleSubPlo
                   </td>
                   <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{rai(s.areaRai)}</td>
                   <td className="px-3 py-1.5 text-right">
-                    <input
-                      aria-label={`ไร่ที่ปลูกจริง ${s.name}`}
-                      type="number"
-                      inputMode="decimal"
-                      min="0"
-                      step="0.01"
-                      className={clsx(inputClass, "ml-auto w-24 py-1.5 text-right")}
+                    <RaiInput
+                      label={`พื้นที่ปลูกจริง ${s.name}`}
+                      size="sm"
+                      className="ml-auto w-60"
                       placeholder="เต็ม"
                       value={v}
-                      onChange={(e) => setValues((m) => ({ ...m, [s.id]: e.target.value }))}
+                      onChange={(nv) => setValues((m) => ({ ...m, [s.id]: nv }))}
                     />
                   </td>
                   <td className={clsx("px-3 py-1.5 text-right tabular-nums", pct !== null && pct < 100 ? "font-semibold text-[#D97706]" : "text-emerald-700")}>{pct === null ? "N/A" : `${pct}%`}</td>

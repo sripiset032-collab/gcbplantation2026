@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useTransition, type FormEvent } from "rea
 import { Camera, LoaderCircle, Search, Trash2, X } from "lucide-react";
 import { saveActivity, type ActivityPlotInput } from "@/app/(app)/activities/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
+import { RaiInput } from "@/components/ui/rai-input";
 import { ACTIVITY_STATUSES, STAGES } from "@/lib/constants";
 import { cutCostOf, type CutCostMap } from "@/lib/cut-cost";
 import { compressImage, formatFileSize } from "@/lib/image-compression";
@@ -294,8 +295,8 @@ export function ActivityForm({
     const planRai = area > 0 ? num(d.planRai) : null;
     const actualRai = area > 0 ? num(d.actualRai) : null;
     // Step 24c: ต้องใส่จำนวนไร่ทุกแปลง เพื่อเทียบแผน
-    if (area > 0 && planRai === null) return `${name}: กรุณาใส่ "ไร่ตามแผน" (พื้นที่ทั้งแปลง ${fmt(area)} ไร่)`;
-    if (area > 0 && actualRai === null) return `${name}: กรุณาใส่ "${isHarvest ? "ไร่ที่ตัด" : "ไร่ที่ทำจริง"}" (ยังไม่ได้ทำใส่ 0)`;
+    if (area > 0 && planRai === null) return `${name}: กรุณาใส่ "พื้นที่ตามแผน" (พื้นที่ทั้งแปลง ${fmt(area)} ไร่)`;
+    if (area > 0 && actualRai === null) return `${name}: กรุณาใส่ "${isHarvest ? "พื้นที่ที่ตัด" : "พื้นที่ที่ทำจริง"}" (ยังไม่ได้ทำใส่ 0)`;
     if (area === 0 && (num(d.planPct) === null || num(d.actualPct) === null)) return `${name}: กรุณาใส่ % แผนและ % ที่ทำจริง (แปลงนี้ยังไม่มีพื้นที่)`;
     const tons = isHarvest ? num(d.tons) : null;
     if (area > 0 && actualRai !== null && actualRai > area * 1.05) {
@@ -558,20 +559,19 @@ export function ActivityForm({
                       <X className="size-4" />
                     </button>
                   </div>
-                  <div className={`grid gap-2 ${isHarvest ? "grid-cols-3" : "grid-cols-2"}`}>
-                    {area > 0 ? (
-                      <>
-                        <SmallNum id={`pr-${id}`} label="ไร่ตามแผน *" value={d.planRai} onChange={(v) => updatePlot(id, { planRai: v })} />
-                        <SmallNum id={`ar-${id}`} label={isHarvest ? "ไร่ที่ตัด *" : "ไร่ที่ทำจริง *"} value={d.actualRai} onChange={(v) => updatePlot(id, { actualRai: v })} />
-                      </>
-                    ) : (
-                      <>
-                        <SmallNum id={`pp-${id}`} label="แผน (%)" value={d.planPct} onChange={(v) => updatePlot(id, { planPct: v })} />
-                        <SmallNum id={`ap-${id}`} label="จริง (%)" value={d.actualPct} onChange={(v) => updatePlot(id, { actualPct: v })} />
-                      </>
-                    )}
-                    {isHarvest && <SmallNum id={`t-${id}`} label="ตัน" value={d.tons} onChange={(v) => updatePlot(id, { tons: v })} />}
-                  </div>
+                  {area > 0 ? (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <RaiField id={`pr-${id}`} label="พื้นที่ตามแผน *" value={d.planRai} onChange={(v) => updatePlot(id, { planRai: v })} />
+                      <RaiField id={`ar-${id}`} label={isHarvest ? "พื้นที่ที่ตัด *" : "พื้นที่ที่ทำจริง *"} value={d.actualRai} onChange={(v) => updatePlot(id, { actualRai: v })} />
+                      {isHarvest && <SmallNum id={`t-${id}`} label="ตัน" value={d.tons} onChange={(v) => updatePlot(id, { tons: v })} />}
+                    </div>
+                  ) : (
+                    <div className={`grid gap-2 ${isHarvest ? "grid-cols-3" : "grid-cols-2"}`}>
+                      <SmallNum id={`pp-${id}`} label="แผน (%)" value={d.planPct} onChange={(v) => updatePlot(id, { planPct: v })} />
+                      <SmallNum id={`ap-${id}`} label="จริง (%)" value={d.actualPct} onChange={(v) => updatePlot(id, { actualPct: v })} />
+                      {isHarvest && <SmallNum id={`t-${id}`} label="ตัน" value={d.tons} onChange={(v) => updatePlot(id, { tons: v })} />}
+                    </div>
+                  )}
                   {(area > 0 || options.workAreasReady) && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
                       {options.workAreasReady && (
@@ -746,6 +746,17 @@ export function ActivityForm({
         </Button>
       </FormActions>
     </form>
+  );
+}
+
+function RaiField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="block text-xs text-slate-600">
+        {label}
+      </label>
+      <RaiInput id={id} label={label.replace(" *", "")} size="sm" value={value} onChange={onChange} />
+    </div>
   );
 }
 

@@ -9,6 +9,7 @@ import { CalendarDays, CalendarRange, CircleCheck, ClipboardList, LoaderCircle, 
 import { submitTaskReport, type ReportPlotInput, type TaskReportInput } from "@/app/(app)/tasks/report-actions";
 import { Modal } from "@/components/ui/modal";
 import { inputClass } from "@/components/ui/form";
+import { RaiInput } from "@/components/ui/rai-input";
 import { KindIcon } from "@/components/tasks/task-ui";
 import { QUESTION } from "@/components/tasks/task-record-form";
 import { PLAN_COLOR } from "@/components/tasks/smart-views";
@@ -394,20 +395,18 @@ function TaskCard({
         <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50/60 p-3">
           <p className="font-semibold text-amber-900">🟡 วันนี้ทำได้กี่ไร่?</p>
           {group.tasks.map((x) => (
-            <label key={x.subPlot.id} className="flex items-center gap-2">
-              {group.tasks.length > 1 && <span className="w-20 shrink-0 text-sm font-medium">{x.subPlot.name}</span>}
-              <input
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="0.25"
-                className={clsx(inputClass, "text-lg")}
-                placeholder={`จาก ${rai(remainRai(x))}`}
-                value={rais[x.subPlot.id] ?? ""}
-                onChange={(e) => setRais((r) => ({ ...r, [x.subPlot.id]: e.target.value }))}
-              />
-              <span className="shrink-0">ไร่</span>
-            </label>
+            <div key={x.subPlot.id} className="flex items-start gap-2">
+              {group.tasks.length > 1 && <span className="w-20 shrink-0 pt-3 text-sm font-medium">{x.subPlot.name}</span>}
+              <div className="min-w-0 flex-1">
+                <RaiInput
+                  label={x.subPlot.name}
+                  size="lg"
+                  value={rais[x.subPlot.id] ?? ""}
+                  onChange={(v) => setRais((r) => ({ ...r, [x.subPlot.id]: v }))}
+                />
+                <span className="block text-xs text-slate-500">จากที่เหลือ {rai(remainRai(x))} ไร่</span>
+              </div>
+            </div>
           ))}
           <label className="flex flex-wrap items-center gap-2 text-sm">
             ส่วนที่เหลือจะทำวันที่

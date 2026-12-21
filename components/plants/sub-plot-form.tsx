@@ -3,6 +3,7 @@
 import { useState, useTransition, type FormEvent } from "react";
 import { saveSubPlot, type SubPlotInput } from "@/app/(app)/plants/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
+import { RaiInput } from "@/components/ui/rai-input";
 
 const CROP_SUGGESTIONS = ["หญ้าเนเปียร์ปากช่อง 1", "หญ้าเนเปียร์สุวรรณภูมิ", "หญ้าเนเปียร์", "ข้าวฟ่างยักษ์", "ซูเปอร์ข้าวฟ่าง"];
 
@@ -91,12 +92,12 @@ export function SubPlotForm({
             ))}
           </datalist>
         </Field>
-        <Field label="พื้นที่ (ไร่)" htmlFor="sp-area">
-          <input id="sp-area" type="number" inputMode="decimal" min={0} step="0.01" value={values.area_rai} onChange={set("area_rai")} className={inputClass} />
+        <Field label="พื้นที่ (ไร่-งาน-ตร.วา)" htmlFor="sp-area">
+          <RaiInput id="sp-area" label="พื้นที่" value={values.area_rai} onChange={(v) => setValues((x) => ({ ...x, area_rai: v }))} />
         </Field>
         {initial.planted_rai !== undefined && (
-          <Field label="ปลูกจริง (ไร่)" htmlFor="sp-planted" hint="ว่าง = ปลูกเต็มพื้นที่ · ใช้เป็นเป้าการตัดให้ครบรอบ">
-            <input id="sp-planted" type="number" inputMode="decimal" min={0} step="0.01" value={values.planted_rai} onChange={set("planted_rai")} className={inputClass} placeholder="เต็มพื้นที่" />
+          <Field label="ปลูกจริง (ไร่-งาน-ตร.วา)" htmlFor="sp-planted" hint="ว่าง = ปลูกเต็มพื้นที่ · ใช้เป็นเป้าการตัดให้ครบรอบ">
+            <RaiInput id="sp-planted" label="ปลูกจริง" placeholder="เต็ม" value={values.planted_rai} onChange={(v) => setValues((x) => ({ ...x, planted_rai: v }))} />
           </Field>
         )}
         <Field label="งบประมาณ (บาท)" htmlFor="sp-budget">

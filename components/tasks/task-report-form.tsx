@@ -8,6 +8,7 @@ import clsx from "clsx";
 import { Camera, LoaderCircle, Plus, Trash2, X } from "lucide-react";
 import { submitTaskReport, type ReportExtraInput, type ReportPlotInput } from "@/app/(app)/tasks/report-actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
+import { RaiInput } from "@/components/ui/rai-input";
 import { ReportCostPicker } from "@/components/tasks/report-cost-picker";
 import { WorkAreaPicker } from "@/components/activities/work-area-picker";
 import { DelayCausePicker } from "@/components/tasks/delay-cause";
@@ -168,20 +169,16 @@ export function TaskReportForm({
             </div>
             {(p.result === "done" || p.result === "partial") && (
               <div className="flex flex-wrap items-center gap-2 text-sm">
-                <label className="flex items-center gap-1.5">
-                  ทำจริง
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="0.01"
-                    min="0"
-                    aria-label={`ไร่ที่ทำจริง ${t.subPlot.name}`}
-                    className={clsx(inputClass, "w-24 py-1.5")}
-                    value={p.actual_rai ?? ""}
-                    onChange={(e) => setPlot(p.sub_plot_id, { actual_rai: e.target.value === "" ? null : Number(e.target.value) })}
+                <div className="flex w-full items-center gap-1.5 sm:w-auto">
+                  <span className="shrink-0">ทำจริง</span>
+                  <RaiInput
+                    label={`พื้นที่ที่ทำจริง ${t.subPlot.name}`}
+                    size="sm"
+                    className="min-w-0 flex-1 sm:w-72"
+                    value={p.actual_rai == null ? "" : String(p.actual_rai)}
+                    onChange={(v) => setPlot(p.sub_plot_id, { actual_rai: v === "" ? null : Number(v) })}
                   />
-                  ไร่
-                </label>
+                </div>
                 <span className="text-xs">
                   <WorkAreaPicker
                     subPlotId={p.sub_plot_id}

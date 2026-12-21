@@ -6,6 +6,7 @@ import { saveDelivery, type DeliveryInput } from "@/app/(app)/deliveries/actions
 import { CustomerForm, customerToInput, nextCustomerCode } from "@/components/customers/customer-form";
 import { FileAttach, type PickedFile } from "@/components/ui/file-attach";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
+import { RaiInput } from "@/components/ui/rai-input";
 import { PRODUCTS } from "@/lib/constants";
 import type { Customer } from "@/lib/customers";
 import type { DeliveriesData } from "@/lib/deliveries";
@@ -321,7 +322,7 @@ export function DeliveryForm({
               <span className="font-normal text-slate-500">· ใช้ภายใน ใบส่งสินค้าลูกค้าไม่เห็นชื่อแปลง</span>
             </legend>
             {split.map((r, i) => (
-              <div key={i} className="flex items-center gap-2">
+              <div key={i} className="flex flex-wrap items-center gap-2 border-b border-emerald-100 pb-2 last:border-0">
                 <select
                   aria-label={`แปลงที่ ${i + 1}`}
                   value={r.sub_plot_id}
@@ -345,14 +346,6 @@ export function DeliveryForm({
                   className={`${inputClass} w-20 shrink-0 text-right tabular-nums sm:w-28`}
                   placeholder="ตัน"
                 />
-                <input
-                  aria-label={`ไร่ที่ตัดของแปลงที่ ${i + 1}`}
-                  inputMode="decimal"
-                  value={r.rai}
-                  onChange={(e) => updateSplit(i, { rai: e.target.value })}
-                  className={`${inputClass} w-16 shrink-0 text-right tabular-nums sm:w-24`}
-                  placeholder="ไร่"
-                />
                 <button
                   type="button"
                   onClick={() => removeSplit(i)}
@@ -361,6 +354,10 @@ export function DeliveryForm({
                 >
                   ×
                 </button>
+                <div className="flex w-full items-center gap-2 pl-1">
+                  <span className="shrink-0 text-xs text-slate-500">พื้นที่ที่ตัด</span>
+                  <RaiInput label={`แปลงที่ ${i + 1}`} size="sm" className="min-w-0 flex-1" value={r.rai} onChange={(v) => updateSplit(i, { rai: v })} />
+                </div>
               </div>
             ))}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -451,7 +448,7 @@ export function DeliveryForm({
         </Field>
         {split.length === 0 && (
           <Field
-            label="จำนวนไร่ที่ตัด (ภายใน · ไม่แสดงในใบส่งสินค้า)"
+            label="พื้นที่ที่ตัด ไร่-งาน-ตร.วา (ภายใน · ไม่แสดงในใบส่งสินค้า)"
             htmlFor="dl-rai"
             className="sm:col-span-2"
             hint={
@@ -460,7 +457,7 @@ export function DeliveryForm({
                 : "ระบบลงการตัด (ตัน + ไร่) ในหน้า กิจกรรม ให้อัตโนมัติ ไม่ต้องกรอกซ้ำ"
             }
           >
-            <input id="dl-rai" inputMode="decimal" value={raiText} onChange={(e) => setRaiText(e.target.value)} className={`${inputClass} text-right tabular-nums sm:max-w-48`} placeholder="เช่น 2.5" />
+            <RaiInput id="dl-rai" label="พื้นที่ที่ตัด" className="sm:max-w-sm" value={raiText} onChange={setRaiText} />
           </Field>
         )}
       </div>
