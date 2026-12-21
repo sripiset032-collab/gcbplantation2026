@@ -223,7 +223,14 @@ export async function runDailyOpsCron(admin: SupabaseClient, today: string, base
   if (!settings.enabled) return { skipped: "disabled" };
   const date = addDay(today, -1);
   const { data: log } = await admin.from("daily_report_sends").select("sent_at").eq("report_date", date).maybeSingle();
-  if ((log as { sent_at: string | null } | null)?.sent_at) return { skipped: `already sent for ${date}` };
+  // Step 49e: a send made DURING that day (e.g. "ส่งให้ทุกคนตอนนี้" in the afternoon) does not count:
+  // the full report still goes out the next morning. Only a send after the day ended blocks a repeat.
+  const sentAt = (log as { sent_at: string | null } | null)?.sent_at;
+  if (sentAt && Date.parse(sentAt) >= Date.parse(`${today}T00:00:00+07:00`)) return { skipped: `already sent for ${date}` };
+  // log first, so a run cut off by the time limit still shows up in "ประวัติการส่ง"
+  await admin.from("daily_report_sends").upsert({ report_date: date, sent_at: null, note: "กำลังส่งอัตโนมัติ 07:00… (ถ้าค้างที่ข้อความนี้ = ทำงานเกินเวลา ส่งไม่ครบ)", updated_at: new Date().toISOString() });
   const r = await sendDailyOpsReport(admin, { date, baseUrl });
+  if (r.skipped || (!r.sent && r.failed.length))
+    await admin.from("daily_report_sends").upsert({ report_date: date, sent_at: null, note: `อัตโนมัติ 07:00: ${r.skipped ?? `ส่งไม่สำเร็จ · ${r.failed.join(" · ")}`}`.slice(0, 500), updated_at: new Date().toISOString() });
   return { date, ...r };
 }
