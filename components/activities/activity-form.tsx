@@ -162,6 +162,8 @@ export function ActivityForm({
   const nameOf = useMemo(() => new Map(options.subPlots.map((s) => [s.id, s.name])), [options.subPlots]);
   const selected = useMemo(() => new Set(values.plots.map((p) => p.sub_plot_id)), [values.plots]);
   const isHarvest = values.stage_index === HARVEST_STAGE;
+  // Step 54: การตัดบันทึกจากใบส่งมอบเท่านั้น · รายการเก็บเกี่ยวเก่าที่บันทึกเองยังแก้/ลบได้
+  const oldManualHarvest = initial.stage_index === HARVEST_STAGE && Boolean(initial.group_id || initial.legacy_id);
   const isWatering = isWateringTask(values.task_name);
   // รอบให้น้ำปัจจุบันของแต่ละแปลง ไม่นับรายการที่กำลังแก้
   const water = useMemo(
@@ -314,6 +316,10 @@ export function ActivityForm({
   function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    if (isHarvest && !oldManualHarvest) {
+      setError("การตัด/เก็บเกี่ยวบันทึกได้เฉพาะที่หน้า ส่งมอบลูกค้า เพื่อไม่ให้บันทึกซ้ำ");
+      return;
+    }
     if (!values.plots.length) {
       setError("กรุณาเลือกแปลงย่อยอย่างน้อย 1 แปลง");
       return;
@@ -417,11 +423,28 @@ export function ActivityForm({
             className={inputClass}
           >
             {STAGES.map((name, i) => (
-              <option key={name} value={i}>
+              <option key={name} value={i} disabled={i === HARVEST_STAGE && !oldManualHarvest}>
                 {i + 1}. {name}
+                {i === HARVEST_STAGE && !oldManualHarvest ? " (บันทึกที่หน้าส่งมอบลูกค้า)" : ""}
               </option>
             ))}
           </select>
+          {oldManualHarvest ? (
+            <p className="mt-1.5 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800">
+              รายการเก็บเกี่ยวนี้บันทึกเองก่อนมีกฎใหม่ อาจซ้ำกับการส่งมอบ ถ้าซ้ำให้ลบรายการนี้ · การตัดครั้งใหม่ให้บันทึกที่{" "}
+              <a href="/deliveries" className="font-medium underline">
+                ส่งมอบลูกค้า
+              </a>
+            </p>
+          ) : (
+            <p className="mt-1.5 text-xs text-slate-500">
+              การตัด/เก็บเกี่ยวบันทึกได้เฉพาะที่{" "}
+              <a href="/deliveries" className="font-medium text-emerald-700 underline">
+                ส่งมอบลูกค้า
+              </a>{" "}
+              ระบบจะลงกิจกรรมเก็บเกี่ยวให้อัตโนมัติ
+            </p>
+          )}
         </Field>
         <Field label="ชื่อกิจกรรม" htmlFor="act-task" required className="sm:col-span-2">
           <input

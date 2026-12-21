@@ -118,6 +118,27 @@ async function linkedToDelivery(
   return !error && Boolean(data?.length);
 }
 
+/** Stage index of เก็บเกี่ยว */
+const HARVEST_STAGE = 3;
+const HARVEST_ONLY =
+  "การตัด/เก็บเกี่ยวบันทึกได้เฉพาะที่หน้า ส่งมอบลูกค้า (ระบบลงกิจกรรมเก็บเกี่ยวให้อัตโนมัติ) เพื่อไม่ให้บันทึกซ้ำ";
+
+/**
+ * Step 54: a harvest is recorded only through a delivery. A new manual harvest, or turning another
+ * activity into a harvest, is refused; an older manual harvest can still be edited or deleted.
+ */
+async function harvestAllowed(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  groupId: string | null,
+  legacyId: string | null,
+): Promise<boolean> {
+  if (!groupId && !legacyId) return false;
+  const q = supabase.from("activities").select("stage_index").limit(50);
+  const { data, error } = await (groupId ? q.eq("group_id", groupId) : q.eq("id", legacyId ?? ""));
+  if (error || !data?.length) return false;
+  return (data as { stage_index: number | null }[]).every((r) => r.stage_index === HARVEST_STAGE);
+}
+
 const rpcMissing = (code?: string) => code === "PGRST202" || code === "42883";
 
 export type SaveActivityResult = { ok: true; groupId: string | null } | { ok: false; error: string; groupId?: string };
@@ -143,6 +164,8 @@ export async function saveActivity(input: ActivityInput): Promise<SaveActivityRe
   const supabase = await createClient();
   if (await linkedToDelivery(supabase, input.group_id, input.legacy_id))
     return { ok: false, error: LINKED };
+  if (input.stage_index === HARVEST_STAGE && !(await harvestAllowed(supabase, input.group_id, input.legacy_id)))
+    return { ok: false, error: HARVEST_ONLY };
   const withAreas = input.plots.filter((p) => p.work_areas !== undefined);
   const { data: groupId, error } = await supabase.rpc("save_activity_group", {
     p_group: input.group_id,
