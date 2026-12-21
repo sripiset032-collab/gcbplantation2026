@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { TargetsModal } from "@/components/activities/targets-modal";
 import clsx from "clsx";
-import { BarChart3, ClipboardList, Droplets, LayoutGrid, Plus, Sprout, Target, Wallet, Wheat } from "lucide-react";
+import { BarChart3, ClipboardList, Droplets, LayoutGrid, Plus, Scissors, Sprout, Target, Wallet, Wheat } from "lucide-react";
 import { deleteActivity } from "@/app/(app)/activities/actions";
 import { findDuplicates } from "@/components/activities/activity-list";
 import { isWateringTask, wateringStatus, type WateringRecord } from "@/lib/watering";
@@ -53,11 +54,14 @@ export function ActivitiesView({
   data,
   scopeName,
   role,
+  pendingCuts = null,
   userId,
 }: {
   data: ActivitiesData;
   scopeName: string;
   role: Role;
+  /** Step 55: การตัดรออนุมัติ · null = ยังไม่ได้รัน SQL */
+  pendingCuts?: number | null;
   userId: string;
 }) {
   const router = useRouter();
@@ -293,6 +297,21 @@ export function ActivitiesView({
           </div>
         }
       />
+
+      {pendingCuts !== null && (pendingCuts > 0 || role === "owner") && (
+        <Link
+          href="/activities/cut-review"
+          className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${pendingCuts > 0 ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100" : "border-[#E2E8F0] bg-white text-slate-600 hover:bg-slate-50"}`}
+        >
+          <span className="flex items-center gap-2">
+            <Scissors className="size-4" aria-hidden />
+            {pendingCuts > 0
+              ? `การตัดรอ Project manager อนุมัติ ${pendingCuts} รายการ (ยังไม่นับในพื้นที่ตัด)`
+              : "รออนุมัติการตัด / รวมรายการเก็บเกี่ยวที่ซ้ำกับใบส่งมอบ"}
+          </span>
+          <span className="font-semibold underline">เปิดดู</span>
+        </Link>
+      )}
 
       {noPlots && (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">

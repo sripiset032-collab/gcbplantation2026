@@ -6,6 +6,8 @@ import { createClient } from "@/lib/supabase/server";
 import { ACTIVITY_STATUSES } from "@/lib/constants";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
+import { canLogWork, isPM, PM_ONLY_ERROR } from "@/lib/roles";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 /** One sub-plot inside an activity (step 20: an activity can cover many plots) */
 export interface ActivityPlotInput {
@@ -121,10 +123,10 @@ async function linkedToDelivery(
 /** Stage index of เก็บเกี่ยว */
 const HARVEST_STAGE = 3;
 const HARVEST_ONLY =
-  "การตัด/เก็บเกี่ยวบันทึกได้เฉพาะที่หน้า ส่งมอบลูกค้า (ระบบลงกิจกรรมเก็บเกี่ยวให้อัตโนมัติ) เพื่อไม่ให้บันทึกซ้ำ";
+  "การตัดใหม่ต้องส่งให้ Project manager อนุมัติ (กด ส่งให้ PM อนุมัติ) หรือบันทึกที่หน้า ส่งมอบลูกค้า เพื่อไม่ให้บันทึกซ้ำ";
 
 /**
- * Step 54: a harvest is recorded only through a delivery. A new manual harvest, or turning another
+ * Step 54/55: a harvest is recorded through a delivery, or as a cut request a Project manager approves. A new manual harvest, or turning another
  * activity into a harvest, is refused; an older manual harvest can still be edited or deleted.
  */
 async function harvestAllowed(
@@ -147,6 +149,11 @@ const WORK_AREAS_SQL = "ยังไม่ได้รัน SQL ของ step 
 const DETAILS_SQL = "ยังไม่ได้รัน SQL ของ step 29b (step29b-activity-details.sql) ใน Supabase";
 
 export async function saveActivity(input: ActivityInput): Promise<SaveActivityResult> {
+  return saveActivityCore(input, false);
+}
+
+/** allowHarvest: only for a cut request the Project manager approved (step 55) */
+async function saveActivityCore(input: ActivityInput, allowHarvest: boolean): Promise<SaveActivityResult> {
   const { userId } = await requireSession();
   const problem = validate(input);
   if (problem) return { ok: false, error: problem };
@@ -164,7 +171,7 @@ export async function saveActivity(input: ActivityInput): Promise<SaveActivityRe
   const supabase = await createClient();
   if (await linkedToDelivery(supabase, input.group_id, input.legacy_id))
     return { ok: false, error: LINKED };
-  if (input.stage_index === HARVEST_STAGE && !(await harvestAllowed(supabase, input.group_id, input.legacy_id)))
+  if (input.stage_index === HARVEST_STAGE && !allowHarvest && !(await harvestAllowed(supabase, input.group_id, input.legacy_id)))
     return { ok: false, error: HARVEST_ONLY };
   const withAreas = input.plots.filter((p) => p.work_areas !== undefined);
   const { data: groupId, error } = await supabase.rpc("save_activity_group", {
@@ -288,5 +295,181 @@ export async function saveOperationTargets(input: TargetsInput): Promise<ActionR
     .upsert({ ...input, updated_by: userId, updated_at: new Date().toISOString() }, { onConflict: "plant_id" });
   if (error) return { ok: false, error: error.code === "42P01" || error.code === "PGRST205" ? DETAILS_SQL : thaiDbError(error) };
   revalidatePath("/activities");
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Step 55: การตัดจากหน้ากิจกรรม = คำขอรอ Project manager อนุมัติ / รวมกับใบส่งมอบ
+// ---------------------------------------------------------------------------
+
+const CUT_SQL = "ยังไม่ได้รัน SQL ของ step 55 (step55-cut-requests.sql) ใน Supabase";
+const tableMissing = (code?: string) => code === "42P01" || code === "PGRST205" || rpcMissing(code);
+const round2 = (x: number) => Math.round(x * 100) / 100;
+
+function refreshCuts() {
+  refresh();
+  revalidatePath("/activities/cut-review");
+  revalidatePath("/map");
+}
+
+/** Admin / staff / PM: ส่งการตัดให้ PM อนุมัติ (ยังไม่เข้าตารางกิจกรรม) */
+export async function submitCutRequest(input: ActivityInput): Promise<SaveActivityResult> {
+  const { userId, profile } = await requireSession();
+  if (!canLogWork(profile.role)) return { ok: false, error: NO_PERMISSION };
+  if (input.group_id || input.legacy_id) return { ok: false, error: "การตัดที่ส่งขออนุมัติต้องเป็นรายการใหม่" };
+  const req: ActivityInput = { ...input, stage_index: HARVEST_STAGE };
+  delete req.expense_ids;
+  const problem = validate(req);
+  if (problem) return { ok: false, error: problem };
+  const rai = req.plots.reduce((s, p) => s + (p.actual_rai ?? 0), 0);
+  const supabase = await createClient();
+  const { error } = await supabase.from("cut_requests").insert({
+    plant_id: req.plant_id,
+    actual_date: req.actual_date || null,
+    task_name: req.task_name.trim(),
+    sub_plot_ids: req.plots.map((p) => p.sub_plot_id),
+    total_rai: rai > 0 ? round2(rai) : null,
+    payload: req,
+    created_by: userId,
+  });
+  if (error) return { ok: false, error: tableMissing(error.code) ? CUT_SQL : thaiDbError(error) };
+  refreshCuts();
+  return { ok: true, groupId: null };
+}
+
+interface CutRequestRow {
+  id: string;
+  plant_id: string;
+  status: string;
+  payload: ActivityInput;
+  created_by: string | null;
+}
+
+async function pendingRequest(id: string): Promise<CutRequestRow | string> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("cut_requests")
+    .select("id, plant_id, status, payload, created_by")
+    .eq("id", id)
+    .maybeSingle<CutRequestRow>();
+  if (error) return tableMissing(error.code) ? CUT_SQL : thaiDbError(error);
+  if (!data || data.status !== "pending") return "ไม่พบคำขอ หรือคำขอนี้ถูกอนุมัติ/ไม่อนุมัติไปแล้ว";
+  return data;
+}
+
+/** PM: อนุมัติแยก (ตัดแล้วยังไม่ได้ส่ง) → สร้างกิจกรรมเก็บเกี่ยวจากข้อมูลในคำขอ */
+export async function approveCutRequest(id: string, note = ""): Promise<ActionResult> {
+  const { profile } = await requireSession();
+  if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
+  const r = await pendingRequest(id);
+  if (typeof r === "string") return { ok: false, error: r };
+  const payload: ActivityInput = { ...r.payload, group_id: null, legacy_id: null, stage_index: HARVEST_STAGE };
+  const res = await saveActivityCore(payload, true);
+  const gid = res.ok ? res.groupId : res.groupId ?? null;
+  if (!gid) return { ok: false, error: res.ok ? "บันทึกกิจกรรมไม่สำเร็จ" : res.error };
+  // คนบันทึกยังเป็นเจ้าของกิจกรรม (ไม่ใช่ PM ที่กดอนุมัติ)
+  if (r.created_by) {
+    try {
+      await createAdminClient().from("activities").update({ created_by: r.created_by }).eq("group_id", gid);
+    } catch {
+      // ไม่มี service key: กิจกรรมยังบันทึกแล้ว เพียงแต่ชื่อผู้บันทึกเป็น PM
+    }
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("close_cut_request", { p_request: id, p_status: "approved", p_group: gid, p_note: note });
+  refreshCuts();
+  if (error) return { ok: false, error: `สร้างกิจกรรมแล้ว แต่ปิดคำขอไม่สำเร็จ: ${thaiDbError(error)}` };
+  return res.ok ? { ok: true } : { ok: false, error: `อนุมัติแล้ว แต่ ${res.error}` };
+}
+
+/** PM: ไม่อนุมัติ */
+export async function rejectCutRequest(id: string, note = ""): Promise<ActionResult> {
+  const { profile } = await requireSession();
+  if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("close_cut_request", { p_request: id, p_status: "rejected", p_group: null, p_note: note });
+  if (error) return { ok: false, error: rpcMissing(error.code) ? CUT_SQL : thaiDbError(error) };
+  refreshCuts();
+  return { ok: true };
+}
+
+/** คนบันทึก (หรือ PM): ยกเลิกคำขอที่ยังรออนุมัติ */
+export async function deleteCutRequest(id: string): Promise<ActionResult> {
+  await requireSession();
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("cut_requests").delete().eq("id", id).eq("status", "pending").select("id");
+  if (error) return { ok: false, error: tableMissing(error.code) ? CUT_SQL : thaiDbError(error) };
+  if (!data?.length) return { ok: false, error: "ยกเลิกไม่ได้ (อนุมัติไปแล้ว หรือไม่ใช่คำขอของคุณ)" };
+  refreshCuts();
+  return { ok: true };
+}
+
+export type RaiFrom = "activity" | "delivery";
+
+/**
+ * PM: รวมคำขอกับใบส่งมอบ · ไร่ตาม raiFrom · ตันจากใบส่งมอบ · วงพื้นที่และรูปรวมกัน
+ * แปลงในคำขอที่ไม่อยู่ในใบส่งมอบนี้ จะกลับเป็นคำขอใหม่ (รออนุมัติ) ให้รวมกับใบอื่นหรืออนุมัติแยก
+ */
+export async function mergeCutRequest(id: string, deliveryId: string, raiFrom: RaiFrom): Promise<ActionResult & { left?: number }> {
+  const { profile } = await requireSession();
+  if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
+  const r = await pendingRequest(id);
+  if (typeof r === "string") return { ok: false, error: r };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("merge_cut_request", {
+    p_request: id,
+    p_delivery: deliveryId,
+    p_rai_from: raiFrom,
+  });
+  if (error) return { ok: false, error: rpcMissing(error.code) ? CUT_SQL : thaiDbError(error) };
+  const left = new Set((data as string[] | null) ?? []);
+  if (left.size) {
+    const plots = r.payload.plots.filter((p) => left.has(p.sub_plot_id));
+    const rai = plots.reduce((s, p) => s + (p.actual_rai ?? 0), 0);
+    let failed = false;
+    try {
+      const { error: e } = await createAdminClient()
+        .from("cut_requests")
+        .insert({
+          plant_id: r.plant_id,
+          actual_date: r.payload.actual_date || null,
+          task_name: r.payload.task_name,
+          sub_plot_ids: plots.map((p) => p.sub_plot_id),
+          total_rai: rai > 0 ? round2(rai) : null,
+          payload: { ...r.payload, plots },
+          created_by: r.created_by,
+        });
+      failed = Boolean(e);
+    } catch {
+      failed = true;
+    }
+    if (failed) {
+      refreshCuts();
+      return { ok: false, error: `รวมแล้ว แต่มี ${left.size} แปลงที่ไม่อยู่ในใบส่งมอบนี้ สร้างคำขอใหม่ไม่สำเร็จ กรุณาบันทึกแปลงนั้นใหม่` };
+    }
+  }
+  refreshCuts();
+  revalidatePath("/deliveries");
+  return { ok: true, left: left.size };
+}
+
+/** PM: รวมรายการเก็บเกี่ยวที่บันทึกเองไว้ก่อน (ซ้ำกับใบส่งมอบ) แล้วลบรายการนั้น */
+export async function mergeManualHarvest(
+  target: { groupId: string | null; legacyId: string | null },
+  deliveryId: string,
+  raiFrom: RaiFrom,
+): Promise<ActionResult> {
+  const { profile } = await requireSession();
+  if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("merge_manual_harvest", {
+    p_group: target.groupId,
+    p_legacy_id: target.legacyId,
+    p_delivery: deliveryId,
+    p_rai_from: raiFrom,
+  });
+  if (error) return { ok: false, error: rpcMissing(error.code) ? CUT_SQL : thaiDbError(error) };
+  refreshCuts();
+  revalidatePath("/deliveries");
   return { ok: true };
 }
