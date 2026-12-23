@@ -3,15 +3,17 @@
 import { randomInt } from "crypto";
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
-import { deliveryLineMessage, loadLineLink } from "@/lib/delivery-line";
+import { dayPlanLineMessage } from "@/lib/day-plan-line";
+import { loadLineLink } from "@/lib/delivery-line";
 import { appBaseUrl } from "@/lib/email";
 import { NO_PERMISSION, type ActionResult } from "@/lib/errors";
+import { todayInBangkok } from "@/lib/format";
 import { lineConfig, pushLine } from "@/lib/line";
 import { createAdminClient, serviceKeyStatus } from "@/lib/supabase/admin";
 import { sendTaskDigest } from "@/lib/task-line";
 import { isPM } from "@/lib/roles";
 
-const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 13 (step13-line.sql) ใน Supabase";
+const NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 61 (step61-line-day-plan.sql) ใน Supabase";
 const NO_SERVICE_KEY = "ยังไม่ได้ตั้งค่า SUPABASE_SERVICE_ROLE_KEY ใน Vercel";
 const CODE_MINUTES = 30;
 
@@ -56,23 +58,31 @@ export async function sendLineTest(): Promise<ActionResult> {
   if (!link.ready) return { ok: false, error: NOT_READY };
   if (!link.groupId) return { ok: false, error: "ยังไม่ได้เชื่อมกลุ่ม LINE" };
 
-  const baseUrl = await appBaseUrl();
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
-  const sample = deliveryLineMessage({
-    dnNumber: "ตัวอย่าง (ทดสอบ)",
-    customerName: "ลูกค้าตัวอย่าง",
-    customerCode: null,
-    phone: "081-234-5678",
-    product: "หญ้าสดสับ",
-    weightTons: 12.5,
-    pricePerTon: 1000,
-    totalAmount: 12500,
-    deliveryDate: today,
-    origin: "ห้วยแร่ · A1-1",
-    createdBy: profile.full_name || "",
-    dnUrl: baseUrl.startsWith("https://") ? `${baseUrl}/deliveries` : null,
+  const today = todayInBangkok();
+  const sample = dayPlanLineMessage({
+    date: today,
+    today,
+    rows: [{ icon: "✂️", name: "ตัดหญ้า (ตัวอย่าง)", where: "ห้วยแร่ · A1-3", target: "25 ตัน", who: `${profile.full_name || "ผู้รับผิดชอบ"} และทีม`, note: "", late: false }],
+    unassigned: 0,
+    note: "ข้อความทดสอบ ยังไม่ใช่แผนงานจริง",
+    baseUrl: await appBaseUrl(),
   });
   return pushLine(link.groupId, [{ type: "text", text: "🔔 ทดสอบการแจ้งเตือนจาก GCB Plantation" }, sample]);
+}
+
+/** Step 61: PM chooses what else goes to the group. Off by default: sales carry customer phone numbers and prices. */
+export async function setLineNotify(kind: "sales" | "reports", on: boolean): Promise<ActionResult> {
+  const { profile } = await requireSession();
+  if (!isPM(profile.role)) return { ok: false, error: NO_PERMISSION };
+  if (serviceKeyStatus() !== "ok") return { ok: false, error: NO_SERVICE_KEY };
+  const { data, error } = await createAdminClient()
+    .from("line_settings")
+    .update({ [kind === "sales" ? "notify_sales" : "notify_reports"]: Boolean(on), updated_at: new Date().toISOString() })
+    .eq("id", 1)
+    .select("id");
+  if (error || !data?.length) return { ok: false, error: NOT_READY };
+  revalidatePath("/settings");
+  return { ok: true };
 }
 
 /** Owner: turn the daily task summary (07:00) on or off. */
@@ -85,7 +95,7 @@ export async function setTaskReminders(on: boolean): Promise<ActionResult> {
     .update({ task_reminders: on, updated_at: new Date().toISOString() })
     .eq("id", 1)
     .select("id");
-  if (error || !data?.length) return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 17 (step17-crop-tasks.sql) ใน Supabase" };
+  if (error || !data?.length) return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 61 (step61-line-day-plan.sql) ใน Supabase" };
   revalidatePath("/settings");
   return { ok: true };
 }

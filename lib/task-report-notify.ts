@@ -79,7 +79,7 @@ ${rowsHtml}</table>
   let lineSent = false;
   if (lineConfig().hasToken) {
     const link = await loadLineLink().catch(() => null);
-    if (link?.groupId) {
+    if (link?.groupId && link.notifyReports) {
       const body: LineMessage[] = lines.slice(0, 10).map((l) => ({
         type: "box",
         layout: "vertical",

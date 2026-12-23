@@ -8,6 +8,9 @@ import { createClient } from "@/lib/supabase/server";
 import { parseDayPlan } from "@/lib/day-plan";
 import { dayTasks } from "@/lib/day-plan-tasks";
 import { loadPeopleOptions } from "@/lib/task-people";
+import { loadLineLink } from "@/lib/delivery-line";
+import { lineConfig } from "@/lib/line";
+import { serviceKeyStatus } from "@/lib/supabase/admin";
 import { DayPlanView } from "@/components/tasks/day-plan-view";
 
 export const metadata: Metadata = { title: "แผนรายวัน" };
@@ -19,10 +22,11 @@ export default async function DayPlanPage({ searchParams }: { searchParams: Prom
   const today = todayInBangkok();
   const date = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : addDays(today, 1);
   const supabase = await createClient();
-  const [data, people, planRes] = await Promise.all([
+  const [data, people, planRes, link] = await Promise.all([
     loadCropTasks(supabase, { today }),
     loadPeopleOptions(supabase),
     supabase.from("crop_day_plans").select("*").eq("plan_date", date).maybeSingle(),
+    lineConfig().hasToken && serviceKeyStatus() === "ok" ? loadLineLink().catch(() => null) : null,
   ]);
   return (
     <DayPlanView
@@ -35,6 +39,7 @@ export default async function DayPlanPage({ searchParams }: { searchParams: Prom
       people={people.map((p) => ({ id: p.id, name: p.name, hasEmail: Boolean(p.email) }))}
       plan={planRes.error ? null : parseDayPlan(planRes.data as Record<string, unknown> | null)}
       ready={!planRes.error}
+      lineGroup={link?.groupId ? link.groupName || "กลุ่มที่เชื่อมไว้" : null}
       plotsWithDates={data.subPlots.filter((s) => s.plantingDate || s.planDate).length}
       plotsTotal={data.subPlots.length}
     />

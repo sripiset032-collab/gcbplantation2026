@@ -90,7 +90,7 @@ export async function POST(request: Request) {
           })
           .eq("id", 1);
         await replyLine(ev.replyToken, [
-          text(`เชื่อมกลุ่ม${name ? ` "${name}"` : "นี้"} กับ GCB Plantation แล้ว ✅\nทุกครั้งที่บันทึกการขาย/ส่งมอบใหม่ จะแจ้งเข้ากลุ่มนี้`),
+          text(`เชื่อมกลุ่ม${name ? ` "${name}"` : "นี้"} กับ GCB Plantation แล้ว ✅\nแผนงานรายวันจะแจ้งเข้ากลุ่มนี้ทุกเช้าประมาณ 7 โมง และทุกครั้งที่กดส่งแผนให้ทีม`),
         ]);
       }
     } catch {

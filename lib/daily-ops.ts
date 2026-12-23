@@ -10,7 +10,7 @@ import type { DayExtra } from "@/lib/day-plan";
 import type { PolygonGeometry } from "@/lib/geo";
 import { loadDailyReport, type DailyReport, type ReportPhoto, type TaskReportRow } from "@/lib/task-reports";
 import { loadGroupCosts } from "@/lib/task-costs";
-import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
+import { cleanCircles, isStumpTask, type WorkCircle } from "@/lib/work-areas";
 import { loadDailyTargets, type DailyTargets } from "@/lib/daily-targets";
 
 /** step 57: map colours by result (green done, amber partial, red planned but not done) */
@@ -23,18 +23,21 @@ export const PLAN_STYLE: Record<string, { label: string; icon: string; bar: stri
   fertilizer: { label: "ให้ปุ๋ย", icon: "🌱", bar: "#9333EA", soft: "#F3E8FF", text: "#7E22CE" },
   replant: { label: "ปลูกซ่อม", icon: "🌿", bar: "#0D9488", soft: "#CCFBF1", text: "#0F766E" },
   planting: { label: "ปลูกใหม่", icon: "🌾", bar: "#16A34A", soft: "#DCFCE7", text: "#15803D" },
+  soil: { label: "ไถ/เตรียมดิน", icon: "🚜", bar: "#7C2D12", soft: "#FFEDE5", text: "#7C2D12" },
   other: { label: "งานอื่นๆ", icon: "📋", bar: "#64748B", soft: "#F1F5F9", text: "#475569" },
 };
-export const PLAN_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "other"];
+export const PLAN_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "soil", "other"];
 
 /** Plan type of a task typed by hand (งานนอกแผน) from its name. */
 export function guessPlanType(name: string): string {
+  if (isStumpTask(name)) return "stump";
+  if (/^\s*(ไถ|เตรียมดิน)/.test(name)) return "soil";
   if (/ตัด|เก็บเกี่ยว/.test(name)) return "cut";
   if (/น้ำ/.test(name)) return "water";
-  if (/ตอ/.test(name)) return "stump";
   if (/ปุ๋ย/.test(name)) return "fertilizer";
   if (/ซ่อม/.test(name)) return "replant";
   if (/ปลูก/.test(name)) return "planting";
+  if (/ไถ|เตรียมดิน/.test(name)) return "soil";
   return "other";
 }
 

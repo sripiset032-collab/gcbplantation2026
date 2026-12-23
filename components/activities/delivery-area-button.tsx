@@ -6,7 +6,7 @@ import { LoaderCircle } from "lucide-react";
 import { WorkAreaPicker } from "@/components/activities/work-area-picker";
 import { saveActivityWorkAreas, saveDeliveryWorkAreas } from "@/app/(app)/activities/work-area-actions";
 import type { ActivityEntry } from "@/lib/activities";
-import type { WorkCircle } from "@/lib/work-areas";
+import { workTypeOf, type WorkCircle } from "@/lib/work-areas";
 
 /**
  * Step 48: "วาดพื้นที่ตัด" on a harvest row that came from a delivery.
@@ -23,7 +23,7 @@ export function DeliveryAreaButton({ entry }: { entry: ActivityEntry }) {
   const groupId = entry.groupId;
   if (!deliveryId && !groupId) return null;
   const many = entry.plots.length > 1;
-  const isCut = Boolean(deliveryId) || entry.stageIndex === 3 || /ตัด|เก็บเกี่ยว/.test(entry.taskName);
+  const isCut = Boolean(deliveryId) || entry.stageIndex === 3 || workTypeOf(entry.taskName) === "cut";
   const word = isCut ? "วาดพื้นที่ตัด" : "วาดพื้นที่ทำงาน";
 
   return (

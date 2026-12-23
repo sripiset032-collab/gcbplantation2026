@@ -14,9 +14,9 @@ export const maxDuration = 60;
 
 /**
  * Vercel Cron (vercel.json) calls this every morning 07:00 Bangkok with `Authorization: Bearer <CRON_SECRET>`.
+ * Step 61: today's plan to the LINE group first (only when the LINE bot is set up)
  * Step 40: 1) email "งานวันนี้" to each assignee (+ whole list to owners)
  *          2) Mondays: email the week plan, unless someone already sent it this week
- *          3) LINE group summary (only when the LINE bot is set up)
  */
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET?.trim();
@@ -30,6 +30,9 @@ export async function GET(request: NextRequest) {
   const admin = createAdminClient();
   const today = todayInBangkok();
   const out: Record<string, unknown> = { today };
+
+  // LINE first: one quick request, so slow emails below cannot use up the time limit before it
+  out.line = await sendTaskDigest(base).catch((e) => ({ ok: false, error: String(e) }));
 
   try {
     const data = await loadCropTasks(admin, { today });
@@ -53,6 +56,5 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  out.line = await sendTaskDigest(base).catch((e) => ({ ok: false, error: String(e) }));
   return NextResponse.json({ ok: true, ...out });
 }

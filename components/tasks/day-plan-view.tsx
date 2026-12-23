@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import clsx from "clsx";
-import { CalendarDays, ChevronLeft, ChevronRight, LoaderCircle, Plus, Send, Trash2 } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, LoaderCircle, MessageCircle, Plus, Send, Trash2 } from "lucide-react";
 import { saveDayPlan } from "@/app/(app)/tasks/day-actions";
 import { inputClass } from "@/components/ui/form";
 import { PLAN_COLOR } from "@/components/tasks/smart-views";
@@ -60,6 +60,7 @@ export function DayPlanView({
   ready,
   plotsWithDates,
   plotsTotal,
+  lineGroup,
 }: {
   date: string;
   today: string;
@@ -71,6 +72,8 @@ export function DayPlanView({
   ready: boolean;
   plotsWithDates: number;
   plotsTotal: number;
+  /** linked LINE group name; null = not linked */
+  lineGroup: string | null;
 }) {
   const router = useRouter();
   // one line per task + source (plots of the same task go to one person)
@@ -104,6 +107,7 @@ export function DayPlanView({
   const [note, setNote] = useState(plan?.note ?? "");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [withLine, setWithLine] = useState(true);
   const [pending, start] = useTransition();
 
   const go = (d: string) => router.push(`/tasks/day?date=${d}`);
@@ -111,7 +115,7 @@ export function DayPlanView({
   const setExtra = (id: string, patch: Partial<ExtraRow>) => setExtras((xs) => xs.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   const chosen = Object.values(who).filter(Boolean).length + extras.filter((e) => e.task_name.trim() && e.assignee_ids?.length).length;
 
-  function submit(send: boolean) {
+  function submit(send: boolean, line: boolean) {
     setError(null);
     setNotice(null);
     start(async () => {
@@ -119,6 +123,7 @@ export function DayPlanView({
         date,
         note,
         send,
+        line,
         assign: groups.flatMap(([k, list]) => list.map((t) => ({ key: t.key, assignee_id: who[k] ?? "" }))),
         extras: extras
           .filter((e) => e.task_name.trim() && (e.assignee_ids?.length || e.qtyStr.trim() || e.sub_plot_id || e.team?.trim()))
@@ -126,10 +131,13 @@ export function DayPlanView({
       });
       if (!r.ok) return setError(r.error);
       router.refresh();
+      if (r.lineError) setError(`${send ? "ส่งอีเมลแล้ว แต่" : "บันทึกแผนแล้ว แต่"}ส่ง LINE ไม่ได้: ${r.lineError}`);
       setNotice(
         send
           ? `ส่งแผน${dayLabel(date)}แล้ว ${r.sent ?? 0} คน${r.failed?.length ? ` · ส่งไม่ได้: ${r.failed.join(", ")}` : ""}${r.unassigned ? ` · ยังไม่มีคนรับ ${r.unassigned} งาน` : ""}${r.lineNote ? ` · ${r.lineNote}` : ""}`
-          : "บันทึกแผนแล้ว (ยังไม่ได้ส่งอีเมล)",
+          : r.lineNote
+            ? `บันทึกแผนและ${r.lineNote} (ไม่ได้ส่งอีเมล)`
+            : "บันทึกแผนแล้ว (ยังไม่ได้ส่งให้ทีม)",
       );
     });
   }
@@ -315,6 +323,35 @@ export function DayPlanView({
         <textarea id="day-note" rows={2} className={clsx(inputClass, "mt-2")} placeholder="เช่น เริ่มงาน 07:30 รวมที่โรงเก็บเครื่อง" value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
       </section>
 
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h2 className="flex items-center gap-2 font-semibold text-slate-900">
+          <MessageCircle className="size-5 text-[#06c755]" aria-hidden /> 4. แจ้งเข้ากลุ่ม LINE
+        </h2>
+        {lineGroup ? (
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="size-5 accent-[#166534]" checked={withLine} onChange={(e) => setWithLine(e.target.checked)} />
+              ส่งเข้ากลุ่ม “{lineGroup}” พร้อมอีเมลตอนกดส่งแผนให้ทีม
+            </label>
+            <button
+              type="button"
+              disabled={pending || !ready}
+              onClick={() => submit(false, true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-[#06c755] bg-white px-4 py-2 text-sm font-semibold text-[#04833a] disabled:opacity-60"
+            >
+              <Send className="size-4" aria-hidden /> ส่งเข้า LINE อย่างเดียว
+            </button>
+          </div>
+        ) : (
+          <p className="mt-1 text-sm text-slate-500">
+            ยังไม่ได้เชื่อมกลุ่ม LINE ·{" "}
+            <Link href="/settings#line" className="font-medium text-emerald-700 underline">
+              ไปตั้งค่า LINE
+            </Link>
+          </p>
+        )}
+      </section>
+
       {error && <p className="rounded-xl bg-red-50 px-4 py-2.5 text-sm font-medium text-red-700">{error}</p>}
       {notice && (
         <p role="status" className="rounded-xl bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800">
@@ -323,10 +360,10 @@ export function DayPlanView({
       )}
 
       <div className="sticky bottom-3 z-10 grid gap-2 rounded-2xl bg-white/90 p-2 shadow-lg backdrop-blur sm:grid-cols-[2fr_1fr]">
-        <button type="button" disabled={pending || !ready} onClick={() => submit(true)} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#166534] py-3 font-bold text-white disabled:opacity-60">
+        <button type="button" disabled={pending || !ready} onClick={() => submit(true, Boolean(lineGroup) && withLine)} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#166534] py-3 font-bold text-white disabled:opacity-60">
           {pending ? <LoaderCircle className="size-5 animate-spin" aria-hidden /> : <Send className="size-5" aria-hidden />} ส่งแผนให้ทีม ({chosen} งาน)
         </button>
-        <button type="button" disabled={pending || !ready} onClick={() => submit(false)} className="rounded-xl border border-slate-300 bg-white py-3 font-semibold text-slate-700 disabled:opacity-60">
+        <button type="button" disabled={pending || !ready} onClick={() => submit(false, false)} className="rounded-xl border border-slate-300 bg-white py-3 font-semibold text-slate-700 disabled:opacity-60">
           บันทึกไว้ก่อน
         </button>
       </div>

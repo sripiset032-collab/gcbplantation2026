@@ -14,6 +14,7 @@ import { lineConfig, pushLine } from "@/lib/line";
 import { loadLineLink } from "@/lib/delivery-line";
 import { dayEmailHtml, dayEmailSubject } from "@/lib/day-plan-email";
 import { dayTasks } from "@/lib/day-plan-tasks";
+import { dayLineRows, dayPlanLineMessage, loadPlaceNames } from "@/lib/day-plan-line";
 import { isPM, PM_ONLY_ERROR } from "@/lib/roles";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -26,12 +27,14 @@ export interface DayPlanInput {
   /** calendar task key (subPlotId|templateCode) → assignee id ("" = nobody) */
   assign: { key: string; assignee_id: string }[];
   extras: Omit<DayExtra, "assignee_name" | "assignee_names">[];
-  /** false = save only, no email */
+  /** false = no email */
   send: boolean;
+  /** step 61: post the plan to the linked LINE group */
+  line: boolean;
 }
 
 /** Owner/Admin: save the plan of one day and email each person their list (one email per person). */
-export async function saveDayPlan(input: DayPlanInput): Promise<ActionResult & { sent?: number; failed?: string[]; unassigned?: number; lineNote?: string }> {
+export async function saveDayPlan(input: DayPlanInput): Promise<ActionResult & { sent?: number; failed?: string[]; unassigned?: number; lineNote?: string; lineError?: string }> {
   const { profile, userId } = await requireSession();
   if (!isPM(profile.role)) return { ok: false, error: PM_ONLY_ERROR };
   if (!DATE_RE.test(input.date)) return { ok: false, error: "วันที่ไม่ถูกต้อง" };
@@ -128,11 +131,9 @@ export async function saveDayPlan(input: DayPlanInput): Promise<ActionResult & {
     assignee_name: e.assignee_id ? names.get(e.assignee_id)! : "",
     assignee_names: e.assignee_ids.map((id) => names.get(id)!),
   }));
-  const lineText: string[] = [];
   for (const e of savedExtras) {
     const where = e.sub_plot_id ? plotName.get(e.sub_plot_id) ?? plantName.get(e.plant_id) ?? "" : plantName.get(e.plant_id) ?? "";
     const detail = [qtyText(e.qty, e.unit), extraWho(e) ? `ผู้รับผิดชอบ: ${extraWho(e)}` : "", e.note].filter(Boolean).join(" · ");
-    lineText.push(`• ${e.task_name} · ${where}${detail ? ` · ${detail}` : ""}`);
     if (!e.assignee_ids?.length) {
       unassigned++;
       continue;
@@ -172,25 +173,6 @@ export async function saveDayPlan(input: DayPlanInput): Promise<ActionResult & {
     }
   }
 
-  // LINE group (only when the LINE bot is set up): the whole day's plan
-  let lineNote = "";
-  if (input.send) {
-    try {
-      const link = lineConfig().hasToken ? await loadLineLink() : null;
-      if (link?.ready && link.groupId) {
-        for (const [k, list] of groups) {
-          const t = list[0];
-          lineText.unshift(`• ${t.template.name} · ${t.subPlot.source} ${list.map((x) => x.subPlot.name).join(", ")} · ${names.get(k.split("|")[0]) ?? ""}`);
-        }
-        const text = `📋 แผนงาน${dayLabel(input.date)}\n${lineText.join("\n")}${note ? `\n\n${note}` : ""}\n\nรายงานผล: ${await appBaseUrl()}/tasks/today`.slice(0, 4900);
-        const r = await pushLine(link.groupId, [{ type: "text", text }]);
-        lineNote = r.ok ? "ส่ง LINE กลุ่มแล้ว" : `LINE ส่งไม่ได้: ${r.error}`;
-      }
-    } catch {
-      lineNote = "";
-    }
-  }
-
   const { data: prev } = await supabase.from("crop_day_plans").select("recipients").eq("plan_date", input.date).maybeSingle<{ recipients: unknown }>();
   const { error } = await supabase.from("crop_day_plans").upsert(
     {
@@ -212,10 +194,36 @@ export async function saveDayPlan(input: DayPlanInput): Promise<ActionResult & {
     { onConflict: "plan_date" },
   );
   if (error) return { ok: false, error: thaiDbError(error) };
+
+  // 4) LINE group: one card with the whole day's plan, only after the plan is stored
+  let lineNote = "";
+  let lineError = "";
+  if (input.line) {
+    try {
+      const link = lineConfig().hasToken && serviceKeyStatus() === "ok" ? await loadLineLink() : null;
+      if (!link?.groupId) lineError = "ยังไม่ได้เชื่อมกลุ่ม LINE (ตั้งค่า & ทดสอบอีเมล → แจ้งเตือนเข้ากลุ่ม LINE)";
+      else {
+        const current = tasks.map((t) => {
+          if (!wanted.has(t.key)) return t;
+          const who = wanted.get(t.key)!;
+          return { ...t, assignment: who ? { ...t.assignment, assigneeId: who, assigneeName: names.get(who) ?? "" } : null } as ScheduledTask;
+        });
+        const { rows, unassigned: free } = dayLineRows({ extras: savedExtras }, current, await loadPlaceNames(supabase, data.subPlots));
+        if (!rows.length) lineError = "ยังไม่มีงานในแผนให้ส่ง";
+        else {
+          const r = await pushLine(link.groupId, [dayPlanLineMessage({ date: input.date, today, rows, unassigned: free, note, baseUrl: await appBaseUrl() })]);
+          if (r.ok) lineNote = "ส่งเข้ากลุ่ม LINE แล้ว";
+          else lineError = r.error;
+        }
+      }
+    } catch {
+      lineError = "ส่ง LINE ไม่สำเร็จ กรุณาลองใหม่";
+    }
+  }
   revalidatePath("/tasks/day");
   revalidatePath("/tasks/today");
   revalidatePath("/tasks");
-  return { ok: true, sent: recipients.filter((r) => r.ok).length, failed: recipients.filter((r) => !r.ok).map((r) => `${r.name} (${r.error})`), unassigned, lineNote };
+  return { ok: true, sent: recipients.filter((r) => r.ok).length, failed: recipients.filter((r) => !r.ok).map((r) => `${r.name} (${r.error})`), unassigned, lineNote, lineError };
 }
 
 export interface DayExtraReportInput {

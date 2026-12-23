@@ -15,6 +15,9 @@ export interface LineLink {
   ready: boolean;
   /** Daily task summary on (step 17); null = step-17 SQL not run yet */
   taskReminders: boolean | null;
+  /** step 61: also post sales / task reports; null = step-61 SQL not run yet (treated as off) */
+  notifySales: boolean | null;
+  notifyReports: boolean | null;
 }
 
 /** Reads the linked LINE group with the service key. */
@@ -22,7 +25,7 @@ export async function loadLineLink(): Promise<LineLink> {
   const admin = createAdminClient();
   const { data, error } = await admin.from("line_settings").select("*").eq("id", 1).maybeSingle();
   if (error || !data)
-    return { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false, taskReminders: null };
+    return { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false, taskReminders: null, notifySales: null, notifyReports: null };
   return {
     groupId: data.group_id ?? null,
     groupName: data.group_name ?? null,
@@ -31,6 +34,8 @@ export async function loadLineLink(): Promise<LineLink> {
     linkCodeExpiresAt: data.link_code_expires_at ?? null,
     ready: true,
     taskReminders: "task_reminders" in data ? Boolean(data.task_reminders) : null,
+    notifySales: "notify_sales" in data ? Boolean(data.notify_sales) : null,
+    notifyReports: "notify_reports" in data ? Boolean(data.notify_reports) : null,
   };
 }
 
@@ -120,7 +125,7 @@ export async function notifyDeliveryLine(id: string, baseUrl: string): Promise<L
   if (!cfg.hasToken) return { ok: false, skipped: true, error: "" };
 
   const link = await loadLineLink();
-  if (!link.ready || !link.groupId) return { ok: false, skipped: true, error: "" };
+  if (!link.ready || !link.groupId || !link.notifySales) return { ok: false, skipped: true, error: "" };
 
   const admin = createAdminClient();
   const { data: d } = await admin.from("deliveries").select("*").eq("id", id).maybeSingle();

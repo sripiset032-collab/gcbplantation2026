@@ -52,9 +52,6 @@ function inPoly(x: number, y: number, ring: [number, number][]): boolean {
   return inside;
 }
 
-/** One stage colour per ขั้นตอน (เตรียมดิน … ขนส่ง) for the map. */
-export const STAGE_COLORS = ["#a16207", "#16a34a", "#0ea5e9", "#f97316", "#8b5cf6"];
-
 export function cleanCircles(input: unknown): WorkCircle[] {
   if (!Array.isArray(input)) return [];
   const out: WorkCircle[] = [];
@@ -126,16 +123,32 @@ export const WORK_TYPES: Record<string, { label: string; color: string }> = {
   fertilizer: { label: "ให้ปุ๋ย", color: "#9333EA" },
   replant: { label: "ปลูกซ่อม", color: "#0D9488" },
   planting: { label: "ปลูกใหม่", color: "#16A34A" },
-  soil: { label: "เตรียมดิน", color: "#a16207" },
+  disc3: { label: "ไถผาน 3", color: "#7C2D12" },
+  disc7: { label: "ไถผาน 7", color: "#DB2777" },
+  soil: { label: "เตรียมดินอื่นๆ", color: "#A8A29E" },
   other: { label: "งานอื่นๆ", color: "#64748B" },
 };
-export const WORK_TYPE_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "soil", "other"];
+export const WORK_TYPE_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "disc3", "disc7", "soil", "other"];
+
+/** Step 60: เจียนตอ / เจียรตอ (both spellings), also when the name mentions เก็บเกี่ยว. Not ตอน / ตอบ / ตอก, nor รดน้ำ / ใส่ปุ๋ย หลังเจียนตอ. */
+export function isStumpTask(taskName: string): boolean {
+  return /เจีย[นร]|ตอ(?![นบก])/.test(taskName) && !/น้ำ|ปุ๋ย/.test(taskName);
+}
+
+/** Step 60: ไถผาน 3 / ไถผาน 7 (null = not one of them) */
+function discTypeOf(taskName: string): "disc3" | "disc7" | null {
+  if (/น้ำ|ปุ๋ย/.test(taskName)) return null;
+  const m = /ผาน\s*([37๓๗])(?![0-9๐-๙])/.exec(taskName);
+  return m ? (m[1] === "3" || m[1] === "๓" ? "disc3" : "disc7") : null;
+}
 
 /** Activity type from its task name (and stage: 0 เตรียมดิน, 3 เก็บเกี่ยว). */
 export function workTypeOf(taskName: string, stageIndex?: number | null): string {
-  if (/ตัด|เก็บเกี่ยว/.test(taskName) && !/ตอ/.test(taskName)) return "cut";
+  if (isStumpTask(taskName)) return "stump";
+  const disc = discTypeOf(taskName);
+  if (disc) return disc;
+  if (/ตัด|เก็บเกี่ยว/.test(taskName)) return "cut";
   if (/น้ำ/.test(taskName)) return "water";
-  if (/ตอ/.test(taskName)) return "stump";
   if (/ปุ๋ย/.test(taskName)) return "fertilizer";
   if (/ซ่อม/.test(taskName)) return "replant";
   if (/ปลูก/.test(taskName)) return "planting";

@@ -1,6 +1,9 @@
 import { addDays, loadCropTasks, type ScheduledTask } from "@/lib/crop-tasks";
 import { loadLineLink } from "@/lib/delivery-line";
 import { lineConfig, pushLine, type LineMessage, type LineResult } from "@/lib/line";
+import { parseDayPlan } from "@/lib/day-plan";
+import { dayLineRows, dayPlanLineMessage, loadPlaceNames } from "@/lib/day-plan-line";
+import { dayTasks } from "@/lib/day-plan-tasks";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { todayInBangkok } from "@/lib/format";
 
@@ -100,7 +103,8 @@ export function taskDigestMessage(rows: DigestRow[], counts: { overdue: number; 
 export type DigestResult = LineResult | { ok: true; skipped: string };
 
 /**
- * Sends today's task summary to the linked LINE group.
+ * Sends today's plan (แผนรายวัน + assigned calendar tasks) to the linked LINE group.
+ * Without a plan for today it falls back to the summary of due/overdue calendar tasks.
  * `force` (manual button) sends even when reminders are off, already sent today, or nothing is due.
  */
 export async function sendTaskDigest(baseUrl: string, opts: { force?: boolean } = {}): Promise<DigestResult> {
@@ -119,6 +123,19 @@ export async function sendTaskDigest(baseUrl: string, opts: { force?: boolean } 
 
   const data = await loadCropTasks(admin, { today });
   if (!data.ready) return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 17 (ปฏิทินงาน)" };
+  const markSent = async () => {
+    if (!opts.force && "task_reminded_on" in (s ?? {})) await admin.from("line_settings").update({ task_reminded_on: today }).eq("id", 1);
+  };
+
+  const { data: planRow } = await admin.from("crop_day_plans").select("*").eq("plan_date", today).maybeSingle();
+  const plan = parseDayPlan(planRow as Record<string, unknown> | null);
+  const { rows, unassigned } = dayLineRows(plan, dayTasks(data.tasks, today, today), await loadPlaceNames(admin, data.subPlots));
+  if (rows.length) {
+    const sent = await pushLine(link.groupId, [dayPlanLineMessage({ date: today, today, rows, unassigned, note: plan?.note ?? "", baseUrl })]);
+    if (sent.ok) await markSent();
+    return sent;
+  }
+
   const weekEnd = addDays(today, 7);
   const counts = { overdue: 0, due: 0, week: 0 };
   for (const t of data.tasks) {
@@ -130,7 +147,6 @@ export async function sendTaskDigest(baseUrl: string, opts: { force?: boolean } 
 
   const url = baseUrl.startsWith("https://") ? `${baseUrl}/tasks` : null;
   const result = await pushLine(link.groupId, [taskDigestMessage(digestRows(data.tasks), counts, today, url)]);
-  if (result.ok && !opts.force && "task_reminded_on" in (s ?? {}))
-    await admin.from("line_settings").update({ task_reminded_on: today }).eq("id", 1);
+  if (result.ok) await markSent();
   return result;
 }

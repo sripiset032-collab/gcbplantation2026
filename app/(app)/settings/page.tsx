@@ -65,7 +65,7 @@ export default async function SettingsPage() {
     ? { date: String(lastRow.report_date).slice(0, 10), sentAt: lastRow.sent_at, sent: lastRow.sent, failed: Array.isArray(lastRow.failed) ? (lastRow.failed as string[]) : [], note: lastRow.note ?? "" }
     : null;
   const lineCfg = lineConfig();
-  const emptyLink: LineLink = { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false, taskReminders: null };
+  const emptyLink: LineLink = { groupId: null, groupName: null, linkedAt: null, linkCode: null, linkCodeExpiresAt: null, ready: false, taskReminders: null, notifySales: null, notifyReports: null };
   const lineLink = serviceKeyStatus() === "ok" ? await loadLineLink().catch(() => emptyLink) : emptyLink;
   const baseForWebhook = appUrlEnv?.replace(/\/+$/, "") ?? (await appBaseUrl());
   const used = new Map<string, number>();
@@ -99,6 +99,7 @@ export default async function SettingsPage() {
     {(profile.role === "owner" || profile.role === "executive") && (
       <MonthlySummaryEmailSettings ready={monthly.ready} initial={monthly.settings} canEdit={profile.role === "owner"} lastMonth={shiftMonth(todayInBangkok().slice(0, 7), -1)} />
     )}
+    <div id="line" className="scroll-mt-64 lg:scroll-mt-24">
     <LineSettings
       canLink={profile.role === "owner"}
       canTest={profile.role === "owner"}
@@ -111,8 +112,11 @@ export default async function SettingsPage() {
       webhookUrl={`${baseForWebhook}/api/line/webhook`}
       webhookIsHttps={baseForWebhook.startsWith("https://")}
       taskReminders={lineLink.taskReminders}
+      notifySales={lineLink.notifySales}
+      notifyReports={lineLink.notifyReports}
       hasCronSecret={Boolean(process.env.CRON_SECRET?.trim())}
     />
+    </div>
     <ExpenseCategoryManager
       categories={categoryList.categories.map((c) => ({ ...c, used: used.get(c.name) ?? 0 }))}
       managed={categoryList.managed}

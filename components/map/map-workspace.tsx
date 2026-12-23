@@ -70,8 +70,7 @@ import {
   type PlotStatus,
 } from "@/lib/geo";
 import { formatThaiShortDate } from "@/lib/format";
-import { STAGES } from "@/lib/constants";
-import { STAGE_COLORS, circlesAreaRai } from "@/lib/work-areas";
+import { WORK_TYPES, WORK_TYPE_ORDER, circlesAreaRai, workTypeOf } from "@/lib/work-areas";
 import type { MapPlot, MapWorkspaceProps, NdviSceneMeta } from "@/components/map/types";
 import { DRONE_MAPS } from "@/lib/drone-maps";
 import { Modal } from "@/components/ui/modal";
@@ -91,6 +90,9 @@ const VIEW_KEY = "gcb-map-view";
 
 type Mode = "view" | "draw" | "survey";
 type Layer = "status" | "ndvi" | "height" | "work";
+
+/** Step 60: colour by activity type (ไถผาน 3, ไถผาน 7, เจียนตอ …), same as the plot page */
+const workColor = (w: { taskName: string; stageIndex: number }) => WORK_TYPES[workTypeOf(w.taskName, w.stageIndex)].color;
 
 const WORK_RANGES: { days: number; label: string }[] = [
   { days: 1, label: "วันนี้" },
@@ -553,6 +555,11 @@ export default function MapWorkspace({
       .filter((w) => !selectedId || w.subPlotId === selectedId)
       .sort((a, b) => ((a.date ?? "") < (b.date ?? "") ? 1 : -1));
   }, [workItems, plotById, workDays, today, selectedId]);
+  // Step 60: legend lists only the activity types on the map now (all of them when nothing is drawn)
+  const shownWorkTypes = useMemo(() => {
+    const on = new Set(shownWork.map((w) => workTypeOf(w.taskName, w.stageIndex)));
+    return on.size ? WORK_TYPE_ORDER.filter((t) => on.has(t)) : WORK_TYPE_ORDER;
+  }, [shownWork]);
 
   useEffect(() => {
     const wl = workLayerRef.current;
@@ -560,7 +567,7 @@ export default function MapWorkspace({
     wl.clearLayers();
     if (layer !== "work") return;
     for (const w of shownWork) {
-      const color = STAGE_COLORS[w.stageIndex] ?? "#f97316";
+      const color = workColor(w);
       const plotName = plotById.get(w.subPlotId)?.name ?? "";
       for (const c of w.circles) {
         const style = { color, weight: 2, fillColor: color, fillOpacity: 0.35, pane: "growth" };
@@ -1420,10 +1427,10 @@ export default function MapWorkspace({
             ))}
             <div className="pointer-events-none absolute bottom-7 left-2 z-[1000] flex max-w-[calc(100%-120px)] flex-wrap gap-x-3 gap-y-1 rounded-lg bg-white/90 px-2.5 py-1.5 text-[11px] text-slate-700 shadow">
               {layer === "work" ? (
-                STAGES.map((name, i) => (
-                  <span key={name} className="flex items-center gap-1">
-                    <span className="inline-block size-2.5 rounded-full" style={{ backgroundColor: STAGE_COLORS[i] }} aria-hidden />
-                    {name}
+                shownWorkTypes.map((t) => (
+                  <span key={t} className="flex items-center gap-1">
+                    <span className="inline-block size-2.5 rounded-full" style={{ backgroundColor: WORK_TYPES[t].color }} aria-hidden />
+                    {WORK_TYPES[t].label}
                   </span>
                 ))
               ) : layer === "ndvi" ? (
@@ -1482,7 +1489,7 @@ export default function MapWorkspace({
                         >
                           <span
                             className="size-2.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: STAGE_COLORS[w.stageIndex] ?? "#f97316" }}
+                            style={{ backgroundColor: workColor(w) }}
                             aria-hidden
                           />
                           <span className="w-20 shrink-0 tabular-nums text-slate-500">

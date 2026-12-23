@@ -29,6 +29,10 @@ const TASK_PRESETS: { label: string; stage: number }[] = [
   { label: "ใส่ปุ๋ย", stage: 2 },
   { label: "กำจัดวัชพืช", stage: 2 },
   { label: "ฉีดพ่นยา", stage: 2 },
+  { label: "ไถผาน 3", stage: 0 },
+  { label: "ไถผาน 7", stage: 0 },
+  { label: "เจียรตอ หลังเก็บเกี่ยว", stage: 2 },
+  { label: "เจียรตอ กำจัดต้นเดิม", stage: 0 },
   { label: "ไถเตรียมดิน", stage: 0 },
   { label: "ปลูก", stage: 1 },
   { label: "ปลูกซ่อม", stage: 1 },
@@ -458,7 +462,7 @@ export function ActivityForm({
             value={values.task_name}
             onChange={(e) => update({ task_name: e.target.value })}
             className={inputClass}
-            placeholder={isHarvest ? "เช่น ตัดหญ้ารอบ 2" : "เช่น ไถดะ, ใส่ปุ๋ยรอบ 1"}
+            placeholder={isHarvest ? "เช่น ตัดหญ้ารอบ 2" : "เช่น ไถผาน 3, ใส่ปุ๋ยรอบ 1"}
           />
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {TASK_PRESETS.map((t) => (

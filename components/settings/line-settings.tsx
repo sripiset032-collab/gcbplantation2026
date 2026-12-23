@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarCheck, CircleAlert, CircleCheck, Copy, Link2Off, MessageCircle, RefreshCw, Send } from "lucide-react";
-import { createLineLinkCode, sendLineTest, sendTaskDigestNow, setTaskReminders, unlinkLineGroup } from "@/app/(app)/settings/line-actions";
+import { createLineLinkCode, sendLineTest, sendTaskDigestNow, setLineNotify, setTaskReminders, unlinkLineGroup } from "@/app/(app)/settings/line-actions";
 import { Card } from "@/components/ui/card";
 import { Button, FormError } from "@/components/ui/form";
 
@@ -18,8 +18,10 @@ export interface LineSettingsProps {
   linkedAt: string | null;
   webhookUrl: string;
   webhookIsHttps: boolean;
-  /** null = step-17 SQL not run yet */
+  /** null = SQL not run yet */
   taskReminders: boolean | null;
+  notifySales: boolean | null;
+  notifyReports: boolean | null;
   hasCronSecret: boolean;
 }
 
@@ -84,7 +86,15 @@ export function LineSettings(p: LineSettingsProps) {
     act(async () => {
       const r = await setTaskReminders(on);
       if (!r.ok) return setError(r.error);
-      setNotice(on ? "เปิดสรุปงานแปลงประจำวันแล้ว ระบบจะส่งทุกเช้าประมาณ 7 โมง" : "ปิดสรุปงานแปลงประจำวันแล้ว");
+      setNotice(on ? "เปิดแผนงานตอนเช้าแล้ว ระบบจะส่งทุกเช้าประมาณ 7 โมง" : "ปิดแผนงานตอนเช้าแล้ว");
+      router.refresh();
+    });
+
+  const toggleNotify = (kind: "sales" | "reports", on: boolean) =>
+    act(async () => {
+      const r = await setLineNotify(kind, on);
+      if (!r.ok) return setError(r.error);
+      setNotice(on ? "เปิดแล้ว" : "ปิดแล้ว");
       router.refresh();
     });
 
@@ -92,7 +102,7 @@ export function LineSettings(p: LineSettingsProps) {
     act(async () => {
       const r = await sendTaskDigestNow();
       if (!r.ok) return setError(r.error);
-      setNotice("ส่งสรุปงานแปลงวันนี้เข้ากลุ่ม LINE แล้ว");
+      setNotice("ส่งแผนงานวันนี้เข้ากลุ่ม LINE แล้ว");
     });
 
   async function copyWebhook() {
@@ -112,13 +122,13 @@ export function LineSettings(p: LineSettingsProps) {
           <MessageCircle className="size-5 text-[#06c755]" aria-hidden /> แจ้งเตือนเข้ากลุ่ม LINE
         </span>
       }
-      description="ทุกครั้งที่บันทึกการขาย/ส่งมอบใหม่ จะส่งชื่อลูกค้า เบอร์โทร จำนวนตัน จำนวนเงิน และวันที่ เข้ากลุ่ม LINE ที่เชื่อมไว้"
+      description="ส่งแผนงานรายวันเข้ากลุ่ม LINE ที่เชื่อมไว้: ใครทำอะไร แปลงไหน เป้าเท่าไร"
     >
       <div className="space-y-5">
         <ul className="grid gap-3 sm:grid-cols-2">
           <Check ok={p.hasToken} label="LINE_CHANNEL_ACCESS_TOKEN" detail={p.hasToken ? "ตั้งค่าแล้ว" : "ยังไม่ได้ตั้งใน Vercel"} />
           <Check ok={p.hasSecret} label="LINE_CHANNEL_SECRET" detail={p.hasSecret ? "ตั้งค่าแล้ว" : "ยังไม่ได้ตั้งใน Vercel"} />
-          <Check ok={p.ready} label="ฐานข้อมูล (SQL ขั้นที่ 13)" detail={p.ready ? "พร้อมแล้ว" : "ยังไม่ได้รัน step13-line.sql"} />
+          <Check ok={p.ready} label="ฐานข้อมูล (SQL ขั้นที่ 61)" detail={p.ready ? "พร้อมแล้ว" : "ยังไม่ได้รัน step61-line-day-plan.sql"} />
           <Check
             ok={p.linked}
             label="กลุ่ม LINE"
@@ -192,10 +202,10 @@ export function LineSettings(p: LineSettingsProps) {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                <CalendarCheck className="size-4 text-emerald-700" aria-hidden /> สรุปงานแปลงประจำวัน
+                <CalendarCheck className="size-4 text-emerald-700" aria-hidden /> แผนงานวันนี้ ทุกเช้า
               </p>
               <p className="mt-0.5 text-xs text-slate-600">
-                ทุกเช้าประมาณ 7 โมง ส่งรายการงานที่ถึงกำหนดและเลยกำหนดจากปฏิทินงานแปลงเข้ากลุ่ม (วันที่ไม่มีงานค้างจะไม่ส่ง)
+                ประมาณ 7 โมง ส่งงานจากหน้าแผนรายวันและงานในปฏิทินที่มอบหมายแล้ว ถ้าวันนั้นยังไม่ได้วางแผนจะส่งงานที่ถึงกำหนดแทน และถ้าไม่มีงานเลยจะไม่ส่ง
               </p>
             </div>
             {p.taskReminders !== null && (
@@ -214,7 +224,7 @@ export function LineSettings(p: LineSettingsProps) {
             )}
           </div>
           {p.taskReminders === null ? (
-            <p className="text-xs text-amber-700">ยังไม่ได้รัน SQL ขั้นที่ 17 (step17-crop-tasks.sql)</p>
+            <p className="text-xs text-amber-700">ยังไม่ได้รัน SQL ขั้นที่ 61 (step61-line-day-plan.sql)</p>
           ) : (
             <>
               {!p.hasCronSecret && (
@@ -225,12 +235,29 @@ export function LineSettings(p: LineSettingsProps) {
               )}
               {p.canTest && p.linked && p.hasToken && (
                 <Button type="button" variant="secondary" disabled={pending} onClick={sendDigest}>
-                  <Send className="size-4" aria-hidden /> ส่งสรุปงานวันนี้เข้ากลุ่มตอนนี้
+                  <Send className="size-4" aria-hidden /> ส่งแผนงานวันนี้เข้ากลุ่มตอนนี้
                 </Button>
               )}
             </>
           )}
         </div>
+
+        {p.notifySales !== null && (
+          <fieldset className="space-y-2 rounded-xl border border-slate-200 p-4" disabled={!p.canLink || pending}>
+            <legend className="px-1 text-sm font-semibold text-slate-900">แจ้งเรื่องอื่นเข้ากลุ่มเดียวกันด้วย</legend>
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="mt-0.5 size-4 accent-[#166534]" checked={p.notifySales} onChange={(e) => toggleNotify("sales", e.target.checked)} />
+              <span>
+                การขาย/ส่งมอบใหม่ <span className="text-xs text-amber-700">ทุกคนในกลุ่มจะเห็นชื่อลูกค้า เบอร์โทร และราคา</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="mt-0.5 size-4 accent-[#166534]" checked={p.notifyReports ?? false} onChange={(e) => toggleNotify("reports", e.target.checked)} />
+              <span>รายงานผลงานเทียบแผน ทุกครั้งที่ทีมส่งรายงาน</span>
+            </label>
+          </fieldset>
+        )}
+        <p className="text-xs text-slate-500">LINE นับโควตาตามจำนวนคนในกลุ่ม: ส่ง 1 ครั้งเข้ากลุ่ม 8 คน = 8 ข้อความ (แพ็กเกจฟรี 300 ข้อความ/เดือน)</p>
       </div>
     </Card>
   );
