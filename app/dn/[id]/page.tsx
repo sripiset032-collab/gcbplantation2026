@@ -109,6 +109,19 @@ function Bar({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** เส้นว่างให้เซ็นด้วยมือ สูงเท่าช่องลายเซ็นอิเล็กทรอนิกส์ ชื่อสองฝั่งจึงอยู่ระดับเดียวกัน */
+function SignLine({ note = false }: { note?: boolean }) {
+  return (
+    <div>
+      <p className="flex items-end justify-center gap-1">
+        <span className="shrink-0">ลงชื่อ</span>
+        <span className="inline-flex h-14 w-52 border-b border-dotted border-slate-500" />
+      </p>
+      {note && <p className="mt-0.5 text-[10px]">&nbsp;</p>}
+    </div>
+  );
+}
+
 function Evidence({ url, alt, maxH }: { url: string; alt: string; maxH: string }) {
   if (isPdf(url)) {
     return (
@@ -155,6 +168,9 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
   const paidAmount = d.payment_amount === null || d.payment_amount === undefined ? total : Number(d.payment_amount);
   const hasAttachments = Boolean(d.weighbridge_ticket_url || d.delivery_photo_url);
   const hasPayment = Boolean(d.payment_slip_url || d.payment_paid_at || d.payment_ref);
+  // ที่อยู่/หมายเหตุยาวมาก: ตัดแถวว่างในตารางตอนพิมพ์ เพื่อให้ลายเซ็นยังอยู่หน้าเดียวกัน
+  const longText =
+    (d.customer_address ?? "").length + (customer?.notes ?? "").length > 160 || (d.customer_address ?? "").trim().split("\n").length > 3;
   const companyTh = doc.company_name_th || "GCB Plantation";
   const attachRight = `เอกสารแนบ • เลขที่ ${d.dn_number}`;
   // Source (แหล่ง) is internal: shown in the accounting email, not on the customer DN (tid 2026-12-15)
@@ -168,6 +184,8 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
           html, body { background: #fff !important; }
           .dn-sheet { box-shadow: none !important; margin: 0 !important; padding: 12mm 14mm !important; width: auto !important; min-height: 0 !important; }
           .dn-break { break-after: page; }
+          /* ใบส่งสินค้าต้องจบในหน้าเดียว: ลายเซ็นห้ามถูกตัดครึ่งหรือหล่นไปหน้าถัดไป */
+          .dn-sign { break-inside: avoid; }
           * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }
       `}</style>
@@ -185,12 +203,12 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
       <Sheet last={!hasAttachments && !hasPayment}>
         <DocHeader th={companyTh} en={doc.company_name_en} right="ต้นฉบับ (สำหรับลูกค้าลงนามส่งคืน)" />
 
-        <h1 className="mt-6 text-3xl font-bold sm:text-4xl" style={{ color: NAVY }}>
+        <h1 className="mt-6 text-3xl font-bold sm:text-4xl print:mt-3 print:text-3xl" style={{ color: NAVY }}>
           ใบส่งสินค้า / ใบรับสินค้า
         </h1>
         <p className="text-sm text-slate-500 italic">Delivery Note{productDoc.en ? ` — ${productDoc.en}` : ""}</p>
 
-        <section className="mt-4 flex flex-wrap justify-between gap-x-6 gap-y-1 text-[15px]">
+        <section className="mt-4 flex flex-wrap justify-between gap-x-6 gap-y-1 text-[15px] print:mt-3 print:flex-nowrap print:leading-normal">
           <dl className="grid grid-cols-[auto_1fr] gap-x-6">
             <dt>ลูกค้า :</dt>
             <dd className="font-medium">
@@ -206,7 +224,7 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
             <dt>วันที่ส่งสินค้า :</dt>
             <dd>{thaiDate(date)}</dd>
           </dl>
-          <dl className="grid grid-cols-[auto_auto] content-start gap-x-1 text-right">
+          <dl className="grid grid-cols-[auto_auto] content-start gap-x-1 text-right print:shrink-0 print:whitespace-nowrap">
             <dt>เลขที่ :</dt>
             <dd className="text-left font-medium">{d.dn_number}</dd>
             <dt>อ้างอิง :</dt>
@@ -214,7 +232,7 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
           </dl>
         </section>
 
-        <table className="mt-4 w-full border-collapse text-[14px]">
+        <table className="mt-4 w-full border-collapse text-[14px] print:mt-3 print:leading-normal">
           <thead>
             <tr className="text-white" style={{ backgroundColor: NAVY }}>
               <th scope="col" className="w-14 px-2 py-2 font-semibold">ลำดับ</th>
@@ -250,7 +268,7 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
               <td className="px-2 py-2 text-right tabular-nums">{money.format(total)}</td>
             </tr>
             {[0, 1].map((i) => (
-              <tr key={i} className="h-8">
+              <tr key={i} className={longText ? "h-8 print:hidden" : "h-8 print:h-6"}>
                 <td />
                 <td />
                 <td />
@@ -275,7 +293,7 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
           ({bahtText(total)})
         </p>
 
-        <section className="mt-5 text-[14px]">
+        <section className="mt-5 text-[14px] print:mt-3 print:leading-normal">
           <p className="font-bold text-slate-600">หมายเหตุ :</p>
           <p className="font-bold text-red-700">
             1. กำหนดชำระเงินภายในวันที่ {thaiDate(due)}
@@ -285,9 +303,9 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
         </section>
 
         {doc.bank_account_no && (
-          <section className="mt-5 border border-slate-300 text-[14px]">
+          <section className="mt-5 border border-slate-300 text-[14px] print:mt-3 print:leading-normal">
             <Bar>ช่องทางการชำระเงิน (โอนเข้าบัญชี)</Bar>
-            <dl className="grid grid-cols-[30%_1fr] [&>*]:px-4 [&>*]:py-1.5 [&>dt]:text-slate-600">
+            <dl className="grid grid-cols-[30%_1fr] [&>*]:px-4 [&>*]:py-1.5 print:[&>*]:py-1 [&>dt]:text-slate-600">
               <dt className="bg-slate-50">ธนาคาร</dt>
               <dd className="bg-slate-50">{doc.bank_name}</dd>
               <dt>สาขา</dt>
@@ -302,41 +320,43 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
           </section>
         )}
 
-        <p className="mt-6 text-center text-base text-slate-700 italic">ได้รับสินค้าตามรายการข้างต้นไว้ถูกต้องครบถ้วนและอยู่ในสภาพเรียบร้อยแล้ว</p>
-        <section className="mt-8 grid grid-cols-2 gap-6 text-center text-[14px]">
-          {/* ผู้ส่งสินค้า: ลายเซ็นอิเล็กทรอนิกส์ (step 24) หรือเว้นว่างให้เซ็นมือ */}
-          <div className="min-w-0 space-y-1.5">
-            {signer ? (
-              <div className="relative">
-                <p className="flex items-end justify-center gap-1">
-                  <span className="shrink-0">ลงชื่อ</span>
-                  <span className="relative inline-flex h-14 w-52 items-end justify-center border-b border-dotted border-slate-500">
-                    {signer.signatureUrl ? (
-                      <img src={signer.signatureUrl} alt={`ลายเซ็น ${signer.nameTh}`} className="absolute bottom-0.5 max-h-14 max-w-full object-contain" />
-                    ) : (
-                      <span className="dn-signature absolute bottom-0.5 text-[26px] whitespace-nowrap" style={{ color: NAVY }}>
-                        {signatureText(signer)}
-                      </span>
-                    )}
-                  </span>
-                </p>
-                <p className="mt-0.5 text-[10px] text-slate-500">ลงนามอิเล็กทรอนิกส์{signedDate ? ` ${thaiDate(signedDate)}` : ""}</p>
-              </div>
-            ) : (
-              <p>ลงชื่อ ........................................</p>
-            )}
-            <p className="truncate">({signer ? signer.nameTh : "........................................"})</p>
-            {signer?.position && <p className="text-xs text-slate-600">{signer.position}</p>}
-            <p className="font-bold">ผู้ส่งสินค้า</p>
-            <p>วันที่ {signer && signedDate ? thaiDate(signedDate) : "......../......../........"}</p>
-          </div>
-          <div className="min-w-0 space-y-1.5">
-            <p>ลงชื่อ ........................................</p>
-            <p className="truncate">( {d.customer_name} )</p>
-            <p className="font-bold">ผู้รับสินค้า</p>
-            <p>วันที่ ......../......../........</p>
-          </div>
-        </section>
+        <div className="dn-sign print:pt-4">
+          <p className="mt-6 text-center print:mt-0 text-base text-slate-700 italic">ได้รับสินค้าตามรายการข้างต้นไว้ถูกต้องครบถ้วนและอยู่ในสภาพเรียบร้อยแล้ว</p>
+          <section className="mt-8 grid print:mt-3 grid-cols-2 gap-6 text-center text-[14px]">
+            {/* ผู้ส่งสินค้า: ลายเซ็นอิเล็กทรอนิกส์ (step 24) หรือเว้นว่างให้เซ็นมือ */}
+            <div className="min-w-0 space-y-1.5">
+              {signer ? (
+                <div className="relative">
+                  <p className="flex items-end justify-center gap-1">
+                    <span className="shrink-0">ลงชื่อ</span>
+                    <span className="relative inline-flex h-14 w-52 items-end justify-center border-b border-dotted border-slate-500">
+                      {signer.signatureUrl ? (
+                        <img src={signer.signatureUrl} alt={`ลายเซ็น ${signer.nameTh}`} className="absolute bottom-0.5 max-h-14 max-w-full object-contain" />
+                      ) : (
+                        <span className="dn-signature absolute bottom-0.5 text-[26px] whitespace-nowrap" style={{ color: NAVY }}>
+                          {signatureText(signer)}
+                        </span>
+                      )}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-slate-500">ลงนามอิเล็กทรอนิกส์{signedDate ? ` ${thaiDate(signedDate)}` : ""}</p>
+                </div>
+              ) : (
+                <SignLine />
+              )}
+              <p className="truncate">({signer ? signer.nameTh : "........................................"})</p>
+              {signer?.position && <p className="text-xs text-slate-600">{signer.position}</p>}
+              <p className="font-bold">ผู้ส่งสินค้า</p>
+              <p>วันที่ {signer && signedDate ? thaiDate(signedDate) : "......../......../........"}</p>
+            </div>
+            <div className="min-w-0 space-y-1.5">
+              <SignLine note={Boolean(signer)} />
+              <p className="truncate">( {d.customer_name} )</p>
+              <p className="font-bold">ผู้รับสินค้า</p>
+              <p>วันที่ ......../......../........</p>
+            </div>
+          </section>
+        </div>
       </Sheet>
 
       {/* ---------- Page 2: weighbridge ticket + delivery photo ---------- */}

@@ -6,7 +6,8 @@ import { todayInBangkok } from "@/lib/format";
 import { runDailyOpsCron } from "@/lib/daily-ops-send";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// step 57b: PDFs (headless Chrome) + emails can take over 60 s; Hobby with fluid compute allows 300 s
+export const maxDuration = 300;
 
 /**
  * Step 46: Vercel Cron (vercel.json "0 0 * * *" = 07:00 Bangkok) with `Authorization: Bearer <CRON_SECRET>`.

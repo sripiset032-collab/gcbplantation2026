@@ -11,6 +11,10 @@ import type { PolygonGeometry } from "@/lib/geo";
 import { loadDailyReport, type DailyReport, type ReportPhoto, type TaskReportRow } from "@/lib/task-reports";
 import { loadGroupCosts } from "@/lib/task-costs";
 import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
+import { loadDailyTargets, type DailyTargets } from "@/lib/daily-targets";
+
+/** step 57: map colours by result (green done, amber partial, red planned but not done) */
+export const RESULT_COLOR = { done: "#16A34A", partial: "#D97706", missed: "#DC2626" } as const;
 
 export const PLAN_STYLE: Record<string, { label: string; icon: string; bar: string; soft: string; text: string }> = {
   cut: { label: "ตัดหญ้า", icon: "✂️", bar: "#EA580C", soft: "#FFEDD5", text: "#C2410C" },
@@ -125,6 +129,8 @@ export interface DailyOps {
   alerts: { plantName: string; urgent: number; watch: number; checkMonth: string }[];
   /** step 49: work that was late / not as planned, grouped by cause */
   delays: { cause: string; items: string[] }[];
+  /** step 57: daily targets (แผนรายวัน) vs actual + 7-day Gantt */
+  targets: DailyTargets;
   /** nothing happened (no report, sale or expense) */
   empty: boolean;
 }
@@ -466,7 +472,13 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
   const progress = PLAN_ORDER.map((t) => prog.get(t)).filter((p): p is OpsProgress => !!p);
 
   // ---- maps: per plant with worked plots that have a boundary, or drawn circles
-  const mapPlantIds = [...new Set(activities.filter((a) => a.circles.length || a.subPlotIds.length).map((a) => a.plantId))];
+  const targets = await loadDailyTargets(db, date, { plantName, kindOf });
+  const mapPlantIds = [
+    ...new Set([
+      ...activities.filter((a) => a.circles.length || a.subPlotIds.length).map((a) => a.plantId),
+      ...targets.today.filter((t) => t.subPlotIds.length && t.plantId).map((t) => t.plantId),
+    ]),
+  ];
   const maps: OpsMapPlant[] = [];
   if (mapPlantIds.length) {
     const { data } = await db.from("sub_plots").select("id, plant_id, name, boundary").in("plant_id", mapPlantIds).range(0, 4999);
@@ -476,8 +488,13 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
         .filter((r) => r.plant_id === pid && r.boundary?.type === "Polygon" && Array.isArray(r.boundary.coordinates?.[0]))
         .map((r) => ({ id: r.id, name: r.name, boundary: r.boundary! }));
       const acts = activities.filter((a) => a.plantId === pid && a.status !== "moved" && a.status !== "skipped");
-      const worked = acts.flatMap((a) => a.subPlotIds.map((id) => ({ subPlotId: id, color: PLAN_STYLE[a.planType]?.bar ?? "#64748B" })));
-      const circles = acts.flatMap((a) => a.circles.map((c) => ({ ...c, color: PLAN_STYLE[a.planType]?.bar ?? "#64748B" })));
+      const colorOf = (a: OpsActivity) => (a.status === "done" ? RESULT_COLOR.done : RESULT_COLOR.partial);
+      // red = planned today (แผนรายวัน) but not done; listed first so worked plots win
+      const missed = targets.today
+        .filter((t) => t.plantId === pid && (t.status === "none" || t.status === "moved" || t.status === "skipped"))
+        .flatMap((t) => t.subPlotIds.map((id) => ({ subPlotId: id, color: RESULT_COLOR.missed })));
+      const worked = [...missed, ...acts.flatMap((a) => a.subPlotIds.map((id) => ({ subPlotId: id, color: colorOf(a) })))];
+      const circles = acts.flatMap((a) => a.circles.map((c) => ({ ...c, color: colorOf(a) })));
       const ids = new Set(plots.map((p) => p.id));
       if (!circles.length && !worked.some((w) => ids.has(w.subPlotId))) continue;
       maps.push({ plantId: pid, name: plantName(pid), plots, worked, circles });
@@ -498,6 +515,14 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
   }
 
   const plants = [...byPlant.values()].filter((p) => p.name);
+  // step 57: with a day plan, "งานตามแผน" counts the day plan's targets (same numbers as section ③)
+  const usePlan = targets.today.length > 0;
+  if (usePlan)
+    for (const p of plants) {
+      const mine = targets.today.filter((t) => t.plantId === p.plantId);
+      p.tasksTotal = mine.length;
+      p.tasksDone = mine.filter((t) => t.status === "done").length;
+    }
   const sum = (f: (p: PlantMoney) => number) => plants.reduce((s, p) => s + f(p), 0);
   const allCats = new Map<string, number>();
   for (const p of plants) for (const c of p.byCategory) allCats.set(c.category, (allCats.get(c.category) ?? 0) + c.amount);
@@ -512,8 +537,8 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
     yearRevenue: sum((p) => p.yearRevenue),
     yearTons: sum((p) => p.yearTons),
     yearExpense: sum((p) => p.yearExpense),
-    tasksDone: sum((p) => p.tasksDone),
-    tasksTotal: sum((p) => p.tasksTotal) + report.unreported.length,
+    tasksDone: usePlan ? targets.score.done : sum((p) => p.tasksDone),
+    tasksTotal: usePlan ? targets.today.length : sum((p) => p.tasksTotal) + report.unreported.length,
     byCategory: [...allCats].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
   };
   const workRai = activities.reduce((s, a) => s + (a.actualRai ?? 0), 0);
@@ -542,7 +567,8 @@ export async function loadDailyOps(db: SupabaseClient, date: string): Promise<Da
       }
       return [...m].map(([cause, items]) => ({ cause, items })).sort((x, y) => y.items.length - x.items.length);
     })(),
-    empty: !activities.length && !total.trips && !total.expense,
+    targets,
+    empty: !activities.length && !total.trips && !total.expense && !targets.today.length,
   };
 }
 

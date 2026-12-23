@@ -11,7 +11,7 @@ import { dailyPeople, loadDailyReportSettings } from "@/lib/daily-ops-send";
 import { DailyReportView } from "@/components/reports/daily-report-view";
 
 export const metadata: Metadata = { title: "อีเมลรายงานประจำวัน" };
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 

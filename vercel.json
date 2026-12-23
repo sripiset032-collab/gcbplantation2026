@@ -19,6 +19,10 @@
     {
       "path": "/api/cron/monthly-summary",
       "schedule": "0 1 1 * *"
+    },
+    {
+      "path": "/api/cron/soil-moisture",
+      "schedule": "30 2 * * *"
     }
   ]
 }

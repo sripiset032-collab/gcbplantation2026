@@ -11,8 +11,8 @@ const TOKEN_URL =
 const SH_BASE = (process.env.CDSE_SH_URL ?? "https://sh.dataspace.copernicus.eu").replace(/\/$/, "");
 // Current paths first, then the older /api/v1 ones (both have been in the CDSE docs).
 const PROCESS_PATHS = ["/process/v1", "/api/v1/process"];
-const CATALOG_PATHS = ["/catalog/v1/search", "/api/v1/catalog/1.0.0/search"];
-const CRS84 = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
+export const CATALOG_PATHS = ["/catalog/v1/search", "/api/v1/catalog/1.0.0/search"];
+export const CRS84 = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
 
 export function ndviConfigured(): boolean {
   return !!(process.env.CDSE_CLIENT_ID && process.env.CDSE_CLIENT_SECRET);
@@ -44,7 +44,7 @@ async function token(): Promise<string> {
   return json.access_token;
 }
 
-async function shPost(paths: string[], body: unknown, accept: string): Promise<Response> {
+export async function shPost(paths: string[], body: unknown, accept: string): Promise<Response> {
   const auth = `Bearer ${await token()}`;
   let last: Response | null = null;
   for (const path of paths) {

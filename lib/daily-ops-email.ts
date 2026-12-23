@@ -4,6 +4,7 @@
  */
 import { emailButton, emailLayout, escapeHtml } from "@/lib/email";
 import { PLAN_STYLE, type DailyOps, type OpsActivity } from "@/lib/daily-ops";
+import type { OpsGanttRow, OpsTarget } from "@/lib/daily-targets";
 
 const DOW = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
 const DOW_SHORT = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
@@ -90,7 +91,7 @@ export function dailyOpsBody(d: DailyOps, o: OpsRenderOptions): string {
   const tiles = [
     money ? tile("รายได้ (ขาย)", baht(t.revenue), `${tons(t.tons)} ตัน · ${t.trips} เที่ยว`) : tile("ส่งหญ้า", `${tons(t.tons)} ตัน`, `${t.trips} เที่ยว`),
     money ? tile("ค่าใช้จ่าย", baht(t.expense), e(t.byCategory.slice(0, 2).map((c) => c.category).join(" + ") || "—")) : "",
-    tile("งานตามแผน", `${t.tasksDone} / ${t.tasksTotal} งาน`, t.tasksTotal ? `เสร็จ ${Math.round((t.tasksDone / t.tasksTotal) * 100)}%` : "ไม่มีงานในแผน"),
+    tile(d.targets.today.length ? "เป้าวันนี้ที่บรรลุ" : "งานตามแผน", `${t.tasksDone} / ${t.tasksTotal} งาน`, t.tasksTotal ? `เสร็จ ${Math.round((t.tasksDone / t.tasksTotal) * 100)}%` : "ไม่มีงานในแผน"),
     tile("พื้นที่ทำงาน", `${rai(d.workRai)} ไร่`, `${d.activities.reduce((s, a) => s + a.plots.length, 0)} แปลง${d.workers ? ` · ${d.workers} คน` : ""}`),
   ].filter(Boolean);
   const monthLine = money
@@ -119,9 +120,10 @@ export function dailyOpsBody(d: DailyOps, o: OpsRenderOptions): string {
     const head = `<tr>${thy("", false)}${money ? thy("รายได้") + thy("ค่าใช้จ่าย") : ""}${thy("ส่ง (ตัน)")}${money ? thy("ต้นทุน ฿/ตัน") : ""}</tr>`;
     body += sec(
       `📈 สะสมทั้งปี YTD (1 ม.ค.–${dm(d.date)} ${year})`,
-      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${head}${d.plants
-        .map((p) => row(`<b>${e(p.name)}</b>`, p.yearRevenue, p.yearExpense, p.yearTons))
-        .join("")}${row("รวมทุก Plant", t.yearRevenue, t.yearExpense, t.yearTons, true)}</table>`,
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${head}${
+        // tid (2026-12-21): 2569 started in December, so that year shows the all-Plant total only; from 2570 split by Plant
+        year >= 2570 ? d.plants.map((p) => row(`<b>${e(p.name)}</b>`, p.yearRevenue, p.yearExpense, p.yearTons)).join("") : ""
+      }${row("รวมทุก Plant", t.yearRevenue, t.yearExpense, t.yearTons, true)}</table>`,
     );
   }
 
@@ -147,8 +149,11 @@ export function dailyOpsBody(d: DailyOps, o: OpsRenderOptions): string {
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr>${th("", false)}${money ? th("รายได้") + th("ค่าใช้จ่าย") : ""}${th("ส่ง (ตัน)")}${th("งานเสร็จ")}</tr>${rows}${totalRow}</table>${plantExtra}`,
   );
 
-  // ③ progress vs plan
-  if (d.progress.length) {
+  // ③ progress vs plan (no day plan for this date: old view + note)
+  const noPlanNote = `<div style="font-size:12px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 10px;margin:0 0 8px">ยังไม่ได้ตั้ง <b>แผนรายวัน</b> ของวันนี้ จึงยังไม่มีเป้าให้เทียบ · ตั้งได้ที่เมนู แผนรายวัน (ตั้งของพรุ่งนี้วันละครั้ง)</div>`;
+  if (d.targets.today.length) {
+    body += sec("③ เป้าวันนี้ เทียบที่ทำได้", targetsBlock(d));
+  } else if (d.progress.length) {
     const bar = (pct: number, color: string) =>
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="background:#e2e8f0;border-radius:5px;height:10px;font-size:0;line-height:0"><div style="width:${Math.max(0, Math.min(100, pct))}%;background:${color};height:10px;border-radius:5px;font-size:0;line-height:0">&nbsp;</div></td></tr></table>`;
     const lines = d.progress
@@ -163,36 +168,38 @@ export function dailyOpsBody(d: DailyOps, o: OpsRenderOptions): string {
         return `<tr><td style="padding:5px 0;font-size:13px;width:110px">${st.icon} ${st.label}</td><td style="padding:5px 8px">${bar(pct, st.bar)}</td><td style="padding:5px 0;font-size:12px;text-align:right;width:170px;${late ? "color:#dc2626" : ""}">${right}${late}</td></tr>`;
       })
       .join("");
-    body += sec("③ ความคืบหน้าเทียบแผน", `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${lines}</table>${planTable(d)}`);
+    body += sec("③ ความคืบหน้าเทียบแผน", `${noPlanNote}<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${lines}</table>${planTable(d)}`);
   } else if (d.unreported.length) {
-    body += sec("③ ความคืบหน้าเทียบแผน", planTable(d));
+    body += sec("③ ความคืบหน้าเทียบแผน", noPlanNote + planTable(d));
   }
 
-  // ④ maps
+  // ④ step 57: 7-day mini Gantt of the day plans
+  if (d.targets.gantt.length) body += sec("④ แผน 7 วัน เทียบที่ทำได้ (Gantt ย่อ)", ganttBlock(d));
+
+  // ⑤ maps, coloured by result
   const maps = d.maps.filter((m) => o.mapUrls[m.plantId]);
   if (maps.length) {
     const html = maps
       .map((m) => {
-        const types = [...new Set(d.activities.filter((a) => a.plantId === m.plantId && a.status !== "moved" && a.status !== "skipped").map((a) => a.planType))];
-        const legend = types
-          .map((tp) => {
-            const st = PLAN_STYLE[tp] ?? PLAN_STYLE.other;
-            const plots = [...new Set(d.activities.filter((a) => a.plantId === m.plantId && a.planType === tp && a.status !== "moved" && a.status !== "skipped").flatMap((a) => a.plots))];
-            return `<span style="display:inline-block;margin:2px 4px 2px 0;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${st.soft};color:${st.text}">● ${st.label} ${e(plots.slice(0, 6).join(", "))}${plots.length > 6 ? "…" : ""}</span>`;
-          })
-          .join("");
+        const acts = d.activities.filter((a) => a.plantId === m.plantId && a.status !== "moved" && a.status !== "skipped");
+        const doneP = [...new Set(acts.filter((a) => a.status === "done").flatMap((a) => a.plots))];
+        const partP = [...new Set(acts.filter((a) => a.status === "partial").flatMap((a) => a.plots))];
+        const missP = [...new Set(d.targets.today.filter((t) => t.plantId === m.plantId && (t.status === "none" || t.status === "moved" || t.status === "skipped") && t.plot).map((t) => t.plot))].filter((x) => !doneP.includes(x) && !partP.includes(x));
+        const chip = (color: string, soft: string, label: string, plots: string[]) =>
+          plots.length ? `<span style="display:inline-block;margin:2px 4px 2px 0;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${soft};color:${color}">● ${label} ${e(plots.slice(0, 6).join(", "))}${plots.length > 6 ? "…" : ""}</span>` : "";
+        const legend = chip("#15803d", "#dcfce7", "เสร็จ", doneP) + chip("#b45309", "#fef3c7", "บางส่วน", partP) + chip("#b91c1c", "#fee2e2", "ตามแผนแต่ไม่ได้ทำ", missP);
         return `<div style="font-size:13px;font-weight:700;margin:0 0 4px">${e(m.name)}</div>
 <a href="${e(`${o.baseUrl}/map`)}"><img src="${e(o.mapUrls[m.plantId])}" width="552" alt="แผนที่งาน ${e(m.name)}" style="display:block;width:100%;max-width:552px;height:auto;border-radius:10px;border:0"></a>
 <div style="margin:6px 0 10px">${legend}</div>`;
       })
       .join("");
     body += sec(
-      "④ แผนที่ขอบเขตงานวันนี้",
-      `${html}<div style="font-size:11px;color:#94a3b8">สีเต็มแปลง = แปลงที่ทำงาน · วงกลมขอบขาว = พื้นที่ที่ทีมวาดในฟอร์มรายงานผล</div>`,
+      "⑤ แผนที่ขอบเขตงาน ระบายสีตามผล",
+      `${html}<div style="font-size:11px;color:#94a3b8">เขียว = เสร็จ · เหลือง = บางส่วน · แดง = อยู่ในแผนรายวันแต่ไม่ได้ทำ · รูปขอบขาว = พื้นที่ที่ทีมวาดไว้</div>`,
     );
   }
 
-  // ⑤ activities
+  // ⑥ activities
   const worked = d.activities.filter((a) => a.status === "done" || a.status === "partial");
   const notDone = d.activities.filter((a) => a.status === "moved" || a.status === "skipped");
   if (worked.length || notDone.length || d.unreported.length) {
@@ -235,9 +242,9 @@ ${a.causes.length ? `<div style="font-size:12px;margin-top:6px;color:#b91c1c">�
     ];
     if (miss.length) html += `<div style="font-size:12px;color:#64748b">ไม่ได้ทำ/ยังไม่รายงาน ${miss.length} งาน: ${miss.join(" · ")}</div>`;
     if (!worked.length && !miss.length) html = `<div style="font-size:13px;color:#64748b">วันนี้ยังไม่มีรายงานผลงาน</div>`;
-    body += sec("⑤ กิจกรรมวันนี้ พร้อมภาพหน้างาน", html);
+    body += sec("⑥ กิจกรรมวันนี้ พร้อมภาพหน้างาน", html);
   } else {
-    body += sec("⑤ กิจกรรมวันนี้", `<div style="font-size:13px;color:#64748b">วันนี้ยังไม่มีรายงานผลงานจากทีม</div>`);
+    body += sec("⑥ กิจกรรมวันนี้", `<div style="font-size:13px;color:#64748b">วันนี้ยังไม่มีรายงานผลงานจากทีม</div>`);
   }
 
   // step 49: what held the work up
@@ -252,7 +259,7 @@ ${a.causes.length ? `<div style="font-size:12px;margin-top:6px;color:#b91c1c">�
         .join("")}</table>`,
     );
 
-  // ⑥ tomorrow + follow-ups
+  // ⑦ tomorrow + follow-ups
   const next = d.nextPlan.slice(0, 10);
   let six = next.length
     ? `<div style="font-size:13px;line-height:1.7">${next
@@ -264,7 +271,7 @@ ${a.causes.length ? `<div style="font-size:12px;margin-top:6px;color:#b91c1c">�
   if (d.unreported.length) warn.push(`ยังไม่มีรายงาน ${d.unreported.length} งาน`);
   if (warn.length) six += `<div style="font-size:12px;margin-top:8px;padding:8px 10px;border-radius:10px;background:#fef2f2;color:#991b1b">⚠️ ${warn.join("<br>⚠️ ")}</div>`;
   const nextIso = new Date(Date.parse(`${d.date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-  body += sec(`⑥ แผนพรุ่งนี้ (${shortThai(nextIso)}) และสิ่งที่ต้องติดตาม`, six);
+  body += sec(`⑦ แผนพรุ่งนี้ (${shortThai(nextIso)}) และสิ่งที่ต้องติดตาม`, six);
 
   body += `</table>
 ${o.print ? "" : `<p style="margin:18px 0 4px;text-align:center">${emailButton(`${o.baseUrl}/report/tasks?date=${d.date}`, "เปิดรายงานเต็ม / PDF")}${emailButton(`${o.baseUrl}/map`, "ดูแผนที่ในระบบ", false)}</p>
@@ -295,4 +302,88 @@ function planTable(d: DailyOps): string {
   if (!rows.length) return "";
   const th = (v: string) => `<th style="background:#f1f5f9;padding:6px;font-size:11px;color:#475569;text-align:left">${v}</th>`;
   return `<div style="font-size:13px;font-weight:700;margin:12px 0 6px">รายการเทียบแผน</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr>${th("งาน / แปลง")}${th("แผน")}${th("ทำจริง")}${th("ผล")}${th("ต่อไป")}</tr>${rows.join("")}</table>`;
+}
+
+// ---- step 57: daily targets + mini Gantt
+
+const T_STATUS: Record<OpsTarget["status"], { label: string; color: string; bar: string }> = {
+  done: { label: "✅ บรรลุ", color: "#047857", bar: "#16a34a" },
+  partial: { label: "🟡 บางส่วน", color: "#b45309", bar: "#d97706" },
+  moved: { label: "⏩ เลื่อน", color: "#b91c1c", bar: "#dc2626" },
+  skipped: { label: "✖ ไม่ได้ทำ", color: "#b91c1c", bar: "#dc2626" },
+  none: { label: "❗ ไม่มีรายงาน", color: "#be123c", bar: "#dc2626" },
+  plan: { label: "รอทำ", color: "#64748b", bar: "#94a3b8" },
+};
+
+const qtyStr = (v: number | null, unit: string) => (v === null ? "—" : `${v.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ${e(unit)}`.trim());
+
+function targetsBlock(d: DailyOps): string {
+  const sc = d.targets.score;
+  const tile = (label: string, value: string, sub: string, color: string) =>
+    `<td width="25%" valign="top" style="padding:3px"><div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px">
+<div style="font-size:11px;color:#64748b">${label}</div><div style="font-size:19px;font-weight:700;margin:2px 0;color:${color}">${value}</div><div style="font-size:11px;color:#64748b">${sub}</div></div></td>`;
+  const pct = sc.total ? Math.round((sc.done / sc.total) * 100) : 0;
+  const tiles = [
+    tile("เป้าที่บรรลุ", `${sc.done} / ${sc.total}`, `${pct}% ของเป้าวันนี้`, pct >= 80 ? "#047857" : pct >= 50 ? "#b45309" : "#b91c1c"),
+    tile("ทำได้บางส่วน", `${sc.partial} งาน`, "ต้องเก็บตก", "#b45309"),
+    tile("ไม่ได้ทำ / ไม่มีรายงาน", `${sc.missed} งาน`, "ดูสาเหตุในตาราง", sc.missed ? "#b91c1c" : "#047857"),
+    sc.tonsTarget > 0
+      ? tile("ตัด (ตัน) เทียบเป้า", `${tons(sc.tonsActual)}`, `เป้า ${tons(sc.tonsTarget)} ตัน · ${Math.round((sc.tonsActual / sc.tonsTarget) * 100)}%`, sc.tonsActual >= sc.tonsTarget * 0.95 ? "#047857" : "#b45309")
+      : "",
+  ].filter(Boolean);
+  const bar = (p: number, color: string) =>
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="background:#e2e8f0;border-radius:4px;height:8px;font-size:0;line-height:0"><div style="width:${Math.max(0, Math.min(100, p))}%;background:${color};height:8px;border-radius:4px;font-size:0;line-height:0">&nbsp;</div></td></tr></table>`;
+  const cell = (v: string, extra = "") => `<td style="padding:6px 5px;border-bottom:1px solid #eef2f7;font-size:12px;vertical-align:top;${extra}">${v}</td>`;
+  const rows = d.targets.today
+    .map((t, i) => {
+      const st = PLAN_STYLE[t.planType] ?? PLAN_STYLE.other;
+      const ts = T_STATUS[t.status];
+      const p = t.target && t.target > 0 && t.actual !== null ? (t.actual / t.target) * 100 : t.status === "done" ? 100 : 0;
+      const where = [t.plantName, t.plot].filter(Boolean).join(" · ");
+      const why = [t.cause, t.note].filter(Boolean).join(" · ");
+      const moved = t.movedTo ? ` → ${dm(t.movedTo)}` : "";
+      return `<tr>${cell(String(i + 1), "color:#94a3b8;width:16px")}${cell(`${st.icon} ${e(t.task)} <b>${e(where)}</b>${t.who ? `<div style="font-size:11px;color:#64748b">${e(t.who)}</div>` : ""}`)}${cell(qtyStr(t.target, t.unit), "white-space:nowrap;text-align:right")}${cell(`${qtyStr(t.actual, t.unit)}${t.fromDelivery ? '<div style="font-size:10px;color:#94a3b8">จากใบส่งมอบ</div>' : ""}`, "white-space:nowrap;text-align:right")}${cell(`${bar(p, ts.bar)}<div style="font-size:10px;color:#64748b;text-align:right">${t.target ? `${Math.round(p)}%` : ""}</div>`, "width:70px")}${cell(`<b style="color:${ts.color};white-space:nowrap">${ts.label}${moved}</b>${why ? `<div style="font-size:11px;color:#b91c1c">⚠️ ${e(why)}</div>` : ""}`)}</tr>`;
+    })
+    .join("");
+  const th = (v: string, right = false) => `<th style="background:#f1f5f9;padding:6px 5px;font-size:11px;color:#475569;text-align:${right ? "right" : "left"}">${v}</th>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${tiles.join("")}</tr></table>
+<div style="font-size:11px;color:#94a3b8;margin:4px 0 8px">เป้า = งานใน "แผนรายวัน" ของวันนี้ · บรรลุ = ทำได้ 95% ของเป้าขึ้นไป</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr>${th("#")}${th("เป้าวันนี้ / ผู้รับผิดชอบ")}${th("เป้า", true)}${th("ได้", true)}${th("")}${th("ผล / ติดอะไร")}</tr>${rows}</table>`;
+}
+
+const G_CELL: Record<Exclude<OpsGanttRow["cells"][number], "">, string> = {
+  done: "background:#16a34a",
+  partial: "background:#f59e0b",
+  missed: "background:#dc2626",
+  moved: "background:#fca5a5;border:1px solid #dc2626",
+  plan: "background:#ffffff;border:1px dashed #64748b",
+};
+
+function ganttBlock(d: DailyOps): string {
+  const days = d.targets.days;
+  const head = days
+    .map((x) => {
+      const p = parts(x);
+      const today = x === d.date;
+      return `<th style="padding:4px 1px;font-size:10px;font-weight:${today ? 700 : 400};color:${today ? "#1f5a2e" : "#64748b"};text-align:center;${today ? "background:#ecfdf5;" : ""}">${DOW_SHORT[p.dow]}<br>${p.d}${today ? "<br>วันนี้" : ""}</th>`;
+    })
+    .join("");
+  const rows = d.targets.gantt
+    .map((r) => {
+      const st = PLAN_STYLE[r.planType] ?? PLAN_STYLE.other;
+      const cells = r.cells
+        .map((c, i) => {
+          const bg = days[i] === d.date ? "background:#f0fdf4;" : "";
+          return `<td style="padding:5px 2px;border-bottom:1px solid #eef2f7;${bg}">${c ? `<div style="height:14px;border-radius:3px;${G_CELL[c]};font-size:0;line-height:0">&nbsp;</div>` : '<div style="height:14px;font-size:0;line-height:0">&nbsp;</div>'}</td>`;
+        })
+        .join("");
+      const tone = r.tagTone === "ok" ? "background:#dcfce7;color:#15803d" : r.tagTone === "late" ? "background:#fee2e2;color:#b91c1c" : "background:#f1f5f9;color:#475569";
+      return `<tr><td style="padding:5px 6px 5px 0;border-bottom:1px solid #eef2f7;font-size:12px;white-space:nowrap">${st.icon} ${st.label} <b>${e(r.label)}</b></td>${cells}<td style="padding:5px 0 5px 6px;border-bottom:1px solid #eef2f7;text-align:right"><span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;${tone}">${e(r.tag)}</span></td></tr>`;
+    })
+    .join("");
+  const key = (style: string, label: string) =>
+    `<span style="display:inline-block;margin-right:10px;font-size:11px;color:#475569"><span style="display:inline-block;width:14px;height:10px;border-radius:2px;vertical-align:middle;${style}"></span> ${label}</span>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed"><tr><th style="width:150px"></th>${head}<th style="width:72px"></th></tr>${rows}</table>
+<div style="margin-top:6px">${key(G_CELL.done, "เสร็จ")}${key(G_CELL.partial, "บางส่วน")}${key(G_CELL.missed, "ไม่ได้ทำ")}${key(G_CELL.moved, "เลื่อน")}${key(G_CELL.plan, "แผนล่วงหน้า")}</div>
+<div style="font-size:11px;color:#94a3b8;margin-top:2px">1 แถว = ประเภทงาน + แปลงหลัก · ดึงจากแผนรายวัน 3 วันก่อน ถึง 3 วันข้างหน้า · ช่องว่าง = ไม่ได้วางแผนวันนั้น</div>`;
 }

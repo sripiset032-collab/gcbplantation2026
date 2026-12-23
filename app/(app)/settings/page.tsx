@@ -20,6 +20,9 @@ import { DailyReportEmailSettings } from "@/components/settings/daily-report-ema
 import { loadDailyReportSettings } from "@/lib/daily-ops-send";
 import { addDays } from "@/lib/crop-tasks";
 import { todayInBangkok } from "@/lib/format";
+import { MonthlySummaryEmailSettings } from "@/components/settings/monthly-summary-email-settings";
+import { loadMonthlySettings } from "@/lib/monthly-summary-send";
+import { shiftMonth } from "@/lib/monthly-summary";
 
 export const metadata: Metadata = { title: "ตั้งค่า & ทดสอบอีเมล" };
 
@@ -42,7 +45,7 @@ export default async function SettingsPage() {
   const cfg = emailConfig();
   const appUrlEnv = process.env.NEXT_PUBLIC_APP_URL?.trim() || null;
 
-  const [docSettings, categoryList, usageRes, machineList, signerList, purposeList, daily] = await Promise.all([
+  const [docSettings, categoryList, usageRes, machineList, signerList, purposeList, daily, monthly] = await Promise.all([
     loadDocumentSettings(supabase),
     loadExpenseCategories(supabase),
     supabase.from("v_expense_by_category").select("category, expense_count"),
@@ -50,6 +53,7 @@ export default async function SettingsPage() {
     loadDnSigners(supabase),
     loadFuelPurposes(supabase),
     loadDailyReportSettings(supabase),
+    loadMonthlySettings(supabase),
   ]);
   const { data: lastRow } = await supabase
     .from("daily_report_sends")
@@ -91,6 +95,9 @@ export default async function SettingsPage() {
     />
     {(profile.role === "owner" || profile.role === "executive") && (
       <DailyReportEmailSettings ready={daily.ready} initial={daily.settings} canEdit={profile.role === "owner"} yesterday={addDays(todayInBangkok(), -1)} today={todayInBangkok()} lastSend={lastSend} />
+    )}
+    {(profile.role === "owner" || profile.role === "executive") && (
+      <MonthlySummaryEmailSettings ready={monthly.ready} initial={monthly.settings} canEdit={profile.role === "owner"} lastMonth={shiftMonth(todayInBangkok().slice(0, 7), -1)} />
     )}
     <LineSettings
       canLink={profile.role === "owner"}
