@@ -6,6 +6,7 @@ import { LoaderCircle, MapPinned } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { getWorkMapData, type WorkMapData } from "@/app/(app)/activities/work-area-actions";
 import { circlesAreaRai, type WorkCircle } from "@/lib/work-areas";
+import { formatRaiNganWa } from "@/lib/geo";
 import type { WorkShapeMode } from "@/components/activities/work-area-map";
 
 // The map library loads only when someone opens the drawing dialog.
@@ -74,7 +75,7 @@ export function WorkAreaPicker({
       >
         <MapPinned className="size-3.5" aria-hidden />
         {circles.length
-          ? `วาดไว้ ${circles.length} รูป${shownArea !== null ? ` ≈ ${shownArea.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่` : ""} · แก้`
+          ? `วาดไว้ ${circles.length} รูป${shownArea !== null ? ` ≈ ${raiText(shownArea)}` : ""} · แก้`
           : (label ?? "วาดพื้นที่ที่ทำบนแผนที่")}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title={`พื้นที่ที่ทำ · ${plotName}`} size="lg">
@@ -98,4 +99,10 @@ export function WorkAreaPicker({
       </Modal>
     </>
   );
+}
+
+/** "11.14 ไร่", and for less than 1 ไร่ also งาน-วา so a small area does not read as 0 (step 63). */
+function raiText(rai: number): string {
+  const r = `${rai.toLocaleString("th-TH", { minimumFractionDigits: rai > 0 && rai < 1 ? 2 : 0, maximumFractionDigits: 2 })} ไร่`;
+  return rai > 0 && rai < 1 ? `${r} (${formatRaiNganWa(rai)})` : r;
 }

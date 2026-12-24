@@ -72,7 +72,7 @@ export function ActivityCard({
                     {p.tons !== null && (
                       <>
                         {" · "}
-                        <span className="font-medium text-slate-800">{fmt(p.tons, 3)} ตัน</span>
+                        <span className="font-medium text-slate-800">{p.tonsEstimated && "≈ "}{fmt(p.tons, 3)} ตัน{p.tonsEstimated && " (ประมาณ)"}</span>
                         {rai > 0 && p.tons > 0 && <span className="text-emerald-700"> · {fmt(p.tons / rai)} ตัน/ไร่</span>}
                       </>
                     )}

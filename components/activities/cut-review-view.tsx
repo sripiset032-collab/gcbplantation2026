@@ -68,9 +68,9 @@ function Compare({ mine, dn, raiFrom }: { mine: CutSide; dn: CutSide; raiFrom: R
                 {r.a ? f(r.a.rai) : "–"}
                 {r.a && r.a.circles > 0 && <span className="ml-1 text-xs text-slate-500">({r.a.circles} วง)</span>}
               </td>
-              <td className="px-2 text-right tabular-nums">{r.b ? `${f(r.b.rai)} / ${f(r.b.tons)}` : "–"}</td>
+              <td className="px-2 text-right tabular-nums">{r.b ? `${f(r.b.rai)} / ${r.b.tonsEstimated ? "≈ " : ""}${f(r.b.tons)}` : "–"}</td>
               <td className="px-2 text-right font-semibold tabular-nums text-emerald-800">
-                {r.b ? `${f(r.afterRai)} / ${f(r.afterTons)}` : "–"}
+                {r.b ? `${f(r.afterRai)} / ${r.b.tonsEstimated ? "≈ " : ""}${f(r.afterTons)}` : "–"}
               </td>
             </tr>
           ))}

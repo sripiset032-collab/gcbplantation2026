@@ -105,7 +105,7 @@ export function ActivityList({
                     <span className="tabular-nums text-slate-500">
                       {p.actualRai !== null ? `${fmt(p.actualRai)}` : `${fmt((p.areaRai * p.actualPercent) / 100)}`}
                       {p.areaRai > 0 ? `/${fmt(p.areaRai)} ไร่` : ` ไร่ (${fmt(p.actualPercent, 1)}%)`}
-                      {p.tons !== null && ` · ${fmt(p.tons, 3)} ตัน`}
+                      {p.tons !== null && ` · ${p.tonsEstimated ? "≈ " : ""}${fmt(p.tons, 3)} ตัน`}
                     </span>
                   </span>
                 ))}

@@ -19,7 +19,7 @@ export function deliveriesCsv(rows: Row[]): string {
   const lines = rows.map((d) =>
     [
       d.dnNumber, d.deliveryDate, d.customerName, d.customerBranch ?? "", d.product, d.plantName,
-      d.plots.map((p) => (d.plots.length > 1 ? `${p.name} (${p.tons})` : p.name)).join(", "), d.truckPlate,
+      d.plots.map((p) => (d.plots.length > 1 ? `${p.name} (${p.tonsEstimated ? "ประมาณ " : ""}${p.tons})` : p.name)).join(", "), d.truckPlate,
       n2(d.netWeightTons), n2(d.pricePerTon), n2(d.totalAmount),
       d.cutRai ?? "", d.cutRai && d.cutRai > 0 ? n2(d.netWeightTons / d.cutRai) : "",
       d.poStatus, d.poNumber ?? "", d.pay, n2(d.paid), n2(Math.max(d.totalAmount - d.paid, 0)), d.paymentDueDate ?? "",

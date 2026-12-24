@@ -17,8 +17,8 @@ export interface DeliveryInput {
   customer_id: string | null;
   customer_name: string;
   product: string;
-  /** Step 20b: tons per sub-plot when one sale comes from several plots (empty/1 = sub_plot_id only); rai = ไร่ที่ตัด (step 24) */
-  plots: { sub_plot_id: string; tons: number; rai?: number | null }[];
+  /** Step 20b: tons per sub-plot when one sale comes from several plots (empty/1 = sub_plot_id only); rai = ไร่ที่ตัด (step 24). Step 65: tons null = ไม่ได้แยกชั่ง ระบบประมาณให้ */
+  plots: { sub_plot_id: string; tons: number | null; rai?: number | null }[];
   /** Step 24: สาขา/ที่อยู่ลูกค้าที่เลือก (พิมพ์ในใบส่งสินค้า) */
   customer_branch: string;
   customer_address: string;
@@ -60,6 +60,7 @@ const NEEDS_SQL_24 = "ฐานข้อมูลยังไม่อัปเ�
 const STEP24_COLS = /customer_branch|customer_address|cut_rai/;
 const NEEDS_SQL_64 = "ยังแนบใบชั่งใบที่ 2 ไม่ได้ กรุณารันไฟล์ SQL ขั้นที่ 64 (step64-two-weigh-tickets.sql) ใน Supabase ก่อน";
 const STEP64_COLS = /weighbridge_ticket_url_2/;
+const NEEDS_SQL_65 = "ยังเว้นตันของแต่ละแปลงไม่ได้ กรุณารันไฟล์ SQL ขั้นที่ 65 (step63-64-65-all.sql) ใน Supabase ก่อน (ยังไม่ได้บันทึกรายการนี้)";
 const NEEDS_SQL_20 = "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 20 (step20-multi-plot-cut.sql) ใน Supabase ก่อน";
 
 function refresh() {
@@ -87,12 +88,17 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
   if (split) {
     if (input.plots.some((p) => !p.sub_plot_id)) return { ok: false, error: "กรุณาเลือกแปลงให้ครบทุกแถว" };
     if (new Set(input.plots.map((p) => p.sub_plot_id)).size !== input.plots.length) return { ok: false, error: "เลือกแปลงซ้ำกัน" };
-    if (input.plots.some((p) => !Number.isFinite(p.tons) || p.tons <= 0)) return { ok: false, error: "ตันของแต่ละแปลงต้องมากกว่า 0" };
-    const sum = input.plots.reduce((a, p) => a + p.tons, 0);
-    if (Math.abs(sum - input.net_weight_tons) > 0.001)
+    if (input.plots.some((p) => p.tons !== null && (!Number.isFinite(p.tons) || p.tons <= 0)))
+      return { ok: false, error: "ตันของแต่ละแปลงต้องมากกว่า 0 หรือเว้นว่างไว้" };
+    const sum = input.plots.reduce((a, p) => a + (p.tons ?? 0), 0);
+    const blanks = input.plots.filter((p) => p.tons === null).length;
+    // Step 65: แปลงที่เว้นไว้ได้น้ำหนักที่เหลือ (แบ่งในฐานข้อมูล และกำกับว่าเป็นค่าประมาณ)
+    if (blanks && input.net_weight_tons - sum < blanks * 0.001)
+      return { ok: false, error: `ตันของแปลงที่ใส่ไว้รวมกันได้ ${sum.toFixed(3)} ตัน ไม่เหลือน้ำหนักให้แปลงที่เว้นไว้ (น้ำหนักสุทธิ ${input.net_weight_tons.toFixed(3)} ตัน)` };
+    if (!blanks && Math.abs(sum - input.net_weight_tons) > 0.001)
       return { ok: false, error: `ตันของแต่ละแปลงรวมกันได้ ${sum.toFixed(3)} ตัน ต้องเท่ากับน้ำหนักสุทธิ ${input.net_weight_tons.toFixed(3)} ตัน` };
     // main plot of the sale = the one with the most tons
-    input.sub_plot_id = [...input.plots].sort((a, b) => b.tons - a.tons)[0].sub_plot_id;
+    input.sub_plot_id = [...input.plots].sort((a, b) => (b.tons ?? 0) - (a.tons ?? 0))[0].sub_plot_id;
     // ไร่ที่ตัดรวม = ผลรวมของแต่ละแปลง (ถ้าใส่)
     const rais = input.plots.map((p) => p.rai).filter((x): x is number => x != null);
     if (rais.length) input.cut_rai = Math.round(rais.reduce((a, x) => a + x, 0) * 100) / 100;
@@ -135,6 +141,12 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
   if (ticket2 || input.id) Object.assign(row, { weighbridge_ticket_url_2: ticket2 });
 
   const supabase = await createClient();
+
+  if (split && input.plots.some((p) => p.tons === null)) {
+    // เช็กก่อนบันทึก เพื่อไม่ให้ได้ใบขายที่ไม่มีแปลงครบ
+    const { error } = await supabase.from("delivery_plots").select("tons_estimated").limit(1);
+    if (error) return { ok: false, error: /tons_estimated/.test(error.message ?? "") ? NEEDS_SQL_65 : thaiDbError(error) };
+  }
 
   if (input.customer_id) {
     // Store the customer's current name on the delivery (the document keeps the name it was issued with)
@@ -205,7 +217,7 @@ async function savePlots(
   const { error } = await supabase.rpc("set_delivery_plots", {
     p_delivery: id,
     p_plots: split
-      ? plots.map((p) => ({ sub_plot_id: p.sub_plot_id, tons: Math.round(p.tons * 1000) / 1000, rai: p.rai == null ? null : Math.round(p.rai * 100) / 100 }))
+      ? plots.map((p) => ({ sub_plot_id: p.sub_plot_id, tons: p.tons === null ? null : Math.round(p.tons * 1000) / 1000, rai: p.rai == null ? null : Math.round(p.rai * 100) / 100 }))
       : [],
   });
   if (!error) return null;

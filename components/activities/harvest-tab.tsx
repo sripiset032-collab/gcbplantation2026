@@ -112,7 +112,7 @@ export function HarvestTab({ data, entries, from, to, subPlot, areaOf }: { data:
           <h2 className="flex items-center gap-2 text-[16px] font-semibold text-[#0F172A]">
             <FileText className="size-5 text-[#007F5F]" aria-hidden /> ตารางเก็บเกี่ยว & ส่งมอบ
           </h2>
-          <span className="text-xs text-[#64748B]">1 แถว = 1 ใบส่งมอบ · เก็บเกี่ยวสร้างอัตโนมัติจากใบส่งมอบ</span>
+          <span className="text-xs text-[#64748B]">1 แถว = 1 ใบส่งมอบ · เก็บเกี่ยวสร้างอัตโนมัติจากใบส่งมอบ{cut.some((r) => r.tonsEstimated) && " · ≈ ตันรายแปลงที่ระบบประมาณ"}</span>
         </header>
         {byDn.length === 0 ? (
           <p className="p-8 text-center text-sm text-[#64748B]">ยังไม่มีการส่งมอบในช่วงนี้</p>
@@ -145,7 +145,7 @@ export function HarvestTab({ data, entries, from, to, subPlot, areaOf }: { data:
                         <span key={`${p.subPlotId}-${i}`}>
                           {i > 0 && ", "}
                           <PlotLink id={p.subPlotId} name={p.subPlotName} />
-                          {d.plots.length > 1 && <span className="text-[#94A3B8]"> {num2(p.tons)}</span>}
+                          {d.plots.length > 1 && <span className="text-[#94A3B8]"> {p.tonsEstimated && "≈ "}{num2(p.tons)}</span>}
                         </span>
                       ))}
                     </td>

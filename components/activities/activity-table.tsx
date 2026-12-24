@@ -240,7 +240,7 @@ export function ActivityTable({
                 <td className="py-1 pr-3 text-right tabular-nums">{planRaiOf(p) > 0 ? num(planRaiOf(p)) : "–"}</td>
                 <td className="py-1 pr-3 text-right tabular-nums">{num(actualRaiOf(p))}</td>
                 <td className="py-1 pr-3 text-right tabular-nums">{pct(p.actualPercent)}</td>
-                <td className="py-1 text-right tabular-nums">{p.tons === null ? "–" : num2(p.tons)}</td>
+                <td className="py-1 text-right tabular-nums">{p.tons === null ? "–" : `${p.tonsEstimated ? "≈ " : ""}${num2(p.tons)}`}</td>
               </tr>
             ))}
           </tbody>

@@ -368,9 +368,10 @@ function DeliveryPlots({ d }: { d: DeliveryItem }) {
         <span key={p.subPlotId}>
           {i > 0 && ", "}
           <PlotLink id={p.subPlotId} name={p.name} />
-          {d.plots.length > 1 && <span className="text-[#64748B]"> ({tonFmt.format(p.tons)} ตัน)</span>}
+          {d.plots.length > 1 && <span className="text-[#64748B]"> ({p.tonsEstimated && "≈ "}{tonFmt.format(p.tons)} ตัน)</span>}
         </span>
       ))}
+      {d.plots.some((p) => p.tonsEstimated) && <span className="text-xs text-amber-700"> · ≈ ตันประมาณ</span>}
     </>
   );
 }

@@ -110,6 +110,8 @@ export interface ActivityItem {
   /** Step 24b: harvest created automatically from this delivery (edit it there) */
   deliveryId: string | null;
   tons: number | null;
+  /** Step 65: ใบขายไม่ได้แยกตันรายแปลง ค่านี้ระบบแบ่งให้ */
+  tonsEstimated: boolean;
   planRai: number | null;
   actualRai: number | null;
   /** Area of the sub-plot (ไร่) */
@@ -165,6 +167,8 @@ export interface CutLogRow {
   subPlotName: string;
   areaRai: number;
   tons: number;
+  /** Step 65: ตันของแปลงนี้ระบบประมาณให้ (ยอดรวมใบขายเป็นของจริง) */
+  tonsEstimated: boolean;
   /** ไร่ที่ตัด (null = ไม่ได้ใส่ในการส่งมอบ) */
   rai: number | null;
   /** Step 29: ลูกค้า (แสดงในตารางเก็บเกี่ยว) */
@@ -413,6 +417,13 @@ export async function loadActivities(options: {
 
   const firstError = plantRes.error ?? subPlotRes.error ?? stageRes.error ?? activityRes.error ?? profileRes.error;
   if (firstError) throw new Error(`โหลดข้อมูลกิจกรรมไม่สำเร็จ: ${firstError.message}`);
+  // Step 65: "delivery|plot" ที่ตันเป็นค่าประมาณ
+  const cutRaw = await cutRawPromise;
+  const estimated = new Set(
+    ((cutRaw.splitRes.data ?? []) as { delivery_id: string; sub_plot_id: string; tons_estimated?: boolean }[])
+      .filter((r) => r.tons_estimated)
+      .map((r) => `${r.delivery_id}|${r.sub_plot_id}`),
+  );
   const cutLogPromise = cutRawPromise.then((raw) => buildCutLog(raw, subPlotRes.data ?? []));
 
   const overhead = new Map((plantRes.data ?? []).map((p) => [p.plant_id as string, n(p.overhead_cost)]));
@@ -501,6 +512,7 @@ export async function loadActivities(options: {
       groupId: a.group_id ?? null,
       deliveryId: a.delivery_id ?? null,
       tons: nullable(a.tons),
+      tonsEstimated: estimated.has(`${a.delivery_id}|${a.sub_plot_id}`),
       planRai: nullable(a.plan_rai),
       actualRai: nullable(a.actual_rai),
       areaRai: n(subPlotById.get(a.sub_plot_id)?.area_rai),
@@ -588,8 +600,8 @@ function buildCutLog(
 ): CutLogRow[] {
   if (delRes.error) return [];
   const plot = new Map(subPlots.map((s) => [String(s.sub_plot_id), { name: String(s.name ?? ""), area: n(s.area_rai) }]));
-  const splits = new Map<string, { sub_plot_id: string; tons: unknown; rai?: unknown }[]>();
-  for (const r of (splitRes.error ? [] : (splitRes.data ?? [])) as { delivery_id: string; sub_plot_id: string; tons: unknown; rai?: unknown }[]) {
+  const splits = new Map<string, { sub_plot_id: string; tons: unknown; tons_estimated?: boolean; rai?: unknown }[]>();
+  for (const r of (splitRes.error ? [] : (splitRes.data ?? [])) as { delivery_id: string; sub_plot_id: string; tons: unknown; tons_estimated?: boolean; rai?: unknown }[]) {
     const list = splits.get(r.delivery_id) ?? [];
     list.push(r);
     splits.set(r.delivery_id, list);
@@ -597,7 +609,7 @@ function buildCutLog(
   const rows: CutLogRow[] = [];
   for (const d of (delRes.data ?? []) as Record<string, unknown>[]) {
     const id = String(d.id);
-    const parts = splits.get(id) ?? [{ sub_plot_id: String(d.sub_plot_id), tons: d.net_weight_tons, rai: d.cut_rai }];
+    const parts = splits.get(id) ?? [{ sub_plot_id: String(d.sub_plot_id), tons: d.net_weight_tons, tons_estimated: false, rai: d.cut_rai }];
     for (const p of parts) {
       const info = plot.get(p.sub_plot_id);
       rows.push({
@@ -609,6 +621,7 @@ function buildCutLog(
         subPlotName: info?.name ?? "",
         areaRai: info?.area ?? 0,
         tons: n(p.tons),
+        tonsEstimated: Boolean(p.tons_estimated),
         rai: p.rai === null || p.rai === undefined || p.rai === "" ? null : n(p.rai),
         customer: String(d.customer_name ?? ""),
       });

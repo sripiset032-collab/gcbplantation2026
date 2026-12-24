@@ -279,7 +279,7 @@ export function DeliveriesView({
         cut_rai: d.cutRai,
         product: d.product,
         cut_by: d.cutBy,
-        plots: d.plots.length > 1 ? d.plots.map((x) => ({ sub_plot_id: x.subPlotId, tons: x.tons, rai: x.rai })) : [],
+        plots: d.plots.length > 1 ? d.plots.map((x) => ({ sub_plot_id: x.subPlotId, tons: x.tonsEstimated ? null : x.tons, rai: x.rai })) : [],
         truck_plate: d.truckPlate,
         net_weight_tons: d.netWeightTons,
         price_per_ton: d.pricePerTon,

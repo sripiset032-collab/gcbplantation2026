@@ -49,7 +49,7 @@ export function DeliveryAreaButton({ entry }: { entry: ActivityEntry }) {
               setAreas((s) => ({ ...s, [p.subPlotId]: drawnRai }));
               start(async () => {
                 const res = deliveryId
-                  ? await saveDeliveryWorkAreas(deliveryId, p.subPlotId, next)
+                  ? await saveDeliveryWorkAreas(deliveryId, p.subPlotId, next, drawnRai)
                   : await saveActivityWorkAreas(groupId!, p.subPlotId, next);
                 if (!res.ok) {
                   setError(res.error);

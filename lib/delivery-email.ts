@@ -89,7 +89,7 @@ ${big("วันที่ส่ง", escapeHtml(shortDate))}
 ${row("เลขที่ใบส่งสินค้า", escapeHtml(String(d.dn_number)))}
 ${row("ทะเบียนรถ", escapeHtml(String(d.truck_plate || "-")))}
 ${row("ต้นทาง", escapeHtml(plant.data ? `${plant.data.name} (${plant.data.code})` : "-"))}
-${row(plots.length > 1 ? `แปลง (${plots.length} แปลง)` : "แปลง", plots.map((p) => `${escapeHtml(p.name)} · <strong>${tons.format(p.tons)} ตัน</strong>`).join("<br>"))}
+${row(plots.length > 1 ? `แปลง (${plots.length} แปลง)` : "แปลง", plots.map((p) => `${escapeHtml(p.name)} · <strong>${p.estimated ? "≈ " : ""}${tons.format(p.tons)} ตัน</strong>${p.estimated ? ' <span style="font-size:12px;color:#92400e">(ประมาณ)</span>' : ""}`).join("<br>"))}
 ${row("แหล่ง (Source)", `<strong>${escapeHtml(plant.data?.source || "-")}</strong>`)}
 ${row("ในใบส่งของ", escapeHtml(plant.data?.dn_label || plant.data?.name || "-"))}
 ${row("สถานะ PO", `<span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:600;${STATUS_COLOR[status] ?? ""}">${escapeHtml(status)}</span>`)}
@@ -111,7 +111,7 @@ ${status === "รอหลักฐาน PO" ? '<p style="margin:16px 0 0;font-
     cc,
     subject: `[GCB] ${d.customer_name}${phone ? ` · โทร ${phone}` : ""} · ${weight} ตัน · ฿${total} · ${shortDate}`,
     html: emailLayout(`ส่งมอบ ${d.dn_number}`, body),
-    text: `ชื่อลูกค้า: ${d.customer_name}\nเบอร์โทร: ${phone || "-"}\nจำนวน: ${weight} ตัน (${product})\nจำนวนเงิน: ฿${total}\nวันที่ส่ง: ${shortDate}\nแปลง: ${plots.map((p) => `${p.name} ${tons.format(p.tons)} ตัน`).join(", ")}\nเลขที่: ${d.dn_number} · สถานะ PO: ${status}\nอัปเดต PO: ${link(`/deliveries?po=${d.id}`)}`,
+    text: `ชื่อลูกค้า: ${d.customer_name}\nเบอร์โทร: ${phone || "-"}\nจำนวน: ${weight} ตัน (${product})\nจำนวนเงิน: ฿${total}\nวันที่ส่ง: ${shortDate}\nแปลง: ${plots.map((p) => `${p.name} ${tons.format(p.tons)} ตัน${p.estimated ? " (ประมาณ)" : ""}`).join(", ")}\nเลขที่: ${d.dn_number} · สถานะ PO: ${status}\nอัปเดต PO: ${link(`/deliveries?po=${d.id}`)}`,
   });
 
   if (!result.ok) await admin.from("deliveries").update({ admin_notified_at: null }).eq("id", id);
@@ -125,13 +125,13 @@ export async function loadDeliveryPlots(
   subPlotId: string,
   subPlotName: string,
   netTons: number,
-): Promise<{ name: string; tons: number }[]> {
-  const { data, error } = await admin.from("delivery_plots").select("sub_plot_id, tons").eq("delivery_id", deliveryId);
-  const rows = (error ? [] : (data ?? [])) as { sub_plot_id: string; tons: number | string }[];
+): Promise<{ name: string; tons: number; estimated?: boolean }[]> {
+  const { data, error } = await admin.from("delivery_plots").select("*").eq("delivery_id", deliveryId);
+  const rows = (error ? [] : (data ?? [])) as { sub_plot_id: string; tons: number | string; tons_estimated?: boolean }[];
   if (rows.length < 2) return [{ name: subPlotName, tons: netTons }];
   const { data: subs } = await admin.from("sub_plots").select("id, name").in("id", rows.map((r) => r.sub_plot_id));
   const nameOf = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
   return rows
-    .map((r) => ({ name: nameOf.get(r.sub_plot_id) ?? "-", tons: Number(r.tons) || 0 }))
+    .map((r) => ({ name: nameOf.get(r.sub_plot_id) ?? "-", tons: Number(r.tons) || 0, estimated: Boolean(r.tons_estimated) }))
     .sort((a, b) => b.tons - a.tons);
 }

@@ -56,17 +56,20 @@ export function DeliveryForm({
   const subPlots = useMemo(() => form.subPlots.filter((s) => s.plantId === values.plant_id), [form.subPlots, values.plant_id]);
   // Step 20b: one sale split over several plots (rows of plot + tons); empty = single plot
   const [split, setSplit] = useState<{ sub_plot_id: string; tons: string; rai: string }[]>(
-    initial.plots.length > 1 ? initial.plots.map((p) => ({ sub_plot_id: p.sub_plot_id, tons: String(p.tons), rai: p.rai == null ? "" : String(p.rai) })) : [],
+    initial.plots.length > 1 ? initial.plots.map((p) => ({ sub_plot_id: p.sub_plot_id, tons: p.tons === null ? "" : String(p.tons), rai: p.rai == null ? "" : String(p.rai) })) : [],
   );
   // Step 24: ไร่ที่ตัด (ภายใน ไม่แสดงในใบส่งสินค้า)
   const [raiText, setRaiText] = useState(initial.cut_rai == null ? "" : String(initial.cut_rai));
   const splitRai = split.reduce((a, r) => a + (toNumber(r.rai) || 0), 0);
   const splitSum = split.reduce((a, r) => a + (toNumber(r.tons) || 0), 0);
+  // Step 65: เว้นตันรายแปลงได้ (แยกชั่งไม่ได้) → ระบบแบ่งน้ำหนักที่เหลือให้
+  const splitBlank = split.filter((r) => r.tons.trim() === "").length;
   const splitDiff = Math.round(((toNumber(weightText) || 0) - splitSum) * 1000) / 1000;
+  const splitBad = splitBlank ? splitSum > 0 && splitDiff < splitBlank * 0.001 : Math.abs(splitDiff) > 0.001;
 
   function startSplit() {
     setSplit([
-      { sub_plot_id: values.sub_plot_id, tons: weightText, rai: raiText },
+      { sub_plot_id: values.sub_plot_id, tons: "", rai: raiText },
       { sub_plot_id: "", tons: "", rai: "" },
     ]);
   }
@@ -155,17 +158,18 @@ export function DeliveryForm({
     if (split.length > 1) {
       if (split.some((r) => !r.sub_plot_id)) return setError("กรุณาเลือกแปลงให้ครบทุกแถว");
       if (new Set(split.map((r) => r.sub_plot_id)).size !== split.length) return setError("เลือกแปลงซ้ำกัน");
-      if (split.some((r) => !((toNumber(r.tons) || 0) > 0))) return setError("ใส่ตันของแต่ละแปลง (มากกว่า 0)");
-      if (Math.abs(splitDiff) > 0.001) return setError(`ตันของแต่ละแปลงรวมกันต้องเท่ากับน้ำหนักสุทธิ (${splitDiff > 0 ? "ยังขาด" : "เกิน"} ${Math.abs(splitDiff).toLocaleString("th-TH", { maximumFractionDigits: 3 })} ตัน)`);
+      if (split.some((r) => r.tons.trim() !== "" && !(toNumber(r.tons) > 0))) return setError("ตันของแต่ละแปลงต้องมากกว่า 0 หรือเว้นว่างไว้");
+      if (splitBlank > 0 && splitDiff < splitBlank * 0.001) return setError("ตันของแปลงที่ใส่ไว้รวมกันเท่ากับหรือเกินน้ำหนักสุทธิ ไม่เหลือให้แปลงที่เว้นไว้");
+      if (splitBlank === 0 && Math.abs(splitDiff) > 0.001) return setError(`ตันของแต่ละแปลงรวมกันต้องเท่ากับน้ำหนักสุทธิ (${splitDiff > 0 ? "ยังขาด" : "เกิน"} ${Math.abs(splitDiff).toLocaleString("th-TH", { maximumFractionDigits: 3 })} ตัน)`);
     } else if (!values.sub_plot_id) {
       return setError("กรุณาเลือกแปลงย่อย");
     }
     const raiOf = (t: string) => (t.trim() === "" ? null : toNumber(t));
     if (split.length > 1 ? split.some((r) => r.rai.trim() !== "" && !(toNumber(r.rai) >= 0)) : raiText.trim() !== "" && !(toNumber(raiText) >= 0))
       return setError("จำนวนไร่ที่ตัดต้องเป็นตัวเลข");
-    const plots = split.length > 1 ? split.map((r) => ({ sub_plot_id: r.sub_plot_id, tons: toNumber(r.tons), rai: raiOf(r.rai) })) : [];
+    const plots = split.length > 1 ? split.map((r) => ({ sub_plot_id: r.sub_plot_id, tons: r.tons.trim() === "" ? null : toNumber(r.tons), rai: raiOf(r.rai) })) : [];
     const cutRai = split.length > 1 ? (split.some((r) => r.rai.trim() !== "") ? Math.round(splitRai * 100) / 100 : null) : raiOf(raiText);
-    const mainPlot = plots.length ? [...plots].sort((a, b) => b.tons - a.tons)[0].sub_plot_id : values.sub_plot_id;
+    const mainPlot = plots.length ? [...plots].sort((a, b) => (b.tons ?? 0) - (a.tons ?? 0))[0].sub_plot_id : values.sub_plot_id;
     startTransition(async () => {
       let ticketUrl = values.weighbridge_ticket_url;
       let ticketUrl2 = values.weighbridge_ticket_url_2;
@@ -315,7 +319,7 @@ export function DeliveryForm({
             </select>
             {subPlots.length > 1 && (
               <button type="button" onClick={startSplit} className="mt-1 text-xs font-medium text-emerald-700 hover:underline">
-                + หญ้ารถนี้มาจากหลายแปลง (แบ่งตัน)
+                + หญ้ารถนี้มาจากหลายแปลง
               </button>
             )}
           </Field>
@@ -331,7 +335,7 @@ export function DeliveryForm({
                   aria-label={`แปลงที่ ${i + 1}`}
                   value={r.sub_plot_id}
                   onChange={(e) => updateSplit(i, { sub_plot_id: e.target.value })}
-                  className={`${inputClass} min-w-0 flex-1`}
+                  className={`${inputClass} min-w-0 flex-1 basis-0`}
                 >
                   <option value="" disabled>
                     เลือกแปลง
@@ -342,14 +346,16 @@ export function DeliveryForm({
                     </option>
                   ))}
                 </select>
-                <input
-                  aria-label={`ตันของแปลงที่ ${i + 1}`}
-                  inputMode="decimal"
-                  value={r.tons}
-                  onChange={(e) => updateSplit(i, { tons: e.target.value })}
-                  className={`${inputClass} w-20 shrink-0 text-right tabular-nums sm:w-28`}
-                  placeholder="ตัน"
-                />
+                <div className="w-28 shrink-0">
+                  <input
+                    aria-label={`ตันของแปลงที่ ${i + 1} (ไม่บังคับ)`}
+                    inputMode="decimal"
+                    value={r.tons}
+                    onChange={(e) => updateSplit(i, { tons: e.target.value })}
+                    className={`${inputClass} text-right tabular-nums`}
+                    placeholder="ตัน (ถ้ามี)"
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => removeSplit(i)}
@@ -367,18 +373,23 @@ export function DeliveryForm({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <button
                 type="button"
-                onClick={() => setSplit((rows) => [...rows, { sub_plot_id: "", tons: splitDiff > 0 ? String(splitDiff) : "", rai: "" }])}
+                onClick={() => setSplit((rows) => [...rows, { sub_plot_id: "", tons: "", rai: "" }])}
                 className="font-medium text-emerald-700 hover:underline"
                 disabled={split.length >= subPlots.length}
               >
                 + เพิ่มแปลง
               </button>
-              <span className={`tabular-nums ${Math.abs(splitDiff) > 0.001 ? "font-medium text-rose-700" : "text-emerald-800"}`}>
-                รวม {splitSum.toLocaleString("th-TH", { maximumFractionDigits: 3 })} / น้ำหนักสุทธิ {(toNumber(weightText) || 0).toLocaleString("th-TH", { maximumFractionDigits: 3 })} ตัน
-                {Math.abs(splitDiff) > 0.001 && ` (${splitDiff > 0 ? "ขาด" : "เกิน"} ${Math.abs(splitDiff).toLocaleString("th-TH", { maximumFractionDigits: 3 })})`}
-                {splitRai > 0 && ` · ${splitRai.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่ · Yield ${(splitSum / splitRai).toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน/ไร่`}
+              <span className={`tabular-nums ${splitBad ? "font-medium text-rose-700" : "text-emerald-800"}`}>
+                {splitBlank === split.length ? "" : `รวม ${splitSum.toLocaleString("th-TH", { maximumFractionDigits: 3 })} / `}น้ำหนักสุทธิ {(toNumber(weightText) || 0).toLocaleString("th-TH", { maximumFractionDigits: 3 })} ตัน
+                {splitBad && splitDiff !== 0 && ` (${splitDiff > 0 ? "ขาด" : "เกิน"} ${Math.abs(splitDiff).toLocaleString("th-TH", { maximumFractionDigits: 3 })})`}
+                {splitRai > 0 && ` · ${splitRai.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ไร่ · Yield ${((splitBlank ? toNumber(weightText) || 0 : splitSum) / splitRai).toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน/ไร่`}
               </span>
             </div>
+            <p className="text-xs text-slate-600">
+              {splitBlank > 0
+                ? `ไม่ได้ใส่ตัน ${splitBlank} แปลง: ระบบแบ่งน้ำหนัก${splitBlank < split.length ? "ที่เหลือ" : "รวม"}ให้ตามไร่ที่ตัด (ถ้าใส่ไร่ไม่ครบ ใช้ขนาดแปลง) และแสดงเป็น “≈ ค่าประมาณ”`
+                : "ถ้าแยกน้ำหนักของแต่ละแปลงไม่ได้ เว้นช่องตันว่างได้ ใส่แค่น้ำหนักสุทธิ"}
+            </p>
           </fieldset>
         )}
         <fieldset className="sm:col-span-2">

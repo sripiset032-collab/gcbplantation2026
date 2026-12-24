@@ -384,14 +384,14 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
                         <span key={t.id}>
                           {i > 0 && ", "}
                           <PlotLink id={t.id} name={t.name} />
-                          {t.tons != null && ` (${fmtTons(t.tons)} ตัน)`}
+                          {t.tons != null && ` (${t.est ? "≈ " : ""}${fmtTons(t.tons)} ตัน)`}
                         </span>
                       ))}
                     </p>
                   )}
                 </div>
                 <p className="text-sm tabular-nums text-slate-700">
-                  {a.tons != null && <b className="text-slate-900">{fmtTons(a.tons)} ตัน</b>}
+                  {a.tons != null && <b className="text-slate-900">{a.tonsEstimated && "≈ "}{fmtTons(a.tons)} ตัน</b>}
                   {a.actualRai != null && <> · {formatRai(a.actualRai)} ไร่</>}
                   {a.tons == null && a.actualRai == null && `${formatPercent(a.actualPercent)}`}
                 </p>
@@ -435,7 +435,7 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
                         <span key={p.id}>
                           {i > 0 && ", "}
                           <PlotLink id={p.id} name={p.name} />
-                          {d.plots.length > 1 && ` ${fmtTons(p.tons)} ตัน`}
+                          {d.plots.length > 1 && ` ${p.est ? "≈ " : ""}${fmtTons(p.tons)} ตัน`}
                         </span>
                       ))}
                     </p>
@@ -443,14 +443,15 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
                 </div>
                 <div className="text-right text-sm tabular-nums text-slate-700">
                   <p>
-                    <b className="text-slate-900">{fmtTons(d.tons)} ตัน</b>
+                    <b className="text-slate-900">{d.tonsEstimated && "≈ "}{fmtTons(d.tons)} ตัน</b>
+                    {d.tonsEstimated && <span className="text-xs text-amber-700"> (ประมาณ)</span>}
                     {d.tons < d.netTons - 0.0005 && <span className="text-xs text-slate-500"> จาก {fmtTons(d.netTons)}</span>}
                     {" · "}
                     {formatBaht(d.amount)}
                   </p>
                   {d.rai != null && d.rai > 0 && (
                     <p className="text-xs text-emerald-700">
-                      ตัด {formatRai(d.rai)} ไร่ · Yield {(d.tons / d.rai).toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน/ไร่
+                      ตัด {formatRai(d.rai)} ไร่ · Yield {d.tonsEstimated && "≈ "}{(d.tons / d.rai).toLocaleString("th-TH", { maximumFractionDigits: 2 })} ตัน/ไร่
                     </p>
                   )}
                   <Link href={`/deliveries?focus=${d.id}`} className="text-xs text-emerald-700 underline decoration-dashed underline-offset-4">
@@ -852,7 +853,7 @@ function ActivityRow({ a, showPlot }: { a: PlotActivity; showPlot: boolean }) {
           {a.actualDate ? `ทำจริง ${fmtDate(a.actualDate)}` : `แผน ${fmtDate(a.planDate)}`}
           {" · "}
           {formatPercent(a.actualPercent)}
-          {a.tons != null && ` · ${fmtTons(a.tons)} ตัน`}
+          {a.tons != null && ` · ${a.tonsEstimated ? "≈ " : ""}${fmtTons(a.tons)} ตัน`}
           {a.actualRai != null && ` · ${formatRai(a.actualRai)} ไร่`}
           {a.creatorName && ` · ${a.creatorName}`}
           {a.photoUrl && (

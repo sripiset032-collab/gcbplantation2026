@@ -216,6 +216,9 @@ export async function computePlotCheck(db: SupabaseClient, plantId: string, toda
 
   // ตัน/ไร่ จากใบส่งมอบที่ระบุไร่ที่ตัด
   const tonsRai = new Map<string, { tons: number; rai: number; days: Set<string> }>();
+  // Step 65: ตันรายแปลงที่ระบบประมาณ ไม่ใช้เป็น ตัน/ไร่ ของแปลงนั้น แต่ยังนับในค่าเฉลี่ยของ Plant
+  let estTons = 0;
+  let estRai = 0;
   const addYield = (id: string, tons: number, rai: number | null, d: string | null) => {
     if (!rai || rai <= 0 || !(tons > 0)) return;
     const y = tonsRai.get(id) ?? { tons: 0, rai: 0, days: new Set<string>() };
@@ -233,12 +236,19 @@ export async function computePlotCheck(db: SupabaseClient, plantId: string, toda
         const d = delById.get(String(sp.delivery_id));
         if (!d) continue; // older than a year
         splitIds.add(String(sp.delivery_id));
+        if (sp.tons_estimated) {
+          if (Number(sp.rai ?? 0) > 0) {
+            estTons += Number(sp.tons ?? 0);
+            estRai += Number(sp.rai);
+          }
+          continue;
+        }
         addYield(String(sp.sub_plot_id), Number(sp.tons ?? 0), num(sp.rai), day(d.delivery_date));
       }
     for (const d of dels) if (!splitIds.has(String(d.id))) addYield(String(d.sub_plot_id), Number(d.net_weight_tons ?? 0), num(d.cut_rai), day(d.delivery_date));
   }
-  let plantTons = 0;
-  let plantRai = 0;
+  let plantTons = estTons;
+  let plantRai = estRai;
   let plantCuts = 0;
   for (const y of tonsRai.values()) {
     plantTons += y.tons;

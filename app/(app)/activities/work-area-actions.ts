@@ -74,14 +74,26 @@ export async function saveDeliveryWorkAreas(
   deliveryId: string,
   subPlotId: string,
   circles: WorkCircle[],
+  /** step 63: drawn area inside the plot (ไร่) → becomes the cut rai of that plot on the delivery */
+  drawnRai?: number | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   await requireSession();
   const supabase = await createClient();
-  const { error } = await supabase.rpc("set_delivery_work_areas", {
+  const rai = drawnRai && Number.isFinite(drawnRai) && drawnRai > 0 ? Math.round(drawnRai * 100) / 100 : null;
+  let { error } = await supabase.rpc("set_delivery_work_areas", {
     p_delivery: deliveryId,
     p_sub_plot: subPlotId,
     p_circles: cleanCircles(circles),
+    p_rai: rai,
   });
+  // Before the step-63 SQL the function has no p_rai: save the shapes anyway.
+  if (error && (error.code === "PGRST202" || error.code === "42883")) {
+    ({ error } = await supabase.rpc("set_delivery_work_areas", { p_delivery: deliveryId, p_sub_plot: subPlotId, p_circles: cleanCircles(circles) }));
+    if (!error) {
+      revalidatePath("/activities");
+      return { ok: false, error: "บันทึกรูปแล้ว แต่ไร่ยังไม่ขึ้น: ยังไม่ได้รัน SQL ขั้นที่ 63 (step63-drawn-cut-rai.sql)" };
+    }
+  }
   if (error) {
     if (error.code === "PGRST202" || error.code === "42883")
       return { ok: false, error: "ยังไม่ได้รัน SQL ขั้นที่ 48 (step48-delivery-work-areas.sql) ใน Supabase" };
@@ -89,6 +101,8 @@ export async function saveDeliveryWorkAreas(
   }
   revalidatePath("/activities");
   revalidatePath("/map");
+  revalidatePath("/plots", "layout");
+  revalidatePath("/dashboard");
   return { ok: true };
 }
 

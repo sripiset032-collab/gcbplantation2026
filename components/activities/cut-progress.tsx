@@ -29,11 +29,12 @@ export function CutProgress({ rows, today }: { rows: CutLogRow[]; today: string 
   const inRange = useMemo(() => rows.filter((r) => (!from || r.date >= from) && (!to || r.date <= to)), [rows, from, to]);
 
   const byPlot = useMemo(() => {
-    const m = new Map<string, { id: string; name: string; area: number; tons: number; tonsWithRai: number; rai: number; trips: number; last: string }>();
+    const m = new Map<string, { id: string; name: string; area: number; tons: number; tonsWithRai: number; rai: number; trips: number; last: string; est: boolean }>();
     for (const r of inRange) {
-      const x = m.get(r.subPlotId) ?? { id: r.subPlotId, name: r.subPlotName, area: r.areaRai, tons: 0, tonsWithRai: 0, rai: 0, trips: 0, last: "" };
+      const x = m.get(r.subPlotId) ?? { id: r.subPlotId, name: r.subPlotName, area: r.areaRai, tons: 0, tonsWithRai: 0, rai: 0, trips: 0, last: "", est: false };
       x.tons += r.tons;
       x.trips += 1;
+      if (r.tonsEstimated) x.est = true;
       if (r.rai != null) {
         x.rai += r.rai;
         x.tonsWithRai += r.tons;
@@ -102,6 +103,10 @@ export function CutProgress({ rows, today }: { rows: CutLogRow[]; today: string 
         <Stat label="รายการที่ยังไม่ใส่ไร่" value={`${missingRai} รายการ`} />
       </dl>
 
+      {inRange.some((r) => r.tonsEstimated) && (
+        <p className="text-xs text-amber-800">≈ = ใบส่งมอบไม่ได้แยกตันรายแปลง ระบบแบ่งน้ำหนักรวมให้โดยประมาณ (ยอดรวมเป็นน้ำหนักจริง)</p>
+      )}
+
       {inRange.length === 0 ? (
         <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">ไม่มีการส่งมอบในช่วงวันที่นี้</p>
       ) : view === "plot" ? (
@@ -127,7 +132,7 @@ export function CutProgress({ rows, today }: { rows: CutLogRow[]; today: string 
                     </td>
                     <td className="px-3 py-2 text-slate-600">{formatThaiShortDate(p.last)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{p.trips}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{t2(p.tons)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{p.est && "≈ "}{t2(p.tons)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">
                       {p.rai > 0 ? r2(p.rai) : "–"} / {r2(p.area)}
                       {p.area > 0 && p.rai > 0 && (
@@ -136,7 +141,7 @@ export function CutProgress({ rows, today }: { rows: CutLogRow[]; today: string 
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-2 text-right font-semibold text-emerald-800 tabular-nums">{p.rai > 0 ? r2(p.tonsWithRai / p.rai) : "–"}</td>
+                    <td className="px-3 py-2 text-right font-semibold text-emerald-800 tabular-nums">{p.rai > 0 ? `${p.est ? "≈ " : ""}${r2(p.tonsWithRai / p.rai)}` : "–"}</td>
                   </tr>
                 );
               })}
@@ -162,7 +167,7 @@ export function CutProgress({ rows, today }: { rows: CutLogRow[]; today: string 
                   {d.rows.map((r, i) => (
                     <span key={`${r.deliveryId}-${r.subPlotId}`}>
                       {i > 0 && " · "}
-                      <PlotLink id={r.subPlotId} name={r.subPlotName} /> {t2(r.tons)} ตัน{r.rai != null ? ` / ${r2(r.rai)} ไร่` : ""} (
+                      <PlotLink id={r.subPlotId} name={r.subPlotName} /> {r.tonsEstimated && "≈ "}{t2(r.tons)} ตัน{r.rai != null ? ` / ${r2(r.rai)} ไร่` : ""} (
                       <Link href={`/deliveries?focus=${r.deliveryId}`} className="underline decoration-dashed underline-offset-2 hover:text-emerald-700">
                         {r.dnNumber}
                       </Link>

@@ -16,6 +16,8 @@ export interface CutPlot {
   areaRai: number;
   rai: number | null;
   tons: number | null;
+  /** Step 65: ใบขายไม่ได้แยกตัน ระบบประมาณให้ */
+  tonsEstimated: boolean;
   circles: number;
 }
 
@@ -151,7 +153,7 @@ export async function loadCutReview(plants: { id: string; name: string }[]): Pro
   const supabase = await createClient();
   const since = new Date(Date.now() - 200 * 86_400_000).toISOString().slice(0, 10);
 
-  const [reqRes, actRes, subRes, profRes] = await Promise.all([
+  const [reqRes, actRes, subRes, profRes, estRes] = await Promise.all([
     supabase.from("cut_requests").select("*").order("created_at", { ascending: false }).limit(200),
     supabase
       .from("activities")
@@ -163,6 +165,8 @@ export async function loadCutReview(plants: { id: string; name: string }[]): Pro
       .limit(5000),
     supabase.from("sub_plots").select("id, name, area_rai").limit(5000),
     supabase.from("profiles").select("id, full_name").limit(1000),
+    // error = SQL 65 ยังไม่ได้รัน → ไม่มีค่าประมาณ
+    supabase.from("delivery_plots").select("delivery_id, sub_plot_id").eq("tons_estimated", true).limit(5000),
   ]);
 
   if (reqRes.error) return { ready: false, pending: [], duplicates: [], history: [] };
@@ -173,15 +177,17 @@ export async function loadCutReview(plants: { id: string; name: string }[]): Pro
   );
   const person = new Map(((profRes.data ?? []) as { id: string; full_name: string }[]).map((p) => [p.id, p.full_name]));
   const who = (id: string | null) => (id ? person.get(id) || "ผู้ใช้" : "–");
-  const plotOf = (id: string, rai: number | null, tons: number | null, circles: number): CutPlot => ({
+  const plotOf = (id: string, rai: number | null, tons: number | null, circles: number, tonsEstimated = false): CutPlot => ({
     subPlotId: id,
     name: sub.get(id)?.name ?? "แปลง",
     areaRai: Number(sub.get(id)?.area_rai ?? 0),
     rai,
     tons,
+    tonsEstimated,
     circles,
   });
 
+  const est = new Set((estRes.data ?? []).map((r) => `${r.delivery_id}|${r.sub_plot_id}`));
   const rows = (actRes.data ?? []) as unknown as HarvestRow[];
   const len = (x: unknown) => (Array.isArray(x) ? x.length : 0);
 
@@ -201,7 +207,7 @@ export async function loadCutReview(plants: { id: string; name: string }[]): Pro
     label: rs[0].task_name.replace(/^ตัดหญ้าส่งลูกค้า\s*/, ""),
     side: sideOf(
       rs[0].actual_date,
-      rs.map((r) => plotOf(r.sub_plot_id, n(r.actual_rai), n(r.tons), len(r.work_areas))),
+      rs.map((r) => plotOf(r.sub_plot_id, n(r.actual_rai), n(r.tons), len(r.work_areas), est.has(`${deliveryId}|${r.sub_plot_id}`))),
       len(rs[0].evidence),
     ),
   }));

@@ -71,10 +71,12 @@ export interface PlotActivity {
   variancePercent: number;
   photoUrl: string | null;
   tons: number | null;
+  /** Step 65: ตันที่ระบบประมาณให้ */
+  tonsEstimated: boolean;
   actualRai: number | null;
   creatorName: string | null;
   /** Other plots saved in the same activity (multi-plot cut, step 20) */
-  together: { id: string; name: string; tons: number | null }[];
+  together: { id: string; name: string; tons: number | null; est?: boolean }[];
 }
 
 export interface PlotExpense {
@@ -105,11 +107,13 @@ export interface PlotDelivery {
   pricePerTon: number;
   /** part of the sale that came from the plot(s) on this page */
   tons: number;
+  /** Step 65: มีส่วนที่ระบบประมาณ (ไม่ได้ใส่ตันรายแปลง) */
+  tonsEstimated: boolean;
   /** Step 24: ไร่ที่ตัดของแปลงในหน้านี้ (null = ไม่ได้ใส่) */
   rai: number | null;
   amount: number;
   /** every plot of the sale with its tons (more than one when the sale was split) */
-  plots: { id: string; name: string; tons: number }[];
+  plots: { id: string; name: string; tons: number; est?: boolean }[];
   poStatus: string;
 }
 
@@ -321,6 +325,7 @@ export async function loadPlotDetail(
       variancePercent: num(a.variance_percent),
       photoUrl: (a.photo_url as string | null) ?? null,
       tons: nullableNum(a.tons),
+      tonsEstimated: false,
       actualRai: nullableNum(a.actual_rai),
       creatorName: a.created_by ? (people.get(String(a.created_by)) ?? null) : null,
       together: a.group_id
@@ -371,7 +376,7 @@ export async function loadPlotDetail(
     const { data } = await supabase.from("deliveries").select("*").in("id", missing);
     for (const d of (data ?? []) as Row[]) delRows.set(String(d.id), d);
   }
-  const allSplits = new Map<string, { id: string; name: string; tons: number; rai: number | null }[]>();
+  const allSplits = new Map<string, { id: string; name: string; tons: number; est?: boolean; rai: number | null }[]>();
   if (!splitRes.error && delRows.size) {
     const { data } = await supabase
       .from("delivery_plots")
@@ -379,9 +384,17 @@ export async function loadPlotDetail(
       .in("delivery_id", [...delRows.keys()]);
     for (const r of (data ?? []) as Row[]) {
       const list = allSplits.get(String(r.delivery_id)) ?? [];
-      list.push({ id: String(r.sub_plot_id), name: nameById.get(String(r.sub_plot_id)) ?? "", tons: num(r.tons), rai: r.rai == null ? null : num(r.rai) });
+      list.push({ id: String(r.sub_plot_id), name: nameById.get(String(r.sub_plot_id)) ?? "", tons: num(r.tons), est: Boolean(r.tons_estimated), rai: r.rai == null ? null : num(r.rai) });
       allSplits.set(String(r.delivery_id), list);
     }
+  }
+  // Step 65: กำกับรายการเก็บเกี่ยวที่ตันเป็นค่าประมาณ
+  for (const a of activities) {
+    const split = a.deliveryId ? allSplits.get(a.deliveryId) : undefined;
+    if (!split) continue;
+    const est = new Set(split.filter((p) => p.est).map((p) => p.id));
+    a.tonsEstimated = est.has(a.subPlotId);
+    a.together = a.together.map((t) => ({ ...t, est: est.has(t.id) }));
   }
   const deliveries: PlotDelivery[] = [...delRows.values()]
     .map((d) => {
@@ -391,7 +404,7 @@ export async function loadPlotDetail(
       const split = allSplits.get(id);
       const plotsOfSale = split?.length
         ? [...split].sort((a, b) => b.tons - a.tons)
-        : [{ id: String(d.sub_plot_id), name: nameById.get(String(d.sub_plot_id)) ?? "", tons: netTons, rai: d.cut_rai == null ? null : num(d.cut_rai) }];
+        : [{ id: String(d.sub_plot_id), est: false, name: nameById.get(String(d.sub_plot_id)) ?? "", tons: netTons, rai: d.cut_rai == null ? null : num(d.cut_rai) }];
       const mine = plotsOfSale.filter((p) => idSet.has(p.id));
       const tons = mine.reduce((s, p) => s + p.tons, 0);
       const rai = mine.some((p) => p.rai != null) ? mine.reduce((s, p) => s + (p.rai ?? 0), 0) : null;
@@ -406,6 +419,8 @@ export async function loadPlotDetail(
         totalAmount,
         pricePerTon: num(d.price_per_ton),
         tons,
+        // ถ้าหน้านี้มีครบทุกแปลงของใบขาย ผลรวมคือน้ำหนักจริง
+        tonsEstimated: mine.some((p) => p.est) && mine.length < plotsOfSale.length,
         rai,
         amount: netTons > 0 ? (totalAmount * tons) / netTons : 0,
         plots: plotsOfSale,

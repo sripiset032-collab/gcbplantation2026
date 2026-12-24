@@ -16,8 +16,8 @@ export interface DeliveryItem {
   subPlotId: string;
   /** All plot names, e.g. "A1-1 (10 ตัน), A1-2 (5 ตัน)" when the sale is split */
   subPlotName: string;
-  /** Step 20b: tons per plot (one entry when not split) */
-  plots: { subPlotId: string; name: string; tons: number; rai: number | null }[];
+  /** Step 20b: tons per plot (one entry when not split); step 65: tonsEstimated = ไม่ได้ใส่ตัน ระบบแบ่งให้ */
+  plots: { subPlotId: string; name: string; tons: number; tonsEstimated: boolean; rai: number | null }[];
   /** Step 24: ไร่ที่ตัด (ภายใน) */
   cutRai: number | null;
   customerBranch: string | null;
@@ -149,10 +149,10 @@ export async function loadDeliveries(options: {
   const names = new Map((profileRes.data ?? []).map((p) => [p.id as string, (p.full_name as string) || null]));
   const rows = (deliveryRes.data ?? []) as DeliveryRow[];
   // Missing table (SQL 20b not run yet) = no splits
-  const splits = new Map<string, { subPlotId: string; name: string; tons: number; rai: number | null }[]>();
-  for (const x of (splitRes.error ? [] : (splitRes.data ?? [])) as { delivery_id: string; sub_plot_id: string; tons: number | string; rai?: number | string | null }[]) {
+  const splits = new Map<string, { subPlotId: string; name: string; tons: number; tonsEstimated: boolean; rai: number | null }[]>();
+  for (const x of (splitRes.error ? [] : (splitRes.data ?? [])) as { delivery_id: string; sub_plot_id: string; tons: number | string; tons_estimated?: boolean; rai?: number | string | null }[]) {
     const list = splits.get(x.delivery_id) ?? [];
-    list.push({ subPlotId: x.sub_plot_id, name: subPlotById.get(x.sub_plot_id)?.name ?? "", tons: num(x.tons), rai: x.rai == null ? null : num(x.rai) });
+    list.push({ subPlotId: x.sub_plot_id, name: subPlotById.get(x.sub_plot_id)?.name ?? "", tons: num(x.tons), tonsEstimated: Boolean(x.tons_estimated), rai: x.rai == null ? null : num(x.rai) });
     splits.set(x.delivery_id, list);
   }
   const tonFmt = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 3 });
@@ -166,7 +166,7 @@ export async function loadDeliveries(options: {
     plantCode: plantById.get(d.plant_id)?.code ?? "",
     subPlotId: d.sub_plot_id,
     plots: splits.get(d.id)?.sort((a, b) => b.tons - a.tons) ?? [
-      { subPlotId: d.sub_plot_id, name: subPlotById.get(d.sub_plot_id)?.name ?? "", tons: num(d.net_weight_tons), rai: d.cut_rai == null ? null : num(d.cut_rai) },
+      { subPlotId: d.sub_plot_id, name: subPlotById.get(d.sub_plot_id)?.name ?? "", tons: num(d.net_weight_tons), tonsEstimated: false, rai: d.cut_rai == null ? null : num(d.cut_rai) },
     ],
     cutRai: d.cut_rai == null ? null : num(d.cut_rai),
     customerBranch: d.customer_branch ?? null,
@@ -174,7 +174,7 @@ export async function loadDeliveries(options: {
     subPlotName: splits.has(d.id)
       ? splits
           .get(d.id)!
-          .map((x) => `${x.name} (${tonFmt.format(x.tons)} ตัน)`)
+          .map((x) => `${x.name} (${x.tonsEstimated ? "≈ " : ""}${tonFmt.format(x.tons)} ตัน)`)
           .join(", ")
       : (subPlotById.get(d.sub_plot_id)?.name ?? ""),
     customerId: d.customer_id ?? null,

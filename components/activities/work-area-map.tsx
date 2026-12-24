@@ -405,6 +405,11 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
           {shapes.length} รูป · พื้นที่ ≈ <b>{formatRai(area)} ไร่</b> ({formatRaiNganWa(area)})
           {data.plot.boundary && " ในขอบแปลง"}
         </p>
+        {data.plot.boundary && shapes.length > 0 && area < 0.005 && (
+          <p className="w-full text-xs font-medium text-rose-700">
+            รูปที่วาดอยู่นอกขอบแปลง {data.plot.name} (เส้นสีฟ้า) จึงคิดได้ 0 ไร่ · ย้ายหรือวาดใหม่ให้อยู่ในขอบแปลง
+          </p>
+        )}
         {raiOption && <label className="flex items-center gap-1.5 text-sm text-slate-700">
           <input
             type="checkbox"
