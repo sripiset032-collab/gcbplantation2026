@@ -4,7 +4,7 @@ import { thaiDate } from "@/lib/week-plan";
 
 export interface DayExtra {
   id: string;
-  /** step 41b: plan type (PLAN_TYPES id) */
+  /** step 41b: plan type (PLAN_TYPES id, or step 66: disc3 | disc7 | rotary) */
   plan_type?: string;
   task_name: string;
   plant_id: string;

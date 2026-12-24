@@ -7,7 +7,7 @@ import type { LineMessage } from "@/lib/line";
 
 /** LINE rejects bubbles over 30 KB, so rows and text lengths are capped. */
 const MAX_ROWS = 20;
-const ICON: Record<string, string> = { water: "💧", stump: "🪵", cut: "✂️", fertilizer: "🌱", replant: "🌿", planting: "🌾" };
+const ICON: Record<string, string> = { water: "💧", stump: "🪵", cut: "✂️", fertilizer: "🌱", replant: "🌿", planting: "🌾", disc3: "🚜", disc7: "🚜", rotary: "🚜" };
 
 const cut = (s: string, n: number) => {
   const chars = [...s];

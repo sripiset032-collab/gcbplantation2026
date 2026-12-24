@@ -21,6 +21,15 @@ interface Person {
 
 type ExtraRow = Omit<DayExtra, "assignee_name" | "assignee_names"> & { qtyStr: string };
 
+/** Step 66: tillage jobs exist only in the daily plan (they are not calendar task types), listed before อื่นๆ. */
+const DAY_TYPES: { id: string; short: string }[] = [
+  ...PLAN_TYPES.filter((p) => p.id !== "other"),
+  { id: "disc3", short: "ไถผาน 3" },
+  { id: "disc7", short: "ไถผาน 7" },
+  { id: "rotary", short: "Rotary" },
+  ...PLAN_TYPES.filter((p) => p.id === "other"),
+];
+
 /** default task name per plan type */
 const TYPE_NAME: Record<string, string> = {
   water: "ให้น้ำ",
@@ -29,9 +38,12 @@ const TYPE_NAME: Record<string, string> = {
   fertilizer: "ให้ปุ๋ย",
   replant: "ปลูกซ่อม",
   planting: "ปลูกใหม่",
+  disc3: "ไถผาน 3",
+  disc7: "ไถผาน 7",
+  rotary: "Rotary",
   other: "",
 };
-const TYPE_UNIT: Record<string, string> = { cut: "ตัน", water: "ไร่", stump: "ไร่", fertilizer: "ไร่", replant: "ไร่", planting: "ไร่", other: "" };
+const TYPE_UNIT: Record<string, string> = { cut: "ตัน", water: "ไร่", stump: "ไร่", fertilizer: "ไร่", replant: "ไร่", planting: "ไร่", disc3: "ไร่", disc7: "ไร่", rotary: "ไร่", other: "" };
 
 let seq = 0;
 const newExtra = (plantId: string): ExtraRow => ({
@@ -204,7 +216,7 @@ export function DayPlanView({
                     setExtra(e.id, { plan_type: t, ...(auto ? { task_name: TYPE_NAME[t] ?? "" } : {}), ...(e.qtyStr ? {} : { unit: TYPE_UNIT[t] ?? "" }) });
                   }}
                 >
-                  {PLAN_TYPES.map((p) => (
+                  {DAY_TYPES.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.short}
                     </option>

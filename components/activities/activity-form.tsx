@@ -31,6 +31,7 @@ const TASK_PRESETS: { label: string; stage: number }[] = [
   { label: "ฉีดพ่นยา", stage: 2 },
   { label: "ไถผาน 3", stage: 0 },
   { label: "ไถผาน 7", stage: 0 },
+  { label: "Rotary", stage: 0 },
   { label: "เจียรตอ หลังเก็บเกี่ยว", stage: 2 },
   { label: "เจียรตอ กำจัดต้นเดิม", stage: 0 },
   { label: "ไถเตรียมดิน", stage: 0 },

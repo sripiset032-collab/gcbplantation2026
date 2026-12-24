@@ -10,7 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { planTypeOf, type TaskKind } from "@/lib/crop-tasks";
 import type { DayExtra, DayPlanned } from "@/lib/day-plan";
 import { extraWho } from "@/lib/day-plan";
-import { isStumpTask } from "@/lib/work-areas";
+import { isStumpTask, tillageTypeOf } from "@/lib/work-areas";
 import { plotGroupOf } from "@/lib/plot-links";
 
 export type TargetStatus = "done" | "partial" | "moved" | "skipped" | "none" | "plan";
@@ -67,6 +67,8 @@ export const addDays = (iso: string, k: number) => {
 
 const typeFromName = (name: string): string => {
   if (isStumpTask(name)) return "stump";
+  const tillage = tillageTypeOf(name);
+  if (tillage) return tillage;
   if (/^\s*(ไถ|เตรียมดิน)/.test(name)) return "soil";
   if (/ตัด|เก็บเกี่ยว/.test(name)) return "cut";
   if (/น้ำ/.test(name)) return "water";
@@ -285,4 +287,4 @@ export async function loadDailyTargets(
 }
 
 const ORDER: TargetStatus[] = ["none", "skipped", "moved", "partial", "done", "plan"];
-const PLAN_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "soil", "other"];
+const PLAN_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "disc3", "disc7", "rotary", "soil", "other"];

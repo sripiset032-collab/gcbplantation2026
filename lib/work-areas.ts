@@ -125,19 +125,21 @@ export const WORK_TYPES: Record<string, { label: string; color: string }> = {
   planting: { label: "ปลูกใหม่", color: "#16A34A" },
   disc3: { label: "ไถผาน 3", color: "#7C2D12" },
   disc7: { label: "ไถผาน 7", color: "#DB2777" },
+  rotary: { label: "Rotary", color: "#0891B2" },
   soil: { label: "เตรียมดินอื่นๆ", color: "#A8A29E" },
   other: { label: "งานอื่นๆ", color: "#64748B" },
 };
-export const WORK_TYPE_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "disc3", "disc7", "soil", "other"];
+export const WORK_TYPE_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "disc3", "disc7", "rotary", "soil", "other"];
 
 /** Step 60: เจียนตอ / เจียรตอ (both spellings), also when the name mentions เก็บเกี่ยว. Not ตอน / ตอบ / ตอก, nor รดน้ำ / ใส่ปุ๋ย หลังเจียนตอ. */
 export function isStumpTask(taskName: string): boolean {
   return /เจีย[นร]|ตอ(?![นบก])/.test(taskName) && !/น้ำ|ปุ๋ย/.test(taskName);
 }
 
-/** Step 60: ไถผาน 3 / ไถผาน 7 (null = not one of them) */
-function discTypeOf(taskName: string): "disc3" | "disc7" | null {
+/** Step 60/66: ไถผาน 3 / ไถผาน 7 / Rotary (null = not one of them) */
+export function tillageTypeOf(taskName: string): "disc3" | "disc7" | "rotary" | null {
   if (/น้ำ|ปุ๋ย/.test(taskName)) return null;
+  if (/rotary|โรตาร/i.test(taskName)) return "rotary";
   const m = /ผาน\s*([37๓๗])(?![0-9๐-๙])/.exec(taskName);
   return m ? (m[1] === "3" || m[1] === "๓" ? "disc3" : "disc7") : null;
 }
@@ -145,8 +147,8 @@ function discTypeOf(taskName: string): "disc3" | "disc7" | null {
 /** Activity type from its task name (and stage: 0 เตรียมดิน, 3 เก็บเกี่ยว). */
 export function workTypeOf(taskName: string, stageIndex?: number | null): string {
   if (isStumpTask(taskName)) return "stump";
-  const disc = discTypeOf(taskName);
-  if (disc) return disc;
+  const tillage = tillageTypeOf(taskName);
+  if (tillage) return tillage;
   if (/ตัด|เก็บเกี่ยว/.test(taskName)) return "cut";
   if (/น้ำ/.test(taskName)) return "water";
   if (/ปุ๋ย/.test(taskName)) return "fertilizer";

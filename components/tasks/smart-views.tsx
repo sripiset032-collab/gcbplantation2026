@@ -57,6 +57,10 @@ export const PLAN_COLOR: Record<string, { bar: string; soft: string; text: strin
   fertilizer: { bar: "#9333EA", soft: "#F3E8FF", text: "#7E22CE" },
   replant: { bar: "#0D9488", soft: "#CCFBF1", text: "#0F766E" },
   planting: { bar: "#16A34A", soft: "#DCFCE7", text: "#15803D" },
+  // step 66: tillage jobs of the daily plan (same colours as the map and the daily report)
+  disc3: { bar: "#7C2D12", soft: "#FFEDE5", text: "#7C2D12" },
+  disc7: { bar: "#DB2777", soft: "#FCE7F3", text: "#9D174D" },
+  rotary: { bar: "#0891B2", soft: "#CFFAFE", text: "#155E75" },
   other: { bar: "#64748B", soft: "#F1F5F9", text: "#475569" },
 };
 
