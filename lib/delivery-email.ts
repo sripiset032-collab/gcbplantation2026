@@ -94,7 +94,9 @@ ${row("แหล่ง (Source)", `<strong>${escapeHtml(plant.data?.source || "-
 ${row("ในใบส่งของ", escapeHtml(plant.data?.dn_label || plant.data?.name || "-"))}
 ${row("สถานะ PO", `<span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:600;${STATUS_COLOR[status] ?? ""}">${escapeHtml(status)}</span>`)}
 ${row("เลขที่ PO", escapeHtml(String(d.po_number || "-")))}
-${row("ใบชั่งน้ำหนัก", fileLink(d.weighbridge_ticket_url as string | null, "เปิดรูปใบชั่ง"))}
+${row("ใบชั่งน้ำหนัก", d.weighbridge_ticket_url_2
+    ? `${fileLink(d.weighbridge_ticket_url as string | null, "เปิดใบชั่ง ใบที่ 1")} &nbsp;·&nbsp; ${fileLink(d.weighbridge_ticket_url_2 as string, "เปิดใบชั่ง ใบที่ 2")}`
+    : fileLink(d.weighbridge_ticket_url as string | null, "เปิดรูปใบชั่ง"))}
 ${row("หลักฐาน PO", fileLink(d.po_document_url as string | null, "เปิดไฟล์ PO"))}
 ${row("บันทึกโดย", escapeHtml(creator.data?.full_name || "-"))}
 </table>

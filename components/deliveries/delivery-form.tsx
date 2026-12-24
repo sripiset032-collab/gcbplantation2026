@@ -44,6 +44,7 @@ export function DeliveryForm({
   const [adding, setAdding] = useState(false);
   const [dueTouched, setDueTouched] = useState(Boolean(initial.id));
   const [ticket, setTicket] = useState<PickedFile | null>(null);
+  const [ticket2, setTicket2] = useState<PickedFile | null>(null);
   const [photo, setPhoto] = useState<PickedFile | null>(null);
   const [po, setPo] = useState<PickedFile | null>(null);
   const [slip, setSlip] = useState<PickedFile | null>(null);
@@ -167,12 +168,14 @@ export function DeliveryForm({
     const mainPlot = plots.length ? [...plots].sort((a, b) => b.tons - a.tons)[0].sub_plot_id : values.sub_plot_id;
     startTransition(async () => {
       let ticketUrl = values.weighbridge_ticket_url;
+      let ticketUrl2 = values.weighbridge_ticket_url_2;
       let photoUrl = values.delivery_photo_url;
       let poUrl = values.po_document_url;
       let slipUrl = values.payment_slip_url;
       try {
-        if (ticket || photo || po || slip) setPhase("uploading");
+        if (ticket || ticket2 || photo || po || slip) setPhase("uploading");
         if (ticket) ticketUrl = await uploadEvidence(ticket.file, "tickets");
+        if (ticket2) ticketUrl2 = await uploadEvidence(ticket2.file, "tickets");
         if (photo) photoUrl = await uploadEvidence(photo.file, "tickets");
         if (po) poUrl = await uploadEvidence(po.file, "po-docs");
         if (slip) slipUrl = await uploadEvidence(slip.file, "receipts");
@@ -191,6 +194,7 @@ export function DeliveryForm({
         net_weight_tons: toNumber(weightText),
         price_per_ton: toNumber(priceText),
         weighbridge_ticket_url: ticketUrl,
+        weighbridge_ticket_url_2: ticketUrl2,
         delivery_photo_url: photoUrl,
         po_document_url: poUrl,
         payment_slip_url: slipUrl,
@@ -482,22 +486,37 @@ export function DeliveryForm({
 
       <fieldset className="space-y-4 rounded-xl border border-slate-200 p-4">
         <legend className="px-1 text-sm font-medium text-slate-700">ใบชั่งน้ำหนักและรูปส่งสินค้า</legend>
-        <Field label="เลขที่ใบชั่ง" htmlFor="dl-ticket-no" hint="ไม่บังคับ เช่น T-01">
+        <Field label="เลขที่ใบชั่ง" htmlFor="dl-ticket-no" hint="ไม่บังคับ เช่น T-01 · มี 2 ใบใส่ได้ทั้งคู่ เช่น T-01, T-02">
           <input id="dl-ticket-no" value={values.ticket_no} onChange={(e) => set({ ticket_no: e.target.value })} className={inputClass} />
         </Field>
-        <FileAttach
-          label="รูปใบชั่งน้ำหนัก"
-          emptyText="ถ่ายรูปใบชั่ง หรือเลือกไฟล์"
-          allowPdf
-          existingUrl={values.weighbridge_ticket_url}
-          picked={ticket}
-          onPick={setTicket}
-          onClear={() => {
-            setTicket(null);
-            set({ weighbridge_ticket_url: null });
-          }}
-          onBusyChange={busy}
-        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FileAttach
+            label="รูปใบชั่งน้ำหนัก ใบที่ 1"
+            emptyText="ถ่ายรูปใบชั่ง หรือเลือกไฟล์"
+            allowPdf
+            existingUrl={values.weighbridge_ticket_url}
+            picked={ticket}
+            onPick={setTicket}
+            onClear={() => {
+              setTicket(null);
+              set({ weighbridge_ticket_url: null });
+            }}
+            onBusyChange={busy}
+          />
+          <FileAttach
+            label="รูปใบชั่งน้ำหนัก ใบที่ 2 (ถ้ามี)"
+            emptyText="ถ่ายรูปใบชั่ง หรือเลือกไฟล์"
+            allowPdf
+            existingUrl={values.weighbridge_ticket_url_2}
+            picked={ticket2}
+            onPick={setTicket2}
+            onClear={() => {
+              setTicket2(null);
+              set({ weighbridge_ticket_url_2: null });
+            }}
+            onBusyChange={busy}
+          />
+        </div>
         <FileAttach
           label="รูปถ่ายการส่งสินค้า (ไม่บังคับ)"
           emptyText="ถ่ายรูปรถ/สินค้าตอนส่งถึงลูกค้า"

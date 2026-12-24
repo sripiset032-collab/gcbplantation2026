@@ -460,8 +460,18 @@ export function ActionButtons({ d, canPo, canEdit, isOwner, canRequestDelete, pe
         </button>
       )}
       {d.ticketUrl && (
-        <IconButton label="ดูหลักฐานการชั่งน้ำหนัก" onClick={() => onFile(d.ticketUrl as string, `ใบชั่ง ${d.dnNumber}`)}>
+        <IconButton
+          label={d.ticketUrl2 ? "ดูใบชั่งน้ำหนัก ใบที่ 1" : "ดูหลักฐานการชั่งน้ำหนัก"}
+          onClick={() => onFile(d.ticketUrl as string, `ใบชั่ง${d.ticketUrl2 ? " ใบที่ 1" : ""} ${d.dnNumber}`)}
+        >
           <Scale className="size-4" aria-hidden />
+          {d.ticketUrl2 && <span className="absolute right-0.5 bottom-0 text-[10px] leading-none font-bold">1</span>}
+        </IconButton>
+      )}
+      {d.ticketUrl2 && (
+        <IconButton label="ดูใบชั่งน้ำหนัก ใบที่ 2" onClick={() => onFile(d.ticketUrl2 as string, `ใบชั่ง ใบที่ 2 ${d.dnNumber}`)}>
+          <Scale className="size-4" aria-hidden />
+          <span className="absolute right-0.5 bottom-0 text-[10px] leading-none font-bold">2</span>
         </IconButton>
       )}
       {canEdit && (

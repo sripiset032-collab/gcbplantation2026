@@ -33,6 +33,8 @@ export interface DeliveryItem {
   pricePerTon: number;
   totalAmount: number;
   ticketUrl: string | null;
+  /** Step 64: ใบชั่งใบที่ 2 */
+  ticketUrl2: string | null;
   poNumber: string | null;
   poDocumentUrl: string | null;
   poStatus: string;
@@ -89,6 +91,7 @@ interface DeliveryRow {
   price_per_ton: number | string;
   total_amount: number | string;
   weighbridge_ticket_url: string | null;
+  weighbridge_ticket_url_2?: string | null;
   po_number: string | null;
   po_document_url: string | null;
   po_status: string;
@@ -184,6 +187,7 @@ export async function loadDeliveries(options: {
     pricePerTon: num(d.price_per_ton),
     totalAmount: num(d.total_amount),
     ticketUrl: d.weighbridge_ticket_url,
+    ticketUrl2: d.weighbridge_ticket_url_2 ?? null,
     poNumber: d.po_number,
     poDocumentUrl: d.po_document_url,
     poStatus: d.po_status,

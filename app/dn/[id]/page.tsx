@@ -24,6 +24,7 @@ interface Row {
   price_per_ton: number | string;
   total_amount: number | string;
   weighbridge_ticket_url: string | null;
+  weighbridge_ticket_url_2?: string | null;
   po_number: string | null;
   ticket_no?: string | null;
   delivery_photo_url?: string | null;
@@ -166,7 +167,8 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
   const date = String(d.delivery_date).slice(0, 10);
   const due = d.payment_due_date ? String(d.payment_due_date).slice(0, 10) : addDays(date, customer?.payment_terms_days ?? doc.payment_terms_days);
   const paidAmount = d.payment_amount === null || d.payment_amount === undefined ? total : Number(d.payment_amount);
-  const hasAttachments = Boolean(d.weighbridge_ticket_url || d.delivery_photo_url);
+  const tickets = [d.weighbridge_ticket_url, d.weighbridge_ticket_url_2].filter((u): u is string => Boolean(u));
+  const hasAttachments = Boolean(tickets.length || d.delivery_photo_url);
   const hasPayment = Boolean(d.payment_slip_url || d.payment_paid_at || d.payment_ref);
   // ที่อยู่/หมายเหตุยาวมาก: ตัดแถวว่างในตารางตอนพิมพ์ เพื่อให้ลายเซ็นยังอยู่หน้าเดียวกัน
   const longText =
@@ -364,24 +366,36 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
         <Sheet last={!hasPayment}>
           <DocHeader th={companyTh} en={doc.company_name_en} right={attachRight} />
           <h2 className="mt-6 text-2xl font-bold sm:text-3xl" style={{ color: NAVY }}>
-            เอกสารแนบ : {d.weighbridge_ticket_url ? "ใบตั๋วชั่งน้ำหนัก" : "ภาพถ่ายการส่งสินค้า"}
+            เอกสารแนบ : {tickets.length ? `ใบตั๋วชั่งน้ำหนัก${tickets.length > 1 ? ` (${tickets.length} ใบ)` : ""}` : "ภาพถ่ายการส่งสินค้า"}
           </h2>
           <p className="text-sm text-slate-500 italic">
             ลูกค้า {d.customer_name} • สินค้า {productDoc.th} • วันที่ส่ง {thaiDate(date)}
           </p>
 
-          {d.weighbridge_ticket_url && (
+          {tickets.length > 0 && (
             <figure className="mt-4 break-inside-avoid border border-slate-300">
               <Bar>
                 {d.ticket_no ? `${d.ticket_no}  |  ` : ""}วันที่ {thaiDate(date)} | น้ำหนักสุทธิ {kgFmt.format(weight * 1000)} กก. ({tonsFmt.format(weight)} ตัน)
               </Bar>
-              <Evidence url={d.weighbridge_ticket_url} alt="ใบตั๋วชั่งน้ำหนัก" maxH="75mm" />
+              {tickets.length === 1 ? (
+                <Evidence url={tickets[0]} alt="ใบตั๋วชั่งน้ำหนัก" maxH="75mm" />
+              ) : (
+                // 2 ใบ: มีรูปส่งสินค้าด้วย = วางคู่กัน, ไม่มีรูป = เรียงบนล่างให้ใหญ่ขึ้น (จบในหน้าเดียวทั้งสองแบบ)
+                <div className={d.delivery_photo_url ? "grid grid-cols-2 divide-x divide-slate-300" : "divide-y divide-slate-300"}>
+                  {tickets.map((url, i) => (
+                    <div key={url} className="min-w-0">
+                      <p className="bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">ใบที่ {i + 1}</p>
+                      <Evidence url={url} alt={`ใบตั๋วชั่งน้ำหนัก ใบที่ ${i + 1}`} maxH={d.delivery_photo_url ? "80mm" : "92mm"} />
+                    </div>
+                  ))}
+                </div>
+              )}
             </figure>
           )}
 
           {d.delivery_photo_url && (
             <>
-              {d.weighbridge_ticket_url && (
+              {tickets.length > 0 && (
                 <h3 className="mt-6 text-lg font-bold" style={{ color: NAVY }}>
                   ภาพถ่ายการส่งสินค้า
                 </h3>
@@ -390,7 +404,7 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
                 <Bar>
                   วันที่ {thaiDate(date)} | ส่ง{productDoc.th}ถึงลูกค้า
                 </Bar>
-                <Evidence url={d.delivery_photo_url} alt="ภาพถ่ายการส่งสินค้า" maxH={d.weighbridge_ticket_url ? "105mm" : "190mm"} />
+                <Evidence url={d.delivery_photo_url} alt="ภาพถ่ายการส่งสินค้า" maxH={tickets.length > 1 ? "95mm" : tickets.length ? "105mm" : "190mm"} />
               </figure>
             </>
           )}

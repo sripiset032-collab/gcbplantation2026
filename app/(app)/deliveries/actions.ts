@@ -30,6 +30,8 @@ export interface DeliveryInput {
   net_weight_tons: number;
   price_per_ton: number;
   weighbridge_ticket_url: string | null;
+  /** Step 64: ใบชั่งใบที่ 2 */
+  weighbridge_ticket_url_2: string | null;
   po_number: string;
   po_document_url: string | null;
   ticket_no: string;
@@ -56,6 +58,8 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const CUT_BY = ["วิสาหกิจ", "SCG"];
 const NEEDS_SQL_24 = "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 24 (step24.sql) ใน Supabase ก่อน (ใช้กับสาขาลูกค้า/จำนวนไร่ที่ตัด)";
 const STEP24_COLS = /customer_branch|customer_address|cut_rai/;
+const NEEDS_SQL_64 = "ยังแนบใบชั่งใบที่ 2 ไม่ได้ กรุณารันไฟล์ SQL ขั้นที่ 64 (step64-two-weigh-tickets.sql) ใน Supabase ก่อน";
+const STEP64_COLS = /weighbridge_ticket_url_2/;
 const NEEDS_SQL_20 = "ฐานข้อมูลยังไม่อัปเดต กรุณารันไฟล์ SQL ขั้นที่ 20 (step20-multi-plot-cut.sql) ใน Supabase ก่อน";
 
 function refresh() {
@@ -94,6 +98,9 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
     if (rais.length) input.cut_rai = Math.round(rais.reduce((a, x) => a + x, 0) * 100) / 100;
   }
 
+  // Step 64: ถ้าเหลือแค่ใบที่ 2 ให้เลื่อนมาเป็นใบที่ 1 (ตัวกรอง/แจ้งเตือน "ไม่มีใบชั่ง" ดูจากใบที่ 1)
+  const [ticket1 = null, ticket2 = null] = [input.weighbridge_ticket_url, input.weighbridge_ticket_url_2].filter(Boolean);
+
   const row = {
     delivery_date: input.delivery_date,
     plant_id: input.plant_id,
@@ -103,7 +110,7 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
     truck_plate: input.truck_plate.trim(),
     net_weight_tons: Math.round(input.net_weight_tons * 1000) / 1000,
     price_per_ton: Math.round(input.price_per_ton * 100) / 100,
-    weighbridge_ticket_url: input.weighbridge_ticket_url || null,
+    weighbridge_ticket_url: ticket1,
     po_number: input.po_number.trim() || null,
     po_document_url: input.po_document_url || null,
     ticket_no: input.ticket_no.trim() || null,
@@ -124,6 +131,9 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
   if (branch || address || input.id) Object.assign(row, { customer_branch: branch || null, customer_address: address || null });
   if (cutRai !== null || input.id) Object.assign(row, { cut_rai: cutRai });
 
+  // Step 64 column: same rule
+  if (ticket2 || input.id) Object.assign(row, { weighbridge_ticket_url_2: ticket2 });
+
   const supabase = await createClient();
 
   if (input.customer_id) {
@@ -136,6 +146,12 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
   if (input.id) {
     if (!isPM(profile.role)) return { ok: false, error: "แก้ไขรายการขายที่บันทึกแล้วได้เฉพาะ Project manager" };
     let { data, error } = await supabase.from("deliveries").update(row).eq("id", input.id).select("id, dn_number");
+    if (error && STEP64_COLS.test(error.message ?? "")) {
+      if (ticket2) return { ok: false, error: NEEDS_SQL_64 };
+      // SQL ขั้นที่ 64 ยังไม่ได้รัน และไม่ได้ใช้ใบที่ 2: บันทึกแบบเดิม
+      delete (row as Record<string, unknown>).weighbridge_ticket_url_2;
+      ({ data, error } = await supabase.from("deliveries").update(row).eq("id", input.id).select("id, dn_number"));
+    }
     if (error && STEP24_COLS.test(error.message ?? "") && !branch && !address && cutRai === null) {
       // SQL ขั้นที่ 24 ยังไม่ได้รัน และไม่ได้ใช้ช่องใหม่: บันทึกแบบเดิม
       const legacy: Record<string, unknown> = { ...row };
@@ -163,6 +179,7 @@ export async function saveDelivery(input: DeliveryInput): Promise<SaveDeliveryRe
     .select("id, dn_number")
     .single();
   if (error || !data) {
+    if (error && STEP64_COLS.test(error.message ?? "")) return { ok: false, error: NEEDS_SQL_64 };
     if (error?.code === "42501") return { ok: false, error: "คุณบันทึกการส่งมอบได้เฉพาะ Plant ที่ได้รับมอบหมายเท่านั้น" };
     if (error && STEP24_COLS.test(error.message ?? "")) return { ok: false, error: NEEDS_SQL_24 };
     if (error && /cut_by/.test(error.message ?? "")) return { ok: false, error: NEEDS_SQL_20 };
