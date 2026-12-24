@@ -11,6 +11,8 @@ const nextConfig: NextConfig = {
     // step 46b: the daily report email attaches PDFs made with the same Chrome
     "/api/cron/daily-report": ["./node_modules/@sparticuz/chromium/bin/**"],
     "/daily-report": ["./node_modules/@sparticuz/chromium/bin/**"],
+    // step 62a: "บันทึก + ส่งให้ทุกคนตอนนี้" on the settings page makes the same PDFs
+    "/settings": ["./node_modules/@sparticuz/chromium/bin/**"],
     "/api/reports/email": ["./node_modules/@sparticuz/chromium/bin/**"],
   },
   experimental: {

@@ -17,6 +17,10 @@
       "schedule": "0 0 * * *"
     },
     {
+      "path": "/api/cron/daily-report?retry=1",
+      "schedule": "30 1 * * *"
+    },
+    {
       "path": "/api/cron/monthly-summary",
       "schedule": "0 1 1 * *"
     },

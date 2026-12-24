@@ -32,6 +32,8 @@ interface Props {
   people: { id: string; name: string; role: Role; email: string }[];
   log: { date: string; sentAt: string | null; sent: number; failed: number; note: string }[];
   canManage: boolean;
+  /** step 62b: what the 07:00 automatic send needs on the server */
+  health?: { cronSecret: boolean; serviceKey: boolean; resend: boolean };
 }
 
 export function DailyReportView(p: Props) {
@@ -122,6 +124,25 @@ export function DailyReportView(p: Props) {
       </section>
 
       <Recipients {...p} />
+
+      {p.health && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 text-sm">
+          <h2 className="mb-2 font-semibold text-slate-800">ตรวจระบบส่งอัตโนมัติ 07:00</h2>
+          <ul className="space-y-1 text-slate-700">
+            {[
+              { ok: p.settings.enabled, label: "เปิด \"ส่งอัตโนมัติทุกวัน 07:00 น.\" ในหน้าตั้งค่า" },
+              { ok: p.health.cronSecret, label: "มีค่า CRON_SECRET ใน Vercel (ถ้าไม่มี Vercel จะเรียกไม่ผ่าน)" },
+              { ok: p.health.serviceKey, label: "มีค่า SUPABASE_SERVICE_ROLE_KEY ใน Vercel" },
+              { ok: p.health.resend, label: "มีค่า RESEND_API_KEY ใน Vercel (ใช้ส่งอีเมล)" },
+            ].map((x) => (
+              <li key={x.label} className={x.ok ? "" : "font-semibold text-red-700"}>
+                {x.ok ? "✅" : "❌"} {x.label}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-slate-500">ถ้าครบทุกข้อแต่เช้าไม่มีเมล ดูบรรทัดของเมื่อวานในส่วนประวัติการส่งด้านล่าง ระบบจะเขียนไว้ว่าติดอะไร</p>
+        </section>
+      )}
 
       {p.log.length > 0 && (
         <section className="rounded-2xl border border-slate-200 bg-white p-4">

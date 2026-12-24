@@ -220,8 +220,15 @@ export async function sendDailyOpsReport(
 export async function runDailyOpsCron(admin: SupabaseClient, today: string, baseUrl: string): Promise<Record<string, unknown>> {
   const { ready, settings } = await loadDailyReportSettings(admin);
   if (!ready) return { skipped: "step46 SQL not run" };
-  if (!settings.enabled) return { skipped: "disabled" };
   const date = addDay(today, -1);
+  if (!settings.enabled) {
+    // step 62b: say so in "ประวัติการส่ง" instead of skipping silently (never overwrites a send)
+    await admin
+      .from("daily_report_sends")
+      .upsert({ report_date: date, sent_at: null, note: "อัตโนมัติ 07:00: ข้าม เพราะปิด \"ส่งอัตโนมัติ\" ไว้ในหน้าตั้งค่า", updated_at: new Date().toISOString() }, { onConflict: "report_date", ignoreDuplicates: true })
+      .then(() => undefined, () => undefined);
+    return { skipped: "disabled" };
+  }
   const { data: log } = await admin.from("daily_report_sends").select("sent_at").eq("report_date", date).maybeSingle();
   // Step 49e: a send made DURING that day (e.g. "ส่งให้ทุกคนตอนนี้" in the afternoon) does not count:
   // the full report still goes out the next morning. Only a send after the day ended blocks a repeat.

@@ -56,6 +56,11 @@ export default async function DailyReportPage({ searchParams }: { searchParams: 
       people={people}
       log={log}
       canManage={pm}
+      health={{
+        cronSecret: !!process.env.CRON_SECRET?.trim(),
+        serviceKey: serviceKeyStatus() === "ok",
+        resend: !!process.env.RESEND_API_KEY?.trim(),
+      }}
     />
   );
 }
