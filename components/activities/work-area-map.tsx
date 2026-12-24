@@ -71,7 +71,28 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
 
   // A hand-drawn shape with 3+ corners counts even before "เสร็จ" is pressed (step 48c).
   const shapes = useMemo(() => (mode === "poly" && draft.length >= 3 ? [...circles, polygonShape(draft)] : circles), [circles, draft, mode]);
-  const area = useMemo(() => circlesAreaRai(shapes, data.plot.boundary), [shapes, data.plot.boundary]);
+  const inPlot = useMemo(() => circlesAreaRai(shapes, data.plot.boundary), [shapes, data.plot.boundary]);
+  // Step 68: whole drawn area (what Ling and other apps show), and how much falls in each neighbouring plot.
+  const whole = useMemo(() => (data.plot.boundary ? circlesAreaRai(shapes, null) : inPlot), [shapes, data.plot.boundary, inPlot]);
+  const inOthers = useMemo(() => {
+    if (!data.plot.boundary || !shapes.length || whole - inPlot < 0.01) return [];
+    const { mx, my } = metresPerDegree(shapes[0].lat);
+    const minLng = Math.min(...shapes.map((c) => c.lng - c.r / mx));
+    const maxLng = Math.max(...shapes.map((c) => c.lng + c.r / mx));
+    const minLat = Math.min(...shapes.map((c) => c.lat - c.r / my));
+    const maxLat = Math.max(...shapes.map((c) => c.lat + c.r / my));
+    return data.neighbours
+      .filter((n) => {
+        const ring = openRing(n.boundary);
+        return !(Math.max(...ring.map((q) => q[0])) < minLng || Math.min(...ring.map((q) => q[0])) > maxLng || Math.max(...ring.map((q) => q[1])) < minLat || Math.min(...ring.map((q) => q[1])) > maxLat);
+      })
+      .map((n) => ({ name: n.name, rai: circlesAreaRai(shapes, n.boundary) }))
+      .filter((x) => x.rai >= 0.01)
+      .sort((a, b) => b.rai - a.rai);
+  }, [shapes, data.neighbours, data.plot.boundary, whole, inPlot]);
+  const outside = Math.max(0, whole - inPlot);
+  const [useWhole, setUseWhole] = useState(false);
+  const area = data.plot.boundary && useWhole ? whole : inPlot;
 
   // Map with the plot, its neighbours and earlier worked areas (drawn once).
   useEffect(() => {
@@ -393,7 +414,7 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
             {data.recent.slice(0, 10).map((r) => (
               <li key={r.key}>
                 {r.date ? formatThaiShortDate(r.date) : "ไม่มีวันที่"} · {r.taskName} · {r.circles.length} รูป ≈{" "}
-                {formatRai(circlesAreaRai(r.circles, data.plot.boundary))} ไร่
+                {formatRai(circlesAreaRai(r.circles, null))} ไร่
               </li>
             ))}
           </ul>
@@ -401,15 +422,44 @@ export default function WorkAreaMap({ data, initial, onCancel, onConfirm, raiOpt
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-orange-50 px-3 py-2">
-        <p className="text-sm text-orange-900">
-          {shapes.length} รูป · พื้นที่ ≈ <b>{formatRai(area)} ไร่</b> ({formatRaiNganWa(area)})
-          {data.plot.boundary && " ในขอบแปลง"}
-        </p>
-        {data.plot.boundary && shapes.length > 0 && area < 0.005 && (
-          <p className="w-full text-xs font-medium text-rose-700">
-            รูปที่วาดอยู่นอกขอบแปลง {data.plot.name} (เส้นสีฟ้า) จึงคิดได้ 0 ไร่ · ย้ายหรือวาดใหม่ให้อยู่ในขอบแปลง
+        <div className="w-full space-y-1 text-sm text-orange-900">
+          <p>
+            {shapes.length} รูป · วาดทั้งหมด ≈ <b>{formatRai(whole)} ไร่</b> ({formatRaiNganWa(whole)})
           </p>
-        )}
+          {data.plot.boundary && shapes.length > 0 && (
+            <p className="text-xs">
+              อยู่ในขอบแปลง {data.plot.name} ≈ <b>{formatRai(inPlot)} ไร่</b> ({formatRaiNganWa(inPlot)})
+              {outside >= 0.01 && (
+                <>
+                  {" · "}นอกขอบแปลง ≈ {formatRai(outside)} ไร่
+                  {inOthers.length > 0 && <> (อยู่ใน {inOthers.map((x) => `${x.name} ${formatRai(x.rai)} ไร่`).join(", ")})</>}
+                </>
+              )}
+            </p>
+          )}
+          {data.plot.boundary && shapes.length > 0 && outside >= 0.01 && (
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
+              <label className="inline-flex items-center gap-1.5">
+                <input type="radio" name="wa-use" checked={!useWhole} onChange={() => setUseWhole(false)} className="accent-emerald-700" />
+                ใช้ไร่ในขอบแปลง {data.plot.name} ({formatRai(inPlot)} ไร่)
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                <input type="radio" name="wa-use" checked={useWhole} onChange={() => setUseWhole(true)} className="accent-emerald-700" />
+                ใช้ไร่ทั้งหมดที่วาด ({formatRai(whole)} ไร่)
+              </label>
+            </div>
+          )}
+          {data.plot.boundary && shapes.length > 0 && outside > inPlot && inOthers.length > 0 && (
+            <p className="rounded-md bg-amber-100 px-2 py-1 text-xs font-medium text-amber-900">
+              ส่วนใหญ่อยู่ในแปลง {inOthers[0].name} · ถ้างานนี้ทำที่ {inOthers[0].name} ควรบันทึกที่แปลงนั้น (จะไม่นับไร่ซ้ำ) · ถ้าขอบแปลงในระบบคลาดเคลื่อน เลือก “ใช้ไร่ทั้งหมดที่วาด”
+            </p>
+          )}
+          {data.plot.boundary && shapes.length > 0 && inPlot < 0.005 && (
+            <p className="text-xs font-medium text-rose-700">
+              รูปที่วาดอยู่นอกขอบแปลง {data.plot.name} (เส้นสีฟ้า) จึงคิดในขอบแปลงได้ 0 ไร่ · ย้ายหรือวาดใหม่ให้อยู่ในขอบแปลง
+            </p>
+          )}
+        </div>
         {raiOption && <label className="flex items-center gap-1.5 text-sm text-slate-700">
           <input
             type="checkbox"
