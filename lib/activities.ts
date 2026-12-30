@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { STAGES } from "@/lib/constants";
+import { AREA_STAGES } from "@/lib/constants";
 import { daysBetween, todayInBangkok } from "@/lib/format";
 import { loadCutCosts, type CutCostMap } from "@/lib/cut-cost";
 import type { Plant, Profile, SubPlotSummaryRow } from "@/lib/types";
@@ -454,7 +454,7 @@ export async function loadActivities(options: {
       subPlots: subPlotRows
         .filter((s) => s.plant_id === plant.id)
         .map((s) => {
-          const stages: StageProgress[] = STAGES.map((name, index) => {
+          const stages: StageProgress[] = AREA_STAGES.map((name, index) => {
             const row = stageByKey.get(`${s.sub_plot_id}|${index}`);
             return {
               index,
@@ -481,7 +481,8 @@ export async function loadActivities(options: {
             harvestNote: s.harvest_status_note,
             stages,
             harvest: harvestAlert(stages[3], rows, today),
-            activityCount: stages.reduce((acc, st) => acc + st.count, 0),
+            // ขั้นที่ 6 (งานซ่อม) ไม่อยู่ใน v_stage_progress จึงนับจากแถวกิจกรรม
+            activityCount: stages.reduce((acc, st) => acc + st.count, 0) + rows.filter((r) => n(r.stage_index) === AREA_STAGES.length).length,
           };
         }),
     }));

@@ -30,7 +30,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { deleteExpense, setExpenseVerified, verifyExpensesBulk, type ExpenseInput } from "@/app/(app)/expenses/actions";
+import { deleteExpense, setCostKindBulk, setExpenseVerified, verifyExpensesBulk, type ExpenseInput } from "@/app/(app)/expenses/actions";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import { ExpenseKpis } from "@/components/expenses/expense-kpis";
 import { ExpenseDrawer } from "@/components/expenses/expense-drawer";
@@ -56,7 +56,9 @@ import {
   type DatePreset,
   type ExpenseFilters,
   type StatusTab,
+  expenseKind,
 } from "@/lib/expense-dashboard";
+import { COST_KINDS, COST_KIND_LABEL, type CostKind } from "@/lib/cost-kind";
 import { downloadCsv } from "@/lib/delivery-export";
 import { formatBaht, formatBahtExact, formatNumber } from "@/lib/format";
 import type { Role } from "@/lib/types";
@@ -103,6 +105,13 @@ function remember(k: string, v: string) {
   } catch {
     /* private mode */
   }
+}
+
+/** Step 69: ป้ายเงินลงทุน (ค่าดำเนินงานไม่ต้องมีป้าย) */
+function KindChip({ e }: { e: ExpenseItem }) {
+  const c = COST_KINDS.find((k) => k.key === expenseKind(e));
+  if (!c || c.key === "operating") return null;
+  return <span className={clsx("mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset", c.chip)}>{c.label}</span>;
 }
 
 export function ExpensesView({
@@ -153,6 +162,7 @@ export function ExpensesView({
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [kindBusy, setKindBusy] = useState(false);
   const [, startTransition] = useTransition();
   const [focusId, setFocusId] = useState<string | null>(null);
   const tableTop = useRef<HTMLElement>(null);
@@ -203,11 +213,20 @@ export function ExpensesView({
   );
   const canEdit = (e: ExpenseItem) => !e.deliveryId && (isAdminLike || staffHoursLeft(e) !== null);
   const canDelete = (e: ExpenseItem) => !e.deliveryId && role === "owner";
-  const selectable = (e: ExpenseItem) => isAdminLike && billStatus(e) === "pending";
+  const selectable = (e: ExpenseItem) => isAdminLike && !e.deliveryId;
 
   // ---------- ข้อมูลตามตัวกรอง ----------
   const base = useMemo(() => data.expenses.filter((e) => matchBase(e, f, docNo)), [data.expenses, f, docNo]);
   const kpis = useMemo(() => kpiSummary(base), [base]);
+  const kindTotals = useMemo(() => {
+    const out = { planting: { sum: 0, n: 0 }, repair: { sum: 0, n: 0 }, operating: { sum: 0, n: 0 } };
+    for (const e of base) {
+      const k = out[expenseKind(e)];
+      k.sum += e.amount;
+      k.n++;
+    }
+    return out;
+  }, [base]);
   const scoped = useMemo(() => base.filter((e) => matchKpi(e, f)), [base, f]);
   const trendList = useMemo(() => data.expenses.filter((e) => matchBase(e, f, docNo, { skipDate: true }) && matchKpi(e, f)), [data.expenses, f, docNo]);
   const tabCounts = useMemo(() => {
@@ -266,6 +285,7 @@ export function ExpensesView({
   if (f.category) chips.push({ label: `หมวด ${f.category}`, clear: () => set("category", "") });
   if (f.kpi) chips.push({ label: STATUS_TH[f.kpi], clear: () => set("kpi", "") });
   if (f.dimension !== "all") chips.push({ label: f.dimension === "overhead" ? "เฉพาะส่วนกลาง Plant" : "เฉพาะแปลงย่อย", clear: () => set("dimension", "all") });
+  if (f.costKind) chips.push({ label: COST_KIND_LABEL[f.costKind], clear: () => set("costKind", "") });
   if (f.stage) chips.push({ label: `ขั้นตอน ${f.stage}`, clear: () => set("stage", "") });
   if (f.receipt) chips.push({ label: f.receipt === "has" ? "มีใบเสร็จ" : "ไม่มีใบเสร็จ", clear: () => set("receipt", "") });
   if (f.minAmount || f.maxAmount) chips.push({ label: `ยอด ${f.minAmount || 0} – ${f.maxAmount || "∞"}`, clear: () => setF((s) => ({ ...s, minAmount: "", maxAmount: "" })) });
@@ -359,6 +379,20 @@ export function ExpensesView({
     });
   }
   const selectedRows = data.expenses.filter((e) => selected.has(e.id));
+  const pendingSelected = selectedRows.filter((e) => billStatus(e) === "pending");
+  function applyKind(kind: CostKind) {
+    setError(null);
+    setNotice(null);
+    setKindBusy(true);
+    startTransition(async () => {
+      const r = await setCostKindBulk(selectedRows.map((e) => e.id), kind);
+      setKindBusy(false);
+      if (!r.ok) return setError(r.error);
+      setSelected(new Set());
+      setNotice(r.count ? `เปลี่ยนเป็น “${COST_KIND_LABEL[kind]}” แล้ว ${r.count} รายการ` : "รายการที่เลือกเป็นค่าดำเนินงานอยู่แล้ว");
+      router.refresh();
+    });
+  }
 
   const formOptions =
     formInitial?.id && !data.form.plants.some((p) => p.id === formInitial.plant_id)
@@ -512,6 +546,30 @@ export function ExpensesView({
         {/* ---------- KPI ---------- */}
         <ExpenseKpis k={kpis} kpi={f.kpi} dimension={f.dimension} onKpi={(v) => set("kpi", v)} onDimension={(v) => set("dimension", v)} />
 
+        {/* ---------- ประเภทต้นทุน (step 69) ---------- */}
+        <div className="grid gap-2 sm:grid-cols-3" role="group" aria-label="กรองตามประเภทต้นทุน">
+          {COST_KINDS.map((c) => {
+            const on = f.costKind === c.key;
+            const t = kindTotals[c.key];
+            return (
+              <button
+                key={c.key}
+                type="button"
+                aria-pressed={on}
+                onClick={() => set("costKind", on ? "" : c.key)}
+                className={clsx("flex items-center justify-between gap-3 rounded-[14px] border border-l-4 bg-white px-4 py-3 text-left shadow-sm transition hover:bg-[#F4F8F5]", on ? "border-[#007D60] ring-2 ring-emerald-100" : "border-[#E2E8F0]")}
+                style={{ borderLeftColor: c.color }}
+              >
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-[#0F172A]">{c.label}</span>
+                  <span className="block text-xs text-[#64748B]">{formatNumber(t.n)} รายการ{c.key === "operating" ? " · รวมค่าหญ้าอัตโนมัติ" : ""}</span>
+                </span>
+                <span className="shrink-0 text-lg font-bold text-[#0F172A] tabular-nums">{formatBaht(t.sum)}</span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* ---------- ANALYTICS ---------- */}
         <div>
           {analyticsOpen && (
@@ -663,8 +721,16 @@ export function ExpensesView({
           {isAdminLike && selected.size > 0 && (
             <div className="mx-3 mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-[#E8F5E9] px-3 py-2 text-sm text-[#064E3B]">
               เลือก {formatNumber(selected.size)} รายการ · {formatBahtExact(selectedRows.reduce((s, e) => s + e.amount, 0))}
-              <Button type="button" onClick={() => setBulkOpen(true)} className="ml-auto bg-[#007D60] py-1.5">
-                <CircleCheck className="size-4" /> ยืนยันบิลที่เลือก
+              <span className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
+                <span className="text-xs">ตั้งเป็น:</span>
+                {COST_KINDS.map((c) => (
+                  <button key={c.key} type="button" disabled={kindBusy} onClick={() => applyKind(c.key)} className={clsx("rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset hover:brightness-95 disabled:opacity-50", c.chip)}>
+                    {c.label}
+                  </button>
+                ))}
+              </span>
+              <Button type="button" disabled={pendingSelected.length === 0} onClick={() => setBulkOpen(true)} className="bg-[#007D60] py-1.5">
+                <CircleCheck className="size-4" /> ยืนยันบิลที่เลือก ({formatNumber(pendingSelected.length)})
               </Button>
               <button type="button" onClick={() => setSelected(new Set())} className="text-xs underline">
                 ยกเลิกการเลือก
@@ -682,7 +748,7 @@ export function ExpensesView({
                   <thead className="sticky top-0 z-10 bg-[#E8F5E9] text-[13px] font-semibold whitespace-nowrap text-[#064E3B] shadow-[0_1px_0_#CFE8DA]">
                     <tr>
                       <th scope="col" className="w-10 px-3 py-3">
-                        {isAdminLike && pageSelectable.length > 0 && <input type="checkbox" checked={allPageSelected} onChange={togglePage} aria-label="เลือกรายการรอยืนยันทั้งหน้า" className="size-4 accent-[#007D60]" />}
+                        {isAdminLike && pageSelectable.length > 0 && <input type="checkbox" checked={allPageSelected} onChange={togglePage} aria-label="เลือกทั้งหน้า" className="size-4 accent-[#007D60]" />}
                       </th>
                       <th scope="col" className="px-2 py-3 text-left">{sortBtn("date", "วันที่")}</th>
                       <th scope="col" className="px-2 py-3 text-left">{sortBtn("doc", "เลขที่เอกสาร")}</th>
@@ -730,6 +796,7 @@ export function ExpensesView({
                           </td>
                           <td className="px-2 py-2.5 whitespace-nowrap">
                             <CategoryCell name={e.category} />
+                            <div><KindChip e={e} /></div>
                           </td>
                           <td className="max-w-[320px] min-w-[200px] px-2 py-2.5 text-[#334155]">
                             <p className="line-clamp-2">{e.description || "-"}</p>
@@ -789,6 +856,7 @@ export function ExpensesView({
                         </p>
                         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                           <StatusPill e={e} small />
+                          <KindChip e={e} />
                           {missingReceipt(e) && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-medium text-[#DC2626]">
                               <FileX2 className="size-3" /> ไม่มีเอกสาร
@@ -979,7 +1047,7 @@ export function ExpensesView({
 
       <BulkVerifyDialog
         open={bulkOpen}
-        rows={selectedRows}
+        rows={pendingSelected}
         onClose={() => setBulkOpen(false)}
         onDone={(count) => {
           setBulkOpen(false);

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { ACTIVITY_STATUSES } from "@/lib/constants";
+import { ACTIVITY_STATUSES, REPAIR_STAGE, STAGES } from "@/lib/constants";
 import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { cleanCircles, type WorkCircle } from "@/lib/work-areas";
 import { canLogWork, isPM, PM_ONLY_ERROR } from "@/lib/roles";
@@ -72,7 +72,7 @@ function validate(input: ActivityInput): string | null {
   if (!input.plant_id) return "กรุณาเลือก Plant";
   if (!input.plots.length) return "กรุณาเลือกแปลงย่อยอย่างน้อย 1 แปลง";
   if (new Set(input.plots.map((p) => p.sub_plot_id)).size !== input.plots.length) return "เลือกแปลงซ้ำกัน";
-  if (!Number.isInteger(input.stage_index) || input.stage_index < 0 || input.stage_index > 4) return "กรุณาเลือกขั้นตอน";
+  if (!Number.isInteger(input.stage_index) || input.stage_index < 0 || input.stage_index >= STAGES.length) return "กรุณาเลือกขั้นตอน";
   if (!input.task_name.trim()) return "กรุณากรอกชื่อกิจกรรม";
   for (const p of input.plots) {
     if (!p.sub_plot_id) return "กรุณาเลือกแปลงย่อย";
@@ -119,6 +119,8 @@ async function linkedToDelivery(
   const { data, error } = await (groupId ? q.eq("group_id", groupId) : q.eq("id", legacyId ?? ""));
   return !error && Boolean(data?.length);
 }
+
+const NEEDS_69 = "ยังไม่ได้รัน SQL ขั้นที่ 69 (step69-repair-stage.sql) ใน Supabase จึงบันทึกขั้นงานซ่อมไม่ได้";
 
 /** Stage index of เก็บเกี่ยว */
 const HARVEST_STAGE = 3;
@@ -216,6 +218,7 @@ async function saveActivityCore(input: ActivityInput, allowHarvest: boolean): Pr
     revalidatePath("/map");
     return { ok: true, groupId: gid };
   }
+  if ((error.code === "23514" || error.code === "23502") && input.stage_index === REPAIR_STAGE) return { ok: false, error: NEEDS_69 };
   if (!rpcMissing(error.code)) return { ok: false, error: thaiDbError(error) };
 
   // Before the step-20 SQL: a plain single-plot activity still saves the old way

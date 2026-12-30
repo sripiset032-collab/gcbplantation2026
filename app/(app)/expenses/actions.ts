@@ -9,6 +9,7 @@ import { NO_PERMISSION, thaiDbError, type ActionResult } from "@/lib/errors";
 import { computeShares, mainPlotOf, type SplitMode } from "@/lib/expense-split";
 import { FUEL_TYPES, validPurposeName, allocationTotal, isFuelCategory, round2, type FuelAllocation } from "@/lib/fuel";
 import { isPM } from "@/lib/roles";
+import { COST_KIND_LABEL, PLANTING_NAME, REPAIR_NAME, type CostKind } from "@/lib/cost-kind";
 
 export interface ExpenseInput {
   id?: string;
@@ -34,7 +35,10 @@ const STAFF_LOCKED = "รายการนี้ถูกล็อกแล้�
 
 const FUEL_NOT_READY = "ยังไม่ได้รัน SQL ขั้นที่ 19 (step19-fuel-details.sql) ใน Supabase จึงบันทึกรายละเอียดค่าน้ำมันไม่ได้";
 
+const NEEDS_69 = "ยังไม่ได้รัน SQL ขั้นที่ 69 (step69-repair-stage.sql) ใน Supabase จึงเลือกงานซ่อมไม่ได้";
+
 function fuelDbError(error: { code?: string; message: string }): string {
+  if (error.code === "23514" && error.message.includes("stage_name")) return NEEDS_69;
   if (error.code === "23514" && error.message.includes("fuel_allocation")) {
     return "ยอดที่แบ่งให้เครื่องจักรรวมกันเกินยอดค่าน้ำมัน กรุณาแก้ให้ไม่เกินยอดรวม";
   }
@@ -196,6 +200,27 @@ export async function verifyExpensesBulk(ids: string[]): Promise<ActionResult & 
     .select("id");
   if (error) return { ok: false, error: thaiDbError(error) };
   if (!data?.length) return { ok: false, error: NO_PERMISSION };
+
+  refresh();
+  return { ok: true, count: data.length };
+}
+
+/** Step 69: PM เปลี่ยนประเภทต้นทุน (ดำเนินงาน / เพาะปลูก / งานซ่อม) หลายบิลพร้อมกัน — ไม่แตะยอดเงินและแปลง */
+export async function setCostKindBulk(ids: string[], kind: CostKind): Promise<ActionResult & { count?: number }> {
+  const { profile } = await requireSession();
+  if (!isPM(profile.role)) return { ok: false, error: "เฉพาะ Project manager เท่านั้นที่เปลี่ยนประเภทต้นทุนหลายรายการได้" };
+  if (!Object.hasOwn(COST_KIND_LABEL, kind)) return { ok: false, error: "ประเภทต้นทุนไม่ถูกต้อง" };
+  const clean = [...new Set(ids.filter((x) => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 500);
+  if (clean.length === 0) return { ok: false, error: "ยังไม่ได้เลือกรายการ" };
+
+  const supabase = await createClient();
+  const stage = kind === "planting" ? PLANTING_NAME : kind === "repair" ? REPAIR_NAME : null;
+  let q = supabase.from("expenses").update({ stage_name: stage }).in("id", clean).is("delivery_id", null);
+  // กลับเป็นค่าดำเนินงาน: ล้างเฉพาะบิลที่เป็นขั้นลงทุน ไม่ลบขั้นตอนอื่นที่ระบุไว้
+  if (kind === "operating") q = q.in("stage_name", [PLANTING_NAME, REPAIR_NAME]);
+  const { data, error } = await q.select("id");
+  if (error) return { ok: false, error: error.code === "23514" ? NEEDS_69 : thaiDbError(error) };
+  if (!data?.length) return kind === "operating" ? { ok: true, count: 0 } : { ok: false, error: NO_PERMISSION };
 
   refresh();
   return { ok: true, count: data.length };

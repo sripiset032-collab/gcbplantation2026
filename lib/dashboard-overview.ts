@@ -6,7 +6,7 @@
  * Summed over all plots, that gives "how many rai of the whole area have
  * finished each stage".
  */
-import { STAGES } from "@/lib/constants";
+import { AREA_STAGES } from "@/lib/constants";
 import { plotGroupOf } from "@/lib/plot-links";
 
 export interface StageRowInput {
@@ -65,10 +65,10 @@ function stageMap(stageRows: StageRowInput[]) {
   const map = new Map<string, { actual: number[]; plan: number[] }>();
   for (const r of stageRows) {
     const idx = n(r.stage_index);
-    if (idx < 0 || idx >= STAGES.length) continue;
+    if (idx < 0 || idx >= AREA_STAGES.length) continue;
     let entry = map.get(r.sub_plot_id);
     if (!entry) {
-      entry = { actual: STAGES.map(() => 0), plan: STAGES.map(() => 0) };
+      entry = { actual: AREA_STAGES.map(() => 0), plan: AREA_STAGES.map(() => 0) };
       map.set(r.sub_plot_id, entry);
     }
     entry.actual[idx] = Math.min(100, n(r.actual_percent));
@@ -80,7 +80,7 @@ function stageMap(stageRows: StageRowInput[]) {
 export function buildStageOverview(plots: PlotInput[], stageRows: StageRowInput[]): StageOverview[] {
   const map = stageMap(stageRows);
   const totalRai = plots.reduce((acc, p) => acc + n(p.area_rai), 0);
-  return STAGES.map((name, index) => {
+  return AREA_STAGES.map((name, index) => {
     let doneRai = 0;
     let planRai = 0;
     let plotsDone = 0;

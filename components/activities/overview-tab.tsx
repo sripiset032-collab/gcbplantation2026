@@ -22,6 +22,7 @@ import {
   Truck,
   Wallet,
   Wheat,
+  Wrench,
 } from "lucide-react";
 import { KpiCard } from "@/components/deliveries/kpi-card";
 import { ActivityChartsLazy } from "@/components/activities/activity-charts-lazy";
@@ -30,10 +31,11 @@ import type { ActivityEntry, CalendarTask } from "@/lib/activities";
 import { daysLate, derivedStatus, entryDate, type ActAlert, type ActFilters, type OverviewStats, type PipelineStage, type Severity } from "@/lib/activity-dashboard";
 import { DerivedStatusBadge } from "@/components/activities/derived-status-badge";
 import { formatThaiShortDate } from "@/lib/format";
+import { costKindOf } from "@/lib/cost-kind";
 
 export type ActTab = "overview" | "list" | "plots" | "water" | "harvest" | "cost";
 
-const STAGE_ICON = [Tractor, Sprout, Droplets, Scissors, Truck];
+const STAGE_ICON = [Tractor, Sprout, Droplets, Scissors, Truck, Wrench];
 
 const SEV: Record<Severity, { box: string; icon: typeof Info; label: string }> = {
   critical: { box: "border-red-200 bg-red-50 text-[#991B1B]", icon: AlertOctagon, label: "วิกฤต" },
@@ -59,6 +61,7 @@ function Card({ title, icon: Icon, children, right, className }: { title: string
 export function OverviewTab({
   stats,
   pipeline,
+  stageCost,
   alerts,
   entries,
   today,
@@ -76,6 +79,8 @@ export function OverviewTab({
   recent: ActivityEntry[];
   stats: OverviewStats;
   pipeline: PipelineStage[];
+  /** Step 69: ค่าใช้จ่ายตามขั้นตอน (ช่วงวันที่/แปลงตามตัวกรอง) · null = ไม่มีสิทธิ์ดู */
+  stageCost: Map<string, number> | null;
   alerts: ActAlert[];
   entries: ActivityEntry[];
   today: string;
@@ -178,8 +183,10 @@ export function OverviewTab({
         icon={Sprout}
         right={<span className="text-xs text-[#64748B]">แถบ = % พื้นที่ทำแล้ว (สะสม) · ขีดฟ้า = แผน · กดเพื่อดูรายการ</span>}
       >
-        <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
           {pipeline.map((s) => {
+            const invest = costKindOf(s.name) !== "operating";
+            const cost = stageCost?.get(s.name) ?? 0;
             const Icon = STAGE_ICON[s.index] ?? Sprout;
             const tone = s.overdue ? "text-[#DC2626]" : s.count === 0 ? "text-[#94A3B8]" : s.active ? "text-sky-700" : "text-[#007F5F]";
             const label = s.count === 0 ? "ยังไม่มีงาน" : s.overdue ? `ล่าช้า ${s.overdue}` : s.active || s.planned ? "กำลังดำเนินการ" : "เสร็จสิ้น";
@@ -195,17 +202,20 @@ export function OverviewTab({
                       <Icon className="size-5" aria-hidden />
                     </span>
                     <span className="min-w-0">
-                      <span className="block text-xs text-[#64748B]">ขั้นที่ {s.index + 1}</span>
+                      <span className="block text-xs text-[#64748B]">
+                        ขั้นที่ {s.index + 1}
+                        {invest && <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">เงินลงทุน</span>}
+                      </span>
                       <span className="block truncate font-semibold text-[#0F172A]">{s.name}</span>
                     </span>
                   </span>
                   <span className={clsx("mt-2 block text-xs font-medium", tone)}>{label}</span>
-                  <span className="relative mt-1.5 block h-2 overflow-hidden rounded-full bg-slate-200">
+                  {s.areaPercent !== null && <span className="relative mt-1.5 block h-2 overflow-hidden rounded-full bg-slate-200">
                     <span className="absolute inset-y-0 left-0 rounded-full bg-[#10B981]" style={{ width: `${Math.min(100, s.areaPercent ?? 0)}%` }} />
                     {s.planPercent !== null && s.planPercent > 0 && <span className="absolute inset-y-0 w-0.5 bg-[#0EA5E9]" style={{ left: `calc(${Math.min(100, s.planPercent)}% - 1px)` }} />}
-                  </span>
+                  </span>}
                   <span className="mt-1 flex justify-between text-[11px] text-[#64748B] tabular-nums">
-                    <span>{pct(s.areaPercent)}</span>
+                    <span>{s.areaPercent === null ? "นับเป็นงาน" : pct(s.areaPercent)}</span>
                     <span>
                       {s.count} งาน · {s.plots} แปลง
                     </span>
@@ -213,13 +223,18 @@ export function OverviewTab({
                   <span className="mt-1 block text-[11px] text-[#94A3B8] tabular-nums">
                     เสร็จ {s.done} · ทำอยู่ {s.active} · รอเริ่ม {s.planned}
                   </span>
+                  {stageCost && (invest || cost > 0) && (
+                    <span className="mt-1.5 block border-t border-[#E2E8F0] pt-1.5 text-xs text-[#334155] tabular-nums">
+                      ต้นทุน <strong className="text-[#0F172A]">{baht(cost)}</strong>
+                    </span>
+                  )}
                 </button>
               </li>
             );
           })}
         </ol>
         <p className="mt-2 text-[11px] text-[#94A3B8]">
-          หญ้าเนเปียร์ตัดได้หลายรอบ: หลังเก็บเกี่ยว งานบำรุงรักษาและเก็บเกี่ยวรอบใหม่จะนับต่อในขั้นที่ 3–4 (รอบตัดดูได้ที่แท็บ “การเก็บเกี่ยว” และหน้าปฏิทินงานแปลง)
+          หญ้าเนเปียร์ตัดได้หลายรอบ: หลังเก็บเกี่ยว งานบำรุงรักษาและเก็บเกี่ยวรอบใหม่จะนับต่อในขั้นที่ 3–4 · ขั้นที่ 6 งานซ่อมนับเป็นจำนวนงาน ไม่รวมใน % ความคืบหน้าแปลง (รอบตัดดูได้ที่แท็บ “การเก็บเกี่ยว” และหน้าปฏิทินงานแปลง)
         </p>
       </Card>
 

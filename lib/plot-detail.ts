@@ -85,6 +85,8 @@ export interface PlotExpense {
   subPlotId: string;
   subPlotName: string;
   category: string;
+  /** Step 69: ขั้นตอนของบิล ใช้แยกเงินลงทุน */
+  stageName: string | null;
   description: string;
   amount: number;
   receiptUrl: string | null;
@@ -346,6 +348,7 @@ export async function loadPlotDetail(
       id: String(e.id),
       date: day(e.expense_date) ?? "",
       category: String(e.category ?? ""),
+      stageName: e.delivery_id ? null : ((e.stage_name as string | null) ?? null),
       description: String(e.description ?? ""),
       receiptUrl: (e.receipt_url as string | null) ?? null,
       verified: Boolean(e.verified),

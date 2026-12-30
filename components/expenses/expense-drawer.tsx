@@ -5,7 +5,8 @@ import { createPortal } from "react-dom";
 import { CircleCheck, Download, ExternalLink, FileX2, History, Pencil, RotateCcw, Trash2, X, ZoomIn } from "lucide-react";
 import type { CutCostMap } from "@/lib/cut-cost";
 import type { ExpenseItem } from "@/lib/expenses";
-import { billStatus, checkReasons } from "@/lib/expense-dashboard";
+import { billStatus, checkReasons, expenseKind } from "@/lib/expense-dashboard";
+import { COST_KIND_LABEL } from "@/lib/cost-kind";
 import { formatBahtExact } from "@/lib/format";
 import { Button } from "@/components/ui/form";
 import { CategoryCell, CheckBadge, FuelDetails, PlantPlot, SplitPlots, StatusPill, isPdf, shortThaiDate } from "@/components/expenses/expense-bits";
@@ -60,6 +61,7 @@ export function ExpenseDrawer({
     ["เลขที่เอกสาร", docNo || "-"],
     ["Plant / แปลง", <PlantPlot key="p" e={e} />],
     ["หมวดค่าใช้จ่าย", <CategoryCell key="c" name={e.category} />],
+    ["ประเภทต้นทุน", COST_KIND_LABEL[expenseKind(e)]],
     ["ขั้นตอน / กิจกรรม", e.stageName ?? "-"],
     ["รายละเอียด", e.description || "-"],
   ];

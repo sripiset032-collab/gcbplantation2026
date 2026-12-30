@@ -5,6 +5,7 @@ import { Camera, Fuel, FileText, LoaderCircle, Trash2 } from "lucide-react";
 import { saveExpense, type ExpenseInput } from "@/app/(app)/expenses/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
 import { STAGES } from "@/lib/constants";
+import { COST_KINDS, costKindOf, stageForKind } from "@/lib/cost-kind";
 import { compressImage, formatFileSize } from "@/lib/image-compression";
 import { uploadEvidence } from "@/lib/storage";
 import type { ExpenseFormOptions } from "@/lib/expenses";
@@ -213,8 +214,37 @@ export function ExpenseForm({
   const preview = receipt ? receipt.preview : existingIsPdf ? null : values.receipt_url;
   const hasReceipt = Boolean(receipt || values.receipt_url);
 
+  const costKind = costKindOf(values.stage_name);
+
   return (
     <form onSubmit={submit} className="space-y-4">
+      {/* Step 69: แยกเงินลงทุน (เพาะปลูก / งานซ่อม) ออกจากค่าดำเนินงาน */}
+      <fieldset>
+        <legend className="mb-1.5 text-sm font-medium text-slate-700">ประเภทต้นทุน</legend>
+        <div role="radiogroup" aria-label="ประเภทต้นทุน" className="grid grid-cols-3 gap-2">
+          {COST_KINDS.map((k) => {
+            const on = costKind === k.key;
+            return (
+              <button
+                key={k.key}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => setValues((v) => ({ ...v, stage_name: stageForKind(k.key, v.stage_name) }))}
+                className={`rounded-xl px-2 py-2 text-left ${on ? "border-2 border-emerald-600 bg-emerald-50" : "border border-slate-300 bg-white hover:bg-slate-50"}`}
+              >
+                <span className="block text-sm font-semibold text-slate-900">{k.label}</span>
+                <span className="hidden text-xs text-slate-500 sm:block">{k.hint}</span>
+              </button>
+            );
+          })}
+        </div>
+        {costKind !== "operating" && !splitting && subPlotChoice === OVERHEAD && (
+          <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            เงินลงทุนนี้ลงไว้ที่ส่วนกลาง Plant จึงยังไม่เข้าต้นทุนของแปลงใด ถ้ารู้แปลง ให้เลือกแปลง หรือกด “แบ่งค่าใช้จ่ายนี้ให้หลายแปลง”
+          </p>
+        )}
+      </fieldset>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="วันที่" htmlFor="exp-date" required>
           <input

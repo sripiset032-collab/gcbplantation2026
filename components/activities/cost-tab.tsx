@@ -8,6 +8,7 @@ import { NA, baht, num, num2, pct } from "@/components/activities/act-format";
 import type { ActivitiesData, ActivityEntry } from "@/lib/activities";
 import { actualRaiOf, contractorStats, expenseShares, inRange, linkedCostByEntry, productivityByTask, ratio } from "@/lib/activity-dashboard";
 import { STAGES } from "@/lib/constants";
+import { CostKindTable } from "@/components/activities/cost-kind-table";
 
 function Bars({ rows, total, color = "#007F5F" }: { rows: { key: string; label: React.ReactNode; amount: number; extra?: React.ReactNode }[]; total: number; color?: string }) {
   const max = Math.max(...rows.map((r) => r.amount), 1);
@@ -128,6 +129,11 @@ export function CostTab({ data, entries, from, to, subPlot }: { data: Activities
           </span>
         </p>
       )}
+
+      <CostKindTable
+        shares={activity.map((s) => ({ subPlotId: s.subPlotId, stageName: s.x.stageName, amount: s.amount }))}
+        plots={data.groups.flatMap((g) => g.subPlots.map((s) => ({ id: s.id, name: s.name, areaRai: s.areaRai, plant: g.name })))}
+      />
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="ต้นทุนตามหมวดค่าใช้จ่าย" icon={Wallet}>

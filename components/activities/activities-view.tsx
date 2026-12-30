@@ -30,6 +30,7 @@ import {
   computeAlerts,
   computeOverview,
   computePipeline,
+  costByStage,
   cutDatesByPlot,
   cycleLabel,
   entryDate,
@@ -182,6 +183,7 @@ export function ActivitiesView({
     [data, filtered, filters.from, filters.to, filters.subPlot, areaOf],
   );
   const pipeline = useMemo(() => computePipeline(data, filtered, filters.subPlot), [data, filtered, filters.subPlot]);
+  const stageCost = useMemo(() => (data.expensesReady ? costByStage(data.expenses, filters.from, filters.to, filters.subPlot) : null), [data, filters.from, filters.to, filters.subPlot]);
   const alerts = useMemo(
     () => computeAlerts({ data, entries: filtered, duplicates, subPlot: filters.subPlot, from: filters.from, to: filters.to }),
     [data, filtered, duplicates, filters.subPlot, filters.from, filters.to],
@@ -360,6 +362,7 @@ export function ActivitiesView({
         <OverviewTab
           stats={stats}
           pipeline={pipeline}
+          stageCost={stageCost}
           alerts={alerts}
           entries={filtered}
           today={data.today}

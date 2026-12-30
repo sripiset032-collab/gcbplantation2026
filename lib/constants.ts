@@ -1,6 +1,11 @@
 import type { Role } from "@/lib/types";
 
-export const STAGES = ["เตรียมดิน", "เพาะปลูก", "บำรุงรักษา", "เก็บเกี่ยว", "ขนส่งส่งมอบ"] as const;
+export const STAGES = ["เตรียมดิน", "เพาะปลูก", "บำรุงรักษา", "เก็บเกี่ยว", "ขนส่งส่งมอบ", "งานซ่อม"] as const;
+
+/** Step 69: ขั้นที่ 6 งานซ่อม ไม่วัดเป็น % พื้นที่ จึงไม่รวมในความคืบหน้าเฉลี่ย (ยังคิดจาก 5 ขั้นเดิม) */
+export const REPAIR_STAGE = 5;
+export const PLANTING_STAGE = 1;
+export const AREA_STAGES = STAGES.slice(0, REPAIR_STAGE);
 
 export const EXPENSE_CATEGORIES = [
   "ค่าน้ำมัน",

@@ -6,7 +6,7 @@
 import type { ActivitiesData, ActivityEntry, ActivityExpense, CutLogRow } from "@/lib/activities";
 import { isWateringTask } from "@/lib/watering";
 import { daysBetween } from "@/lib/format";
-import { STAGES } from "@/lib/constants";
+import { REPAIR_STAGE, STAGES } from "@/lib/constants";
 
 // ---------------------------------------------------------------- ตัวกรอง
 
@@ -185,6 +185,16 @@ export function uniqueArea(rows: { subPlotId: string; rai: number }[], areaOf: M
 export function expenseShares(x: ActivityExpense): { subPlotId: string | null; amount: number }[] {
   if (x.split?.length) return x.split.map((p) => ({ subPlotId: p.subPlotId, amount: x.amount * p.share }));
   return [{ subPlotId: x.subPlotId, amount: x.amount }];
+}
+
+/** Step 69: ค่าใช้จ่ายต่อขั้นตอน (ไม่รวมค่าหญ้าอัตโนมัติจากการขาย) */
+export function costByStage(expenses: ActivityExpense[], from: string, to: string, subPlot: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const x of expenses) {
+    if (x.deliveryId || !x.stageName || !inRange(x.date, from, to)) continue;
+    for (const s of expenseShares(x)) if (!subPlot || s.subPlotId === subPlot) out.set(x.stageName, (out.get(x.stageName) ?? 0) + s.amount);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- KPI ภาพรวม
@@ -413,8 +423,9 @@ export function computePipeline(data: ActivitiesData, entries: ActivityEntry[], 
       active: st.filter((s) => s === "active").length,
       overdue: st.filter((s) => s === "overdue").length,
       planned: st.filter((s) => s === "planned").length,
-      areaPercent: weighted((s) => s.stages[index]?.actual ?? 0),
-      planPercent: weighted((s) => s.stages[index]?.plan ?? 0),
+      // งานซ่อมไม่วัดเป็น % พื้นที่
+      areaPercent: index === REPAIR_STAGE ? null : weighted((s) => s.stages[index]?.actual ?? 0),
+      planPercent: index === REPAIR_STAGE ? null : weighted((s) => s.stages[index]?.plan ?? 0),
       plots: new Set(list.flatMap((e) => e.plots.map((p) => p.subPlotId))).size,
     };
   });

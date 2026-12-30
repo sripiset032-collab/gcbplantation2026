@@ -127,9 +127,10 @@ export const WORK_TYPES: Record<string, { label: string; color: string }> = {
   disc7: { label: "ไถผาน 7", color: "#DB2777" },
   rotary: { label: "Rotary", color: "#0891B2" },
   soil: { label: "เตรียมดินอื่นๆ", color: "#A8A29E" },
+  repair: { label: "งานซ่อม", color: "#B45309" },
   other: { label: "งานอื่นๆ", color: "#64748B" },
 };
-export const WORK_TYPE_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "disc3", "disc7", "rotary", "soil", "other"];
+export const WORK_TYPE_ORDER = ["cut", "water", "stump", "fertilizer", "replant", "planting", "disc3", "disc7", "rotary", "soil", "repair", "other"];
 
 /** Step 60: เจียนตอ / เจียรตอ (both spellings), also when the name mentions เก็บเกี่ยว. Not ตอน / ตอบ / ตอก, nor รดน้ำ / ใส่ปุ๋ย หลังเจียนตอ. */
 export function isStumpTask(taskName: string): boolean {
@@ -146,6 +147,8 @@ export function tillageTypeOf(taskName: string): "disc3" | "disc7" | "rotary" | 
 
 /** Activity type from its task name (and stage: 0 เตรียมดิน, 3 เก็บเกี่ยว). */
 export function workTypeOf(taskName: string, stageIndex?: number | null): string {
+  // Step 69: ขั้นที่ 6 งานซ่อม (ปลูกซ่อมยังเป็น "ปลูกซ่อม")
+  if (stageIndex === 5 && !/ปลูก/.test(taskName)) return "repair";
   if (isStumpTask(taskName)) return "stump";
   const tillage = tillageTypeOf(taskName);
   if (tillage) return tillage;

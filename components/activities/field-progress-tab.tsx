@@ -9,7 +9,7 @@ import { PlotLink } from "@/components/plots/plot-link";
 import { num, pct } from "@/components/activities/act-format";
 import type { ActivitiesData, ActivityEntry } from "@/lib/activities";
 import { derivedStatus, entryDate, type ActFilters } from "@/lib/activity-dashboard";
-import { STAGES } from "@/lib/constants";
+import { AREA_STAGES } from "@/lib/constants";
 import { daysBetween, formatBaht, formatThaiShortDate } from "@/lib/format";
 import type { WateringStatus } from "@/lib/watering";
 import { inputClass } from "@/components/ui/form";
@@ -131,7 +131,7 @@ export function FieldProgressTab({
                     <th className="sticky left-0 bg-[#F8FAF9] px-3 py-2.5 font-medium">แปลงย่อย</th>
                     <th className="px-2 py-2.5 text-right font-medium">พื้นที่</th>
                     <th className="px-2 py-2.5 font-medium">อายุพืช</th>
-                    {STAGES.map((s, i) => (
+                    {AREA_STAGES.map((s, i) => (
                       <th key={s} className="px-1 py-2.5 text-center font-medium">
                         {i + 1}. {s}
                       </th>

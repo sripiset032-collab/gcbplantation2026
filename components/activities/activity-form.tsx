@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useTransition, type FormEvent } from "rea
 import { Camera, LoaderCircle, Search, Trash2, X } from "lucide-react";
 import { saveActivity, submitCutRequest, type ActivityPlotInput } from "@/app/(app)/activities/actions";
 import { Button, Field, FormActions, FormError, inputClass } from "@/components/ui/form";
-import { ACTIVITY_STATUSES, STAGES } from "@/lib/constants";
+import { ACTIVITY_STATUSES, REPAIR_STAGE, STAGES } from "@/lib/constants";
 import { cutCostOf, type CutCostMap } from "@/lib/cut-cost";
 import { compressImage, formatFileSize } from "@/lib/image-compression";
 import { uploadEvidence } from "@/lib/storage";
@@ -37,6 +37,9 @@ const TASK_PRESETS: { label: string; stage: number }[] = [
   { label: "ไถเตรียมดิน", stage: 0 },
   { label: "ปลูก", stage: 1 },
   { label: "ปลูกซ่อม", stage: 1 },
+  { label: "ซ่อมเครื่องจักร", stage: REPAIR_STAGE },
+  { label: "ซ่อมระบบน้ำ", stage: REPAIR_STAGE },
+  { label: "ซ่อมถนน / คันดิน", stage: REPAIR_STAGE },
 ];
 
 /** Stage index of เก็บเกี่ยว — shows the tons fields */
@@ -167,6 +170,8 @@ export function ActivityForm({
   const nameOf = useMemo(() => new Map(options.subPlots.map((s) => [s.id, s.name])), [options.subPlots]);
   const selected = useMemo(() => new Set(values.plots.map((p) => p.sub_plot_id)), [values.plots]);
   const isHarvest = values.stage_index === HARVEST_STAGE;
+  // Step 69: งานซ่อมไม่ต้องใส่ไร่ (ปลูกซ่อมยังใส่ไร่ตามปกติ) · เสร็จ/ไม่เสร็จดูจากสถานะ
+  const noRai = values.stage_index === REPAIR_STAGE && !/ปลูก/.test(values.task_name);
   // Step 54: การตัดบันทึกจากใบส่งมอบเท่านั้น · รายการเก็บเกี่ยวเก่าที่บันทึกเองยังแก้/ลบได้
   const oldManualHarvest = initial.stage_index === HARVEST_STAGE && Boolean(initial.group_id || initial.legacy_id);
   // Step 55: การตัดใหม่บันทึกได้ แต่เป็นคำขอรอ Project manager อนุมัติ/รวมกับใบส่งมอบ
@@ -214,7 +219,7 @@ export function ActivityForm({
   }, [values.plots, areaOf, isHarvest]);
 
   // Keep the suggested status in step with the numbers until the user picks one
-  const suggested = suggestStatus(totals.plan, totals.actual, values.plan_date, values.actual_date);
+  const suggested = noRai ? (values.actual_date ? "เสร็จสิ้น" : "กำลังดำเนินการ") : suggestStatus(totals.plan, totals.actual, values.plan_date, values.actual_date);
   const status = statusTouched ? values.status : suggested;
 
   // ค่าตัด บาท/ตัน ของวันที่ตัดจริง: น้ำมันรถตัดวันนั้น ÷ ตันทุกแปลงวันนั้น (รวมกิจกรรมนี้)
@@ -299,6 +304,16 @@ export function ActivityForm({
   function toInput(d: PlotDraft): ActivityPlotInput | string {
     const area = areaOf.get(d.sub_plot_id) ?? 0;
     const name = nameOf.get(d.sub_plot_id) ?? "";
+    if (noRai)
+      return {
+        sub_plot_id: d.sub_plot_id,
+        plan_rai: 0,
+        actual_rai: 0,
+        plan_percent: 100,
+        actual_percent: status === "เสร็จสิ้น" ? 100 : 0,
+        tons: null,
+        ...(d.circles !== undefined ? { work_areas: d.circles } : {}),
+      };
     const planRai = area > 0 ? num(d.planRai) : null;
     const actualRai = area > 0 ? num(d.actualRai) : null;
     // Step 24c: ต้องใส่จำนวนไร่ทุกแปลง เพื่อเทียบแผน
@@ -568,7 +583,7 @@ export function ActivityForm({
                       <X className="size-4" />
                     </button>
                   </div>
-                  <div className={`grid gap-2 ${isHarvest ? "grid-cols-3" : "grid-cols-2"}`}>
+                  {!noRai && <div className={`grid gap-2 ${isHarvest ? "grid-cols-3" : "grid-cols-2"}`}>
                     {area > 0 ? (
                       <>
                         <SmallNum id={`pr-${id}`} label="ไร่ตามแผน *" value={d.planRai} onChange={(v) => updatePlot(id, { planRai: v })} />
@@ -581,7 +596,7 @@ export function ActivityForm({
                       </>
                     )}
                     {isHarvest && <SmallNum id={`t-${id}`} label="ตัน" value={d.tons} onChange={(v) => updatePlot(id, { tons: v })} />}
-                  </div>
+                  </div>}
                   {(area > 0 || options.workAreasReady) && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
                       {options.workAreasReady && (
@@ -603,7 +618,7 @@ export function ActivityForm({
                           }
                         />
                       )}
-                      {area > 0 && (
+                      {area > 0 && !noRai && (
                       <button type="button" onClick={() => updatePlot(id, { planRai: String(r2(area)), actualRai: String(r2(area)) })} className="rounded-md border border-slate-300 px-2 py-0.5 text-slate-600 hover:bg-slate-50">
                         ทำครบทั้งแปลง ({fmt(area)} ไร่)
                       </button>
@@ -627,7 +642,7 @@ export function ActivityForm({
                       })()}
                     </div>
                   )}
-                  <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
+                  <p className={noRai ? "hidden" : "mt-1.5 text-xs text-slate-500 tabular-nums"}>
                     แผน {fmt(pct.plan, 1)}% · จริง {fmt(pct.actual, 1)}%
                     {tpr !== null && <span className="font-medium text-emerald-800"> · {fmt(tpr)} ตัน/ไร่</span>}
                   </p>
@@ -637,7 +652,10 @@ export function ActivityForm({
           </ul>
         )}
 
-        {values.plots.length > 0 && (
+        {values.plots.length > 0 && noRai && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">งานซ่อมไม่ต้องใส่จำนวนไร่ เลือกแค่แปลงที่ซ่อม · ค่าใช้จ่ายให้บันทึกที่หน้าค่าใช้จ่าย เลือก “ลงทุน: งานซ่อม”</p>
+        )}
+        {values.plots.length > 0 && !noRai && (
           <dl className="grid grid-cols-2 gap-2 rounded-lg bg-emerald-50 p-3 text-xs sm:grid-cols-4">
             <Stat label="ความคืบหน้า (คิดตามไร่)" value={`${fmt(totals.actual, 1)}% / แผน ${fmt(totals.plan, 1)}%`} />
             <Stat label="ไร่ที่ทำแล้ว" value={totals.area > 0 ? `${fmt(totals.doneRai)} / ${fmt(totals.area)} ไร่` : "–"} />

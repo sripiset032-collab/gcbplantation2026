@@ -1,3 +1,4 @@
+import { COST_KINDS, sumByKind } from "@/lib/cost-kind";
 import Link from "next/link";
 import clsx from "clsx";
 import {
@@ -64,6 +65,7 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
   const soldTons = deliveries.reduce((s, d) => s + d.tons, 0);
   const revenue = deliveries.reduce((s, d) => s + d.amount, 0);
   const cost = expenses.reduce((s, e) => s + e.amount, 0);
+  const kinds = sumByKind(expenses, (e) => e.stageName, (e) => e.amount);
   const budget = plots.reduce((s, p) => s + p.budget, 0);
   const targetTons = plots.reduce((s, p) => s + p.targetTons, 0);
   const weight = (p: PlotInfo) => (p.areaRai > 0 ? p.areaRai : 1);
@@ -210,6 +212,17 @@ export function PlotDetailView({ detail, today, showProfit, kind, title, sibling
           tone={showProfit && revenue - cost < 0 ? "rose" : undefined}
         />
       </div>
+
+      {/* --- Step 69: ต้นทุนแยกประเภท --- */}
+      <dl className="grid gap-3 sm:grid-cols-3">
+        {COST_KINDS.map((k) => (
+          <div key={k.key} className="rounded-xl border border-l-4 border-slate-200 bg-white px-4 py-3" style={{ borderLeftColor: k.color }}>
+            <dt className="text-xs text-slate-500">{k.label}</dt>
+            <dd className="text-lg font-semibold text-slate-900 tabular-nums">{formatBaht(kinds[k.key])}</dd>
+            <dd className="text-xs text-slate-500">{area > 0 ? `${formatBaht(kinds[k.key] / area)}/ไร่` : "–"}</dd>
+          </div>
+        ))}
+      </dl>
 
       {/* --- Map + plot info --- */}
       <div className="grid gap-5 lg:grid-cols-5">

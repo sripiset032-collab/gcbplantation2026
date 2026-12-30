@@ -2,6 +2,7 @@
  * Step 31: logic ของหน้า "Expense Management" (/expenses)
  * — สถานะบิล ตัวกรอง สรุป KPI กราฟ และ CSV · คำนวณจากรายการจริงที่โหลดมาเท่านั้น
  */
+import { COST_KIND_LABEL, costKindOf, type CostKind } from "@/lib/cost-kind";
 import type { ExpenseItem } from "@/lib/expenses";
 
 export type BillStatus = "pending" | "verified" | "auto";
@@ -75,6 +76,8 @@ export interface ExpenseFilters {
   maxAmount: string;
   creator: string;
   plantId: string; // กดแท่ง Plant ในกราฟ
+  /** Step 69: ลงทุนเพาะปลูก / งานซ่อม / ดำเนินงาน */
+  costKind: "" | CostKind;
 }
 
 export const EMPTY_FILTERS: ExpenseFilters = {
@@ -92,6 +95,7 @@ export const EMPTY_FILTERS: ExpenseFilters = {
   maxAmount: "",
   creator: "",
   plantId: "",
+  costKind: "",
 };
 
 export const OVERHEAD_KEY = "__overhead__";
@@ -138,11 +142,15 @@ export function matchBase(e: ExpenseItem, f: ExpenseFilters, docNo: (e: ExpenseI
   return true;
 }
 
+/** ประเภทต้นทุนของบิล · ค่าหญ้าอัตโนมัติจากการขายเป็นค่าดำเนินงานเสมอ */
+export const expenseKind = (e: ExpenseItem): CostKind => (e.deliveryId ? "operating" : costKindOf(e.stageName));
+
 /** KPI ที่กดเลือก + มิติ ส่วนกลาง/แปลงย่อย */
 export function matchKpi(e: ExpenseItem, f: ExpenseFilters) {
   if (f.kpi && billStatus(e) !== f.kpi) return false;
   if (f.dimension === "overhead" && !isOverhead(e)) return false;
   if (f.dimension === "plot" && isOverhead(e)) return false;
+  if (f.costKind && expenseKind(e) !== f.costKind) return false;
   return true;
 }
 
@@ -285,7 +293,7 @@ export const STATUS_LABEL: Record<BillStatus, string> = {
 
 export function expensesCsv(rows: ExpenseItem[], docNo: (e: ExpenseItem) => string, today: string): string {
   const head = [
-    "วันที่", "เลขที่เอกสาร", "Plant", "แปลง", "หมวดค่าใช้จ่าย", "รายละเอียด", "ขั้นตอน/กิจกรรม",
+    "วันที่", "เลขที่เอกสาร", "Plant", "แปลง", "หมวดค่าใช้จ่าย", "รายละเอียด", "ประเภทต้นทุน", "ขั้นตอน/กิจกรรม",
     "จำนวนเงิน (บาท)", "VAT", "รวมสุทธิ (บาท)", "สถานะ", "มีใบเสร็จ", "ต้องตรวจสอบ",
     "ชนิดน้ำมัน", "ราคา/ลิตร", "ลิตร (ประมาณ)", "แบ่งให้รถ/เครื่องจักร",
     "ผู้บันทึก", "วันที่บันทึก", "ผู้ยืนยัน", "วันที่ยืนยัน",
@@ -299,6 +307,7 @@ export function expensesCsv(rows: ExpenseItem[], docNo: (e: ExpenseItem) => stri
       e.plotSplit ? e.plotSplit.plots.map((p) => `${p.name} (${n2(p.amount)})`).join(", ") : (e.subPlotName ?? "ส่วนกลาง Plant"),
       e.category,
       e.description,
+      COST_KIND_LABEL[expenseKind(e)],
       e.stageName ?? "",
       n2(e.amount),
       "ไม่ระบุ",

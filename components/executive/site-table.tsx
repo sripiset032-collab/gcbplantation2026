@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-img-element -- small static thumbnails, also rendered in the PDF */
 import Link from "next/link";
 import { ChevronRight, MapPin } from "lucide-react";
-import { STAGES } from "@/lib/constants";
+import { AREA_STAGES } from "@/lib/constants";
 import type { ExecData, SiteRow } from "@/lib/executive";
 import { thaiDate } from "@/lib/executive";
 import { formatBaht, formatNumber, formatTonNumber } from "@/lib/format";
@@ -113,7 +113,7 @@ function SiteBody({ s, report, showProfit }: { s: SiteRow; report: boolean; show
                 <p className="font-semibold" style={{ color: C.text }}>
                   กิจกรรมรายขั้นตอน
                 </p>
-                {STAGES.map((name, i) => (
+                {AREA_STAGES.map((name, i) => (
                   <div key={name} className="grid grid-cols-[70px_1fr_40px] items-center gap-2">
                     <span style={{ color: C.sub }}>{name}</span>
                     <Bar value={s.stages[i] ?? 0} height={6} />
